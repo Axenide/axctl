@@ -27,6 +27,8 @@ func main() {
 		case "--version", "-v", "version":
 			printVersion()
 			return
+		case "docs", "skill":
+			os.Exit(runDocsCommand(os.Args[1], os.Args[2:], os.Stdout, os.Stderr))
 		}
 	}
 
@@ -84,6 +86,8 @@ func usage() {
 	fmt.Println("\nOptions:")
 	fmt.Println("  -c <path>                 Use custom config file path (daemon only)")
 	fmt.Println("\nCommands:")
+	fmt.Println("  docs [topic]              Read or search bundled documentation (see docs --help)")
+	fmt.Println("  skill                     Print the bundled agent guide")
 	fmt.Println("  daemon                    Start the IPC daemon")
 	fmt.Println("  subscribe                 Stream events from the daemon")
 	fmt.Println("\n  window <action> [args]")

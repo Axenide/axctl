@@ -1,0 +1,58 @@
+---
+name: axctl
+description: Use axctl to inspect or manage windows, workspaces, and monitors on Hyprland, niri, or Mango, or to integrate with its local IPC and desktop services.
+---
+
+# Use axctl
+
+Read the documentation for the installed version before choosing a command:
+
+```sh
+axctl docs --help
+axctl docs cli
+axctl docs find "feature not supported"
+```
+
+`axctl docs` opens the index and `axctl docs skill` returns this guide. These
+commands work without the daemon. In a checkout, see `docs/README.md`.
+
+## Inspect first
+
+Run read-only commands to discover current IDs and state before making changes:
+
+```sh
+axctl system get-compositor
+axctl window list
+axctl workspace list
+axctl monitor list
+```
+
+Treat window and workspace IDs as opaque strings, even if they look numeric.
+Use IDs returned by the current session, and pass an explicit target when an
+action would otherwise use the active window. Check `axctl docs compositors`
+before relying on the same action across backends; unsupported operations and
+toggle-only behavior are not interchangeable.
+
+If the CLI cannot connect, check whether the daemon is running and whether both
+processes use the same socket. The order is `AXCTL_SOCKET`,
+`$XDG_RUNTIME_DIR/axctl.sock`, then `/tmp/axctl-<uid>.sock`. If you need to start
+the daemon, run `axctl daemon` as the session user and keep it running. If
+compositor-dependent commands still fail, check the detected compositor and
+session environment in `axctl docs architecture`.
+
+## Build an integration
+
+- Use the CLI for one-off queries and actions. For a programmatic integration,
+  read `axctl docs ipc-api` and connect to axctl's Unix socket, not the
+  compositor's native socket.
+- Send one newline-terminated JSON object per request with an `id`, an exact
+  method name such as `Window.List`, and a `params` object. Check the response
+  for `error` before consuming `result`. Do not rely only on the CLI exit
+  status to detect a failed IPC operation.
+- For live state, use `axctl subscribe` or send `System.Subscribe` over a
+  dedicated IPC connection. The initial `State.Dump` is followed by events.
+  Not every event carries a state snapshot. See `axctl docs events`.
+- Before changing configuration, read `axctl docs configuration`. Distinguish
+  runtime settings from operations that generate files and reload the
+  compositor. For service availability, consult `Service.Status` in
+  `axctl docs ipc-api`.
