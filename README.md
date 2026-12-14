@@ -34,6 +34,9 @@ axctl docs --help                  # List available topics
 axctl docs ipc-api                  # Read a topic
 axctl docs find "Unix socket"       # Search the bundled Markdown
 axctl skill                        # Print the agent guide (SKILL.md)
+axctl source list pkg/server       # Browse the bundled source snapshot
+axctl source search 'net\.Listen' pkg/server
+axctl source read main.go:1:80     # Read a 1-based line range
 ```
 
 ## Architecture overview

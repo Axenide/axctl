@@ -7,6 +7,7 @@ axctl [--version|-v|version]
 axctl skill
 axctl docs [<topic>]
 axctl docs find <query>
+axctl source [list [directory]|read <path> [start:end]|search <regex> [directory]]
 axctl [-c <path>] daemon
 axctl subscribe
 axctl <category> <action> [arguments...]
@@ -32,6 +33,33 @@ These commands read bundled Markdown without connecting to a daemon. They
 write content to stdout and errors to stderr. Their exit codes are `0` for
 success or help, `1` for no matches or an output error, and `2` for invalid
 usage.
+
+## Bundled source
+
+`axctl source` exposes a read-only snapshot compiled into the executable; it
+never reads the current checkout. Use `axctl source --help` for the full forms.
+
+```sh
+axctl source list
+axctl source list pkg/server
+axctl source search 'net\.Listen' pkg/server
+axctl source read pkg/server/server.go:1:80
+axctl source read docs/cli.md:20:
+```
+
+`list` recursively prints bundled files and directories in path order. `read`
+prints one regular file or an inclusive 1-based line range; either range bound
+may be omitted. `search` treats its first argument as a regular expression and
+prints deterministic `path:line: text` hits. Listing, reading, searching, hit
+counts, and snippets are bounded; truncation and skipped oversized, binary,
+unreadable, or non-regular files are reported on stderr.
+
+Source paths are virtual, relative, and slash-separated. Absolute paths,
+backslashes, NUL bytes, empty path components, and `.` or `..` segments other
+than the root `.` used by `list` and `search` are invalid. A directory passed
+to `read` is rejected; use `list` for it. Source commands use exit `0` for
+success or help, `1` for missing paths, no matches, or output/content errors,
+and `2` for invalid usage or an invalid regular expression.
 
 ## Windows
 

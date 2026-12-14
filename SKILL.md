@@ -16,6 +16,19 @@ axctl docs find "feature not supported"
 `axctl docs` opens the index and `axctl docs skill` returns this guide. These
 commands work without the daemon. In a checkout, see `docs/README.md`.
 
+When the documentation is not enough, inspect the source snapshot built into
+the same binary:
+
+```sh
+axctl source list pkg/server
+axctl source search 'net\.Listen' pkg/server
+axctl source read pkg/server/server.go:1:80
+```
+
+Source paths are relative, slash-separated paths inside that snapshot. Do not
+use absolute paths, backslashes, or `..` segments. Listing and search results
+are capped; truncation and skipped-file notices go to stderr.
+
 ## Inspect first
 
 Run read-only commands to discover current IDs and state before making changes:

@@ -7,8 +7,9 @@ not necessarily have identical semantics across all backends.
 
 ## Browse from the command line
 
-The executable includes this index, the Markdown topics below, and the agent
-guide. No checkout, network connection, or running daemon is needed.
+The executable includes this index, the Markdown topics below, the agent
+guide, and a curated snapshot of the public source tree. No checkout, network
+connection, or running daemon is needed.
 
 ```sh
 axctl docs --help
@@ -16,12 +17,20 @@ axctl docs cli
 axctl docs configuration
 axctl docs find "Unix socket"
 axctl skill
+axctl source list pkg/server
+axctl source search 'net\.Listen' pkg/server
+axctl source read pkg/server/server.go:1:80
 ```
 
 Use the page's filename without `.md` as its topic name. The index is `index`
 (`axctl docs` is shorthand for `axctl docs index`), and the agent guide is
 `skill` (`axctl docs skill` also prints it). Search ignores case and reports
 matching lines as `topic:line: text`.
+
+`axctl source` reads only the snapshot compiled into the installed binary. It
+lists and recursively searches bundled directories and reads one regular file
+or an inclusive 1-based line range. Paths must be relative and slash-separated;
+absolute paths, backslashes, and `..` segments are rejected.
 
 ## Contents
 
