@@ -29,6 +29,8 @@ func main() {
 			return
 		case "docs", "skill":
 			os.Exit(runDocsCommand(os.Args[1], os.Args[2:], os.Stdout, os.Stderr))
+		case "source":
+			os.Exit(runSourceCommand(os.Args[2:], os.Stdout, os.Stderr))
 		}
 	}
 
@@ -88,6 +90,7 @@ func usage() {
 	fmt.Println("\nCommands:")
 	fmt.Println("  docs [topic]              Read or search bundled documentation (see docs --help)")
 	fmt.Println("  skill                     Print the bundled agent guide")
+	fmt.Println("  source <command> [args]     Read bundled source (see source --help)")
 	fmt.Println("  daemon                    Start the IPC daemon")
 	fmt.Println("  subscribe                 Stream events from the daemon")
 	fmt.Println("\n  window <action> [args]")

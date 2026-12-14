@@ -1,15 +1,12 @@
 package main
 
 import (
-	"embed"
 	"fmt"
 	"io"
+	"io/fs"
 	"sort"
 	"strings"
 )
-
-//go:embed SKILL.md docs/README.md docs/architecture.md docs/cli.md docs/compositors.md docs/configuration.md docs/data-model.md docs/events.md docs/ipc-api.md docs/services.md
-var bundledDocs embed.FS
 
 type docsTopic struct {
 	name string
@@ -17,14 +14,20 @@ type docsTopic struct {
 }
 
 func bundledDocsTopics() ([]docsTopic, error) {
-	entries, err := bundledDocs.ReadDir("docs")
+	entries, err := fs.ReadDir(bundledFS, "docs")
 	if err != nil {
 		return nil, err
 	}
 	topics := []docsTopic{{name: "skill", path: "SKILL.md"}}
 	seen := map[string]bool{"find": true, "skill": true}
 	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
 		filename := entry.Name()
+		if !strings.HasSuffix(filename, ".md") {
+			continue
+		}
 		name := strings.ToLower(strings.TrimSuffix(filename, ".md"))
 		if filename == "README.md" {
 			name = "index"
@@ -84,7 +87,7 @@ func runDocsCommand(command string, args []string, stdout, stderr io.Writer) int
 		queryLower := strings.ToLower(query)
 		found := false
 		for _, topic := range topics {
-			page, err := bundledDocs.ReadFile(topic.path)
+			page, err := fs.ReadFile(bundledFS, topic.path)
 			if err != nil {
 				return report(1, "cannot read topic %q: %v", topic.name, err)
 			}
@@ -111,7 +114,7 @@ func runDocsCommand(command string, args []string, stdout, stderr io.Writer) int
 		if topic.name != name {
 			continue
 		}
-		page, err := bundledDocs.ReadFile(topic.path)
+		page, err := fs.ReadFile(bundledFS, topic.path)
 		if err != nil {
 			return report(1, "cannot read topic %q: %v", name, err)
 		}
