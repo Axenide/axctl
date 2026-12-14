@@ -5,6 +5,24 @@ local protocol, data model, configuration, and supporting services.
 Compositor-specific behavior is called out explicitly; the same command does
 not necessarily have identical semantics across all backends.
 
+## Browse from the command line
+
+The executable includes this index, the Markdown topics below, and the agent
+guide. No checkout, network connection, or running daemon is needed.
+
+```sh
+axctl docs --help
+axctl docs cli
+axctl docs configuration
+axctl docs find "Unix socket"
+axctl skill
+```
+
+Use the page's filename without `.md` as its topic name. The index is `index`
+(`axctl docs` is shorthand for `axctl docs index`), and the agent guide is
+`skill` (`axctl docs skill` also prints it). Search ignores case and reports
+matching lines as `topic:line: text`.
+
 ## Contents
 
 - [Architecture and lifecycle](architecture.md): compositor detection, socket,
@@ -19,8 +37,9 @@ not necessarily have identical semantics across all backends.
   Hyprland, niri, and Mango.
 - [System services](services.md): applications, icons, notifications, tray,
   brightness, idle, dark mode, and modifier-alone binds.
+- [Agent guide](../SKILL.md): practical workflows and integration checks.
 - [JSON data schema](wayland_schema.json): structural schema for shared state
-  objects; it does not define the full RPC method catalog.
+  objects; available in the repository, not bundled in the CLI.
 
 ## Quick start
 

@@ -4,6 +4,9 @@
 
 ```text
 axctl [--version|-v|version]
+axctl skill
+axctl docs [<topic>]
+axctl docs find <query>
 axctl [-c <path>] daemon
 axctl subscribe
 axctl <category> <action> [arguments...]
@@ -13,6 +16,22 @@ axctl <category> <action> [arguments...]
 no arguments to see the built-in summary. The CLI formats objects and lists as
 indented JSON; scalar results are printed without quotes. A normal successful
 operation prints `Success`.
+
+## Offline documentation
+
+`axctl skill` prints the complete agent guide, including its YAML front matter.
+`axctl docs` prints the index, and `axctl docs <topic>` prints a full Markdown
+page. Use `axctl docs --help` to list topics. Topic names are not paths, Markdown
+filenames, or section links.
+
+`axctl docs find "Unix socket"` searches for literal text, ignoring case.
+Unquoted query words are joined with spaces. Matches are printed as
+`topic:line: text`, sorted by topic and then by 1-based line number.
+
+These commands read bundled Markdown without connecting to a daemon. They
+write content to stdout and errors to stderr. Their exit codes are `0` for
+success or help, `1` for no matches or an output error, and `2` for invalid
+usage.
 
 ## Windows
 

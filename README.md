@@ -25,10 +25,21 @@ Hyprland, Niri, and Mango via a JSON-RPC API over a Unix socket.
 See the [axctl documentation](docs/README.md) for the CLI, IPC API, TOML
 configuration, data model, compositor differences, and system services.
 
+The same guide is bundled in the executable and works offline without a
+running daemon:
+
+```sh
+axctl docs                         # Open the documentation index
+axctl docs --help                  # List available topics
+axctl docs ipc-api                  # Read a topic
+axctl docs find "Unix socket"       # Search the bundled Markdown
+axctl skill                        # Print the agent guide (SKILL.md)
+```
+
 ## Architecture overview
 
 - `axctl daemon` detects the active compositor and starts a JSON-RPC server
-- `axctl <command>` is a client that sends JSON-RPC requests to the daemon
+- `axctl <category> <action>` sends JSON-RPC requests to the daemon
 - The socket defaults to `$XDG_RUNTIME_DIR/axctl.sock`; see
   [Architecture](docs/architecture.md#axctl-socket-and-authorization) for
   overrides and the fallback path.
