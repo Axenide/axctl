@@ -2051,14 +2051,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 }
 
 func (s *Server) startSubscription(conn net.Conn) {
-	s.clientsMu.Lock()
-	if ec, ok := s.clients[conn]; ok {
-		close(ec.out)
-	}
 	ec := &eventClient{conn: conn, out: make(chan []byte, eventClientQueueSize)}
-	s.clients[conn] = ec
-	s.clientsMu.Unlock()
-	go ec.writeLoop()
 	notif := Notification{
 		JSONRPC: "2.0",
 		Method:  "State.Dump",
@@ -2072,6 +2065,14 @@ func (s *Server) startSubscription(conn net.Conn) {
 		data = append(data, '\n')
 		ec.out <- data
 	}
+
+	s.clientsMu.Lock()
+	if previous, ok := s.clients[conn]; ok {
+		close(previous.out)
+	}
+	s.clients[conn] = ec
+	s.clientsMu.Unlock()
+	go ec.writeLoop()
 }
 
 type StateDump struct {
