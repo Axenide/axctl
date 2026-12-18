@@ -48,8 +48,9 @@ before relying on the same action across backends; unsupported operations and
 toggle-only behavior are not interchangeable.
 
 For MPRIS players, use `axctl media metadata --all` to inspect metadata for
-each instance and `axctl media --player NAME` to target a control. See
-`axctl docs cli` and `axctl docs ipc-api` for the media commands and results.
+each instance and `axctl media --player NAME` to target a control. Use
+`axctl subscribe` for live `Event.Media*` notifications, not the initial
+player list. See `axctl docs cli`, `axctl docs ipc-api`, and `axctl docs events`.
 
 If the CLI cannot connect, check whether the daemon is running and whether both
 processes use the same socket. The order is `AXCTL_SOCKET`,

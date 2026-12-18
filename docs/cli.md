@@ -242,6 +242,10 @@ for a relative seek or volume change. `loop` accepts `None`, `Track`, or
 `open` takes a URI or a file path; relative paths are resolved by the CLI.
 See [Media IPC](ipc-api.md#media-players) for result shapes and errors.
 
+Use `axctl subscribe` to receive live player, playback, metadata, and seek
+notifications. See [Events](events.md#independent-service-events) for the
+`Event.Media*` payloads.
+
 ## Applications and icons
 
 ```sh

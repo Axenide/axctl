@@ -233,6 +233,9 @@ With `all: true`, each matching player has its own entry, either
 An unfiltered all-player operation returns `[]` when no players are running.
 An explicit selector that matches no players returns a request error.
 
+`System.Subscribe` streams live `Event.Media*` notifications without adding
+players to `State.Dump`. See [Events](events.md#independent-service-events).
+
 ## Applications, icons, and service status
 
 | Method | Parameters | Result/semantics |

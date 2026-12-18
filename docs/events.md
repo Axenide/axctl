@@ -33,7 +33,7 @@ connection can no longer be used for regular RPC requests.
 the regular state-bearing path may also include `overview_open`; it is optional
 and is not included in the initial `State.Dump`. This path includes compositor
 events and the current idle-monitor and brightness events. Standalone
-application, notification, and tray events do not include `state`.
+application, notification, tray, and media events do not include `state`.
 
 ## Compositor events
 
@@ -80,10 +80,24 @@ These methods are emitted without a `state` snapshot:
 | `Event.NotificationDNDChanged` | `dnd-changed` event; query `Notification.DND` for the value. |
 | `Event.TrayChanged` | Event with `type: "changed"` and an `items` list. |
 | `Event.TrayItemRemoved` | `removed` event with `id`. |
+| `Event.MediaPlayerAdded` | `{ "player": string }` when a player name appears on session D-Bus. |
+| `Event.MediaPlayerRemoved` | `{ "player": string }` when a player name disappears. If a name changes owner, axctl emits removed then added. |
+| `Event.MediaPlayerChanged` | `{ "player": string, "changed"?: object, "invalidated"?: string[] }`, with MPRIS Player property names. |
+| `Event.MediaSeeked` | `{ "player": string, "position": number }` when a player emits `Seeked`; `position` is in seconds. |
 
 The notification object includes fields such as `id`, `appName`, `summary`,
 `body`, `actions`, `urgency`, `time`, `timeout`, and `popup`; some fields are
 optional. See the [IPC API](ipc-api.md) for more details about the methods.
+
+Media events identify the exact instance name returned by `Media.List`.
+`changed` contains the new values the player sent, such as `Metadata`,
+`PlaybackStatus`, `Volume`, `LoopStatus`, and `Shuffle`. If a property appears
+in `invalidated`, query the relevant `Media.*` method for its current value.
+There are no periodic playback-position updates.
+
+`State.Dump` does not contain players and the subscription does not replay
+prior media events. Open the subscription and query `Media.List` and
+`Media.Metadata` on a separate connection to initialize or resync a client.
 
 ## Ordering and slow consumers
 
