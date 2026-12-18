@@ -59,6 +59,8 @@ func main() {
 		runDaemon(customConfigPath)
 	case "subscribe":
 		runSubscribe()
+	case "media":
+		os.Exit(runMediaCLI(remainingArgs[1:], os.Stdout, os.Stderr))
 	case "window", "workspace", "monitor", "layout", "config", "system", "darkmode", "brightness", "overview", "application", "icon", "notification":
 		if len(remainingArgs) < 2 {
 			usage()
@@ -129,6 +131,7 @@ func usage() {
 	fmt.Println("    list                    List notification history")
 	fmt.Println("    active                  List active notifications")
 	fmt.Println("    dismiss <id>            Dismiss an active notification")
+	fmt.Println("\n  media <action> [args]     List, inspect, and control MPRIS players (see media --help)")
 	fmt.Println("\n  monitor <action> [args]")
 	fmt.Println("    list                    List all monitors")
 	fmt.Println("    focus <id>              Focus monitor")
