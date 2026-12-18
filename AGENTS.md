@@ -1,83 +1,55 @@
-# PROJECT KNOWLEDGE BASE
+# axctl agent guide
 
-**Generated:** 2026-03-29T17:00:00Z
-**Commit:** d8b2f0e
-**Branch:** dev
+Axctl is a single Go binary (module `axctl`, Go 1.27.1+) with daemon and CLI roles. The entrypoint is root `main.go`, not `cmd/`.
 
-## OVERVIEW
-Universal IPC daemon for Wayland compositors (Hyprland, Niri, Mango) written in Go. Provides a unified JSON-RPC API for window and workspace management.
+## Commands
 
-## STRUCTURE
-```
-/
-├── main.go         # CLI entry point (at ROOT, non-standard)
-├── cmd/idle-monitor/  # Empty, incomplete feature
-├── pkg/
-│   ├── ipc/        # Core interfaces and compositor adapters
-│   │   ├── hyprland/
-│   │   ├── niri/
-│   │   ├── mango/
-│   │   └── wayland/  # Wayland protocol bindings
-│   ├── config/     # TOML config parsing
-│   └── server/     # JSON-RPC server over Unix Domain Socket
-└── go.mod
-```
+- Build: `go build -o axctl .` (`make build` is the same). Avoid `make install` unless explicitly installing: it sudo-installs to `/usr/local/bin/axctl` and deletes the local binary.
+- Focused tests:
+  - Root CLI/docs/source: `go test . -run 'TestSourceCommands|TestDocsCommands' -count=1 -v`
+  - One package/test: `go test ./pkg/ipc/niri -run '^TestListWindowsParsing$' -count=1`
+- Full tests: `dbus-run-session -- go test -count=1 ./...`
+  - Prefer this over bare `go test ./...`: tray/watcher tests need an isolated session bus; on the ambient user bus they can time out acquiring the StatusNotifierWatcher name.
+- Format changed Go files with `gofmt -w <files>`. No lint/typecheck config or task is defined in this repo; do not invent one without checking first.
+- Release-style check: `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/opencode/axctl .`, then run the artifact from an empty temp directory when changing embeds, `docs`, `skill`, or `source`.
+- Mango live tests are opt-in and session-mutating: `AXCTL_MANGO_LIVE=1 go test ./pkg/ipc/mango -run '^TestMangoLive' -count=1`. Run only in a real Mango session; they query the session, toggle overview/layout state temporarily, and restore it.
+- Nix: `nix build`. `flake.nix` pins `vendorHash` and the `main.Version` ldflag; dependency changes commonly require updating `vendorHash` after a Nix build error.
+- There is no test CI workflow. `.github/workflows/release.yml` only builds release assets on `v*` tags.
 
-## WHERE TO LOOK
-| Task | Location | Notes |
-|------|----------|-------|
-| CLI Commands | `main.go` | Entry at ROOT (non-standard) |
-| IPC Server | `pkg/server/server.go` | Socket handling and method dispatching |
-| Compositor Logic | `pkg/ipc/` | Interfaces and specific adapter implementations |
-| State Management | `pkg/ipc/cache.go` | Memory-backed state for rapid queries |
+## Architecture guardrails
 
-## CODE MAP
-| Symbol | Type | Location | Refs | Role |
-|--------|------|----------|------|------|
-| `Compositor` | Interface | `pkg/ipc/interface.go` | ~10 | Standard API for all adapters |
-| `Server` | Struct | `pkg/server/server.go` | ~5 | Orchestrates IPC and event loop |
-| `Hyprland` | Struct | `pkg/ipc/hyprland/client.go` | ~3 | Adapter for Hyprland protocol |
-| `Niri` | Struct | `pkg/ipc/niri/client.go` | ~3 | Adapter for Niri JSON-RPC |
+- `main.go` dispatches `docs`, `skill`, and `source` before daemon/socket/config handling. `-c` is only parsed before `daemon`.
+- Normal CLI categories become JSON-RPC `Category.Action` requests to axctl's own Unix socket. Do not make the CLI talk directly to a compositor socket; adapters own native transports.
+- Daemon compositor detection: a Mango session (`MANGO_INSTANCE_SIGNATURE` set or `XDG_CURRENT_DESKTOP` contains `mango`) tries Mango only. Otherwise detection order is Hyprland, then niri, then Mango. If none is found, the daemon still starts independent services with `compositor == nil`.
+- Axctl socket precedence: `$AXCTL_SOCKET`, then `$XDG_RUNTIME_DIR/axctl.sock`, then `/tmp/axctl-<uid>.sock`. Daemon and CLI must resolve the same path; use `AXCTL_SOCKET` to isolate test daemons. On Linux the server verifies `SO_PEERCRED` and accepts only the daemon UID.
+- `pkg/ipc.Compositor` (`pkg/ipc/interface.go`) is the backend contract. Keep compositor-specific types inside their adapter packages, normalize IDs to opaque strings, and map native events to generic `pkg/ipc` event types.
+- Unsupported backend operations must return `ipc.ErrNotSupported` (`feature not supported on this compositor`); do not fake success or invent equivalent semantics. Check `docs/compositors.md` for blind toggles, static introspection, and other non-equivalences.
+- `Window.List`, `Workspace.List`, and `Monitor.List` are cache-backed; `Window.Active`/`Workspace.Active` query the backend live. Broadcast state is a cache snapshot, not an atomic compositor snapshot, and can be stale after failed queries—re-query lists for current state.
+- `System.Subscribe` owns its connection after sending `State.Dump`. Preserve the per-client serialized outbound queue in `pkg/server/server.go`; direct concurrent writes can reorder fresh and stale state.
+- `pkg/server.Server` also owns applications, icons, notifications, tray, keymon, and idle services. Compositor-independent methods can work when no compositor was detected; compositor-dependent prefixes are gated in `requiresCompositor`.
 
-## CONVENTIONS
-- **Absolute Paths**: Always use absolute paths for file/socket operations.
-- **JSON-RPC**: Communication between CLI and Daemon follows JSON-RPC over Unix sockets.
-- **Fail Gracefully**: Methods return `ErrNotSupported` if a feature isn't available on a specific compositor.
+## Config and generated output
 
-## ANTI-PATTERNS (THIS PROJECT)
-- **Direct Socket Access**: CLI must go through the Daemon, not talk to compositors directly.
-- **Hardcoded IDs**: IDs can be hexadecimal (Hyprland) or integers (Niri); always treat as strings in the abstraction.
-- **Thread Safety**: In `pkg/server/idle.go`, ALWAYS set handler BEFORE unlocking mutex (see line ~295).
-- **Generated Code**: Never manually edit files with `//go:generate` (e.g., `pkg/ipc/wayland/client/*.go`).
+- Default TOML path: `$XDG_CONFIG_HOME/axctl/config.toml` or `~/.config/axctl/config.toml` if present, otherwise `~/.local/share/ambxst/axctl.toml`.
+- Config `include` patterns resolve relative to the importing file; the main file overrides includes, while array fields such as keybinds/rules append during merge. The watcher watches the main file and its existing imports.
+- Generated compositor config defaults live under the XDG config dir via `pkg/server/paths.go`. `[target]` values expand `~`, pass absolute paths through, and resolve relative paths against the TOML directory. Hyprland targets intentionally split into sibling `.conf` and `.lua` outputs.
+- A missing TOML file is valid: startup skips initial generation/application rather than creating one.
 
-## UNIQUE STYLES
-- **Adapter Pattern**: Each compositor is a separate package implementing the `Compositor` interface.
-- **State Caching**: Read-only queries are served from memory, updated by an event subscriber loop.
-- **Mock Testing**: Tests use `pkg/ipc/mock/compositor.go` for call tracking and error injection.
+## Embedded docs and source
 
-## TESTING
-- **Location**: `pkg/ipc/mock/` (26 tests: 20 in compositor_test.go, 6 in examples_test.go)
-- **Framework**: Standard Go `testing` package
-- **Pattern**: Mock-based with call verification and error injection
-- **Run**: `go test ./...`
+- One `bundledFS` in `source_commands.go` backs both `docs`/`skill` and `axctl source`. Its `//go:embed` whitelist is explicit: root public files and `*.go`, `docs/*`, selected `pkg/...` directories/files. Adding a new package directory or asset type may require updating the embed list or `axctl source` will silently omit it.
+- All `AGENTS.md` files are intentionally excluded from the embedded snapshot, as are `assets/*.png`, `.github`, and `.git`.
+- Docs topics are derived only from `docs/*.md`; `README.md` becomes `index`, and `docs/wayland_schema.json` is source-only, not a docs topic. Avoid `find`/`skill` topic collisions.
+- Root docs/source tests compare bundled output with canonical checkout files, but embed changes still need the isolated built-artifact check above.
 
-## COMMANDS
-```bash
-# Build
-go build -o axctl .
+## Generated code and delicate areas
 
-# Start Daemon
-./axctl daemon
+- Do not hand-edit files beginning `Generated by go-wayland-scanner`: `pkg/ipc/wayland/client/client.go`, `pkg/ipc/wayland/ext_idle_notify_v1`, `pkg/ipc/wayland/idle_inhibit_v1`, `pkg/ipc/wayland/layershell`, and `pkg/ipc/mango/dwlipc/dwl_ipc.go`.
+- The only in-repo `//go:generate` directive is in `pkg/ipc/wayland/client/doc.go` for the core Wayland client. Other generated bindings have no directive; change their XML/generator source first, then regenerate.
+- In `pkg/server/idle.go`, set Wayland idle/resumed handlers while holding `wlMu`, before unlocking; the background dispatcher can deliver events immediately.
 
-# Query
-./axctl window list
-```
+## Documentation expectations
 
-## NOTES
-- **Hyprland**: Uses `$HYPRLAND_INSTANCE_SIGNATURE` for socket paths.
-- **Niri**: Uses `$NIRI_SOCKET` for IPC.
-- **Mango**: Uses `MANGO_INSTANCE_SIGNATURE` (normally `$XDG_RUNTIME_DIR/mango-$PID.sock`) and can discover the live socket when the Mango desktop is detected.
-
-## DOCUMENTATION
-- Write user-facing documentation in English and keep `docs/` aligned with implemented behavior. When adding or changing functionality, document the user-visible CLI, IPC, configuration, service, or backend behavior in the relevant page and review existing documentation for affected behavior.
-- Treat documentation as a user guide and reference, not a changelog. Update `docs/wayland_schema.json` when shared JSON data models change.
+- User-facing docs are in English and describe implemented behavior, not changelogs. When changing CLI, IPC, config, services, or backend behavior, update the relevant pages in `docs/` (`cli.md`, `ipc-api.md`, `architecture.md`, `compositors.md`, `configuration.md`, `services.md`, index) and `SKILL.md` when agent workflow or command discoverability changes.
+- Update `docs/wayland_schema.json` when shared JSON data models change.
+- Package-local instruction files exist at `pkg/ipc/AGENTS.md` and `pkg/ipc/wayland/AGENTS.md`; read them for work in those trees, but executable code/config in this file wins on conflict.
