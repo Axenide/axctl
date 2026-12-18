@@ -212,6 +212,7 @@ func (s *Server) StartServices() {
 			}
 		}()
 	}
+	s.startMediaEvents()
 }
 
 func (s *Server) initCache() {

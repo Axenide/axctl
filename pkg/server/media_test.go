@@ -11,16 +11,22 @@ import (
 	"testing"
 	"time"
 
+	"axctl/pkg/ipc"
 	"axctl/pkg/mpris"
 )
 
 type fakeMediaClient struct {
 	players []string
+	events  chan mpris.Event
 	mu      sync.Mutex
 	calls   []string
 }
 
 func (f *fakeMediaClient) Close() error { return nil }
+
+func (f *fakeMediaClient) Watch(context.Context) (<-chan mpris.Event, error) {
+	return f.events, nil
+}
 
 func (f *fakeMediaClient) List(context.Context) ([]string, error) { return f.players, nil }
 
@@ -46,15 +52,14 @@ func (f *fakeMediaClient) Execute(_ context.Context, player, action string, valu
 	}
 }
 
-func TestStandaloneMediaRPC(t *testing.T) {
-	client := &fakeMediaClient{players: []string{"demo", "demo.instance1", "other"}}
-	s := &Server{media: client, servicesCtx: context.Background()}
+func connectMediaTestRPC(t *testing.T, s *Server) (*json.Encoder, *json.Decoder) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "media.sock")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	t.Cleanup(func() { _ = listener.Close() })
 	go func() {
 		if conn, err := listener.AcceptUnix(); err == nil {
 			s.handleConnection(conn)
@@ -64,11 +69,17 @@ func TestStandaloneMediaRPC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	t.Cleanup(func() { _ = conn.Close() })
 	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	encoder, decoder := json.NewEncoder(conn), json.NewDecoder(conn)
+	return json.NewEncoder(conn), json.NewDecoder(conn)
+}
+
+func TestStandaloneMediaRPC(t *testing.T) {
+	client := &fakeMediaClient{players: []string{"demo", "demo.instance1", "other"}}
+	s := &Server{media: client, servicesCtx: t.Context()}
+	encoder, decoder := connectMediaTestRPC(t, s)
 	for _, tc := range []struct {
 		method, params, result, rpcError string
 	}{
@@ -99,6 +110,65 @@ func TestStandaloneMediaRPC(t *testing.T) {
 	defer client.mu.Unlock()
 	if want := []string{"demo.instance1", "demo", "demo.instance1", "demo", "demo.instance1", "demo"}; !reflect.DeepEqual(client.calls, want) {
 		t.Errorf("target calls = %v, want %v", client.calls, want)
+	}
+}
+
+func TestMediaSubscription(t *testing.T) {
+	client := &fakeMediaClient{events: make(chan mpris.Event, 4)}
+	s := &Server{
+		media:       client,
+		servicesCtx: t.Context(),
+		cache:       ipc.NewStateCache(),
+		clients:     make(map[net.Conn]*eventClient),
+	}
+	s.StartServices()
+	encoder, decoder := connectMediaTestRPC(t, s)
+	if err := encoder.Encode(Request{ID: 1, Method: "System.Subscribe"}); err != nil {
+		t.Fatal(err)
+	}
+	var response Response
+	if err := decoder.Decode(&response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Result != "subscribed" {
+		t.Fatalf("subscription response: %+v", response)
+	}
+	var dump Notification
+	if err := decoder.Decode(&dump); err != nil {
+		t.Fatal(err)
+	}
+	if dump.Method != "State.Dump" || dump.State == nil {
+		t.Fatalf("first notification: %+v", dump)
+	}
+
+	const player = "demo.instance1"
+	tests := []struct {
+		event  mpris.Event
+		method string
+		params string
+	}{
+		{mpris.Event{Kind: "added", Player: player}, "Event.MediaPlayerAdded", `{"player":"demo.instance1"}`},
+		{mpris.Event{Kind: "changed", Player: player, Changed: map[string]any{"PlaybackStatus": "Playing"}, Invalidated: []string{"Metadata"}},
+			"Event.MediaPlayerChanged", `{"player":"demo.instance1","changed":{"PlaybackStatus":"Playing"},"invalidated":["Metadata"]}`},
+		{mpris.Event{Kind: "seeked", Player: player, Position: new(0.0)}, "Event.MediaSeeked", `{"player":"demo.instance1","position":0}`},
+		{mpris.Event{Kind: "removed", Player: player}, "Event.MediaPlayerRemoved", `{"player":"demo.instance1"}`},
+	}
+	for _, tc := range tests {
+		client.events <- tc.event
+	}
+	for _, tc := range tests {
+		var notification struct {
+			JSONRPC string
+			Method  string
+			Params  json.RawMessage
+			State   json.RawMessage
+		}
+		if err := decoder.Decode(&notification); err != nil {
+			t.Fatal(err)
+		}
+		if notification.JSONRPC != "2.0" || notification.Method != tc.method || string(notification.Params) != tc.params || notification.State != nil {
+			t.Errorf("wanted %s %s without state, got %+v", tc.method, tc.params, notification)
+		}
 	}
 }
 

@@ -14,7 +14,41 @@ import (
 type mediaPlayerClient interface {
 	List(context.Context) ([]string, error)
 	Execute(ctx context.Context, player, action string, value *string, key string) (any, error)
+	Watch(context.Context) (<-chan mpris.Event, error)
 	Close() error
+}
+
+func (s *Server) startMediaEvents() {
+	if s.media == nil {
+		return
+	}
+	events, err := s.media.Watch(s.servicesCtx)
+	if err != nil {
+		fmt.Printf("Warning: Failed to watch MPRIS players: %v\n", err)
+		return
+	}
+	go func() {
+		for {
+			select {
+			case <-s.servicesCtx.Done():
+				return
+			case event, ok := <-events:
+				if !ok {
+					return
+				}
+				switch event.Kind {
+				case "added":
+					s.broadcastStandaloneEvent("Event.MediaPlayerAdded", event)
+				case "removed":
+					s.broadcastStandaloneEvent("Event.MediaPlayerRemoved", event)
+				case "changed":
+					s.broadcastStandaloneEvent("Event.MediaPlayerChanged", event)
+				case "seeked":
+					s.broadcastStandaloneEvent("Event.MediaSeeked", event)
+				}
+			}
+		}
+	}()
 }
 
 type mediaParams struct {
