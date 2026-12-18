@@ -16,6 +16,7 @@ import (
 	"axctl/pkg/ipc/mango"
 	"axctl/pkg/ipc/niri"
 	"axctl/pkg/keymon"
+	"axctl/pkg/mpris"
 	"axctl/pkg/notifications"
 	"axctl/pkg/tray"
 )
@@ -33,6 +34,8 @@ type Server struct {
 	clients       map[net.Conn]*eventClient
 	clientsMu     sync.RWMutex
 	idleMgr       *IdleManager
+	media         mediaPlayerClient
+	mediaErr      error
 
 	mu           sync.RWMutex
 	overviewOpen *bool
@@ -118,6 +121,11 @@ func New(c ipc.Compositor, path string) *Server {
 	} else {
 		fmt.Printf("Warning: Failed to initialize tray service: %v\n", serviceErr)
 	}
+	if client, err := mpris.Connect(); err == nil {
+		s.media = client
+	} else {
+		s.mediaErr = err
+	}
 	if idleMgr != nil {
 		idleMgr.SetIdleMonitorCallback(s.handleIdleMonitorChanged)
 	}
@@ -143,6 +151,9 @@ func (s *Server) Close() {
 	}
 	if s.tray != nil {
 		_ = s.tray.Close()
+	}
+	if s.media != nil {
+		_ = s.media.Close()
 	}
 }
 
@@ -610,6 +621,10 @@ func (s *Server) handleConnection(conn net.Conn) {
 		startSubscription := false
 
 		switch req.Method {
+		case "Media.List", "Media.Metadata", "Media.Status", "Media.Play", "Media.Pause",
+			"Media.PlayPause", "Media.Stop", "Media.Next", "Media.Previous", "Media.Position",
+			"Media.Volume", "Media.Loop", "Media.Shuffle", "Media.Open":
+			result, err = s.handleMedia(strings.TrimPrefix(req.Method, "Media."), req.Params)
 		case "Window.List":
 			result = s.cache.GetWindows()
 		case "Window.Active":
@@ -1758,6 +1773,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 				"compositor":    s.compositorName(),
 				"applications":  s.apps != nil,
 				"icons":         s.iconResolver != nil,
+				"media":         s.media != nil,
 				"notifications": s.notifications != nil && s.notifications.Status() == "available",
 				"tray":          s.tray != nil && s.tray.Status() == "available",
 			}
