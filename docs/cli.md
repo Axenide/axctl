@@ -213,6 +213,35 @@ positive or negative delta. Common names include `backlight`,
 `backlight-<device>`, and `ddc-<bus>`. See [System services](services.md) for
 permissions, dependencies, and persistence.
 
+## Media players
+
+```sh
+axctl media list
+axctl media metadata --all
+axctl media --player vlc metadata xesam:title
+axctl media --player vlc play-pause
+axctl media --player vlc position 15-
+axctl media --player vlc volume 0.1+
+axctl media --player vlc open ./song.ogg
+```
+
+The `media` commands return JSON and work without a compositor. `list` returns
+player names, including distinct instance names such as `vlc.instance123`.
+Use `--player` (`-p`) to target a name, or `--all` (`-a`) to get a separate
+result or error for each matching player. Without `--all`, axctl selects the
+first matching player that supports the action. A base name matches its
+instances too; an exact name takes precedence.
+
+`metadata [KEY]` returns the full MPRIS metadata object or one field.
+`status` returns `"Playing"`, `"Paused"`, or `"Stopped"`. Playback controls
+are `play`, `pause`, `play-pause`, `stop`, `next`, and `previous`.
+`position`, `volume`, `loop`, and `shuffle` read the current value when
+called without an argument. Position is in seconds; add a trailing `+` or `-`
+for a relative seek or volume change. `loop` accepts `None`, `Track`, or
+`Playlist`; `shuffle` accepts `On`, `Off`, or `Toggle` and reads as a boolean.
+`open` takes a URI or a file path; relative paths are resolved by the CLI.
+See [Media IPC](ipc-api.md#media-players) for result shapes and errors.
+
 ## Applications and icons
 
 ```sh

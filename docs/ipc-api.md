@@ -204,6 +204,35 @@ Internal-panel IDs are kernel-derived, but the current `brightnessctl` calls
 select by class without passing an individual device name; see [System
 services](services.md) for the resulting multi-panel limitation.
 
+## Media players
+
+`Media.List` takes `{}` and returns an array of session-bus MPRIS player names
+in lexical order. Names omit `org.mpris.MediaPlayer2.` and keep instance
+suffixes. An empty session returns `[]`.
+
+All other `Media.*` methods accept optional `"player": string` and
+`"all": boolean`. A player selector matches the exact name and any instances
+with that base name, with an exact match first. Without `all`, axctl returns
+the first result from a matching player that supports the operation. Other
+errors are reported immediately instead of retrying a control on a different
+player.
+
+| Method | Additional params | Result |
+| --- | --- | --- |
+| `Media.Metadata` | `{ "key"?: string }` | Metadata object with native MPRIS keys (`xesam:title`, `mpris:artUrl`, etc.), or the selected field's JSON value. Common aliases include `title`, `artist`, and `album`. `mpris:length` is in microseconds. |
+| `Media.Status` | None | `"Playing"`, `"Paused"`, or `"Stopped"`. |
+| `Media.Play`, `Media.Pause`, `Media.PlayPause`, `Media.Stop`, `Media.Next`, `Media.Previous` | None | `true` if the player accepted the command. |
+| `Media.Position` | `{ "value"?: string }` | Position in seconds, or `true` when seeking. Use `"45"` for absolute or `"5-"`/`"5+"` for relative. |
+| `Media.Volume` | `{ "value"?: string }` | Volume as a number (`1` is 100%), or `true` when set. Use a trailing `+` or `-` for a relative change. |
+| `Media.Loop` | `{ "value"?: string }` | `"None"`, `"Track"`, or `"Playlist"`; supply one of these to set it and get `true`. |
+| `Media.Shuffle` | `{ "value"?: string }` | Current boolean, or `true` when set to `On`, `Off`, or `Toggle`. |
+| `Media.Open` | `{ "value": string }` | `true` if the player accepted the URI or absolute file path. |
+
+With `all: true`, each matching player has its own entry, either
+`{ "player": string, "result": ... }` or `{ "player": string, "error": string }`.
+An unfiltered all-player operation returns `[]` when no players are running.
+An explicit selector that matches no players returns a request error.
+
 ## Applications, icons, and service status
 
 | Method | Parameters | Result/semantics |
@@ -219,7 +248,7 @@ services](services.md) for the resulting multi-panel limitation.
 | `Icon.Resolve` | `{ "name": string, "size"?: int, "scale"?: int }` | `{ "path": string }`; empty if not found. |
 | `Icon.ResolveMany` | `{ "names": string[], "size"?: int, "scale"?: int }` | Map of icon names to paths (missing icons map to an empty string). |
 | `Icon.Theme` | `{}` | `{ "name": string }`, the theme detected when the resolver was created. |
-| `Service.Status` | `{}` | `{ "apiVersion": 1, "compositor": string, "applications": bool, "icons": bool, "notifications": bool, "tray": bool }`; `applications`/`icons` report initialization, while `notifications`/`tray` are true only when available. |
+| `Service.Status` | `{}` | `{ "apiVersion": 1, "compositor": string, "applications": bool, "icons": bool, "media": bool, "notifications": bool, "tray": bool }`; `applications`/`icons`/`media` report initialization, while `notifications`/`tray` are true only when available. |
 
 `Entry` has this JSON shape; optional fields are omitted when empty, and false
 boolean fields are omitted:

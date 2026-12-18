@@ -34,8 +34,8 @@ Environment variables and socket discovery:
 
 `System.GetCompositor` returns `hyprland`, `niri`, `mango`, or `unknown`.
 If no compositor is found, the daemon can still provide independent services
-such as the application catalog and icon resolution. Methods that require a
-compositor will return an error.
+such as the application catalog, icon resolution, and MPRIS media controls.
+Methods that require a compositor will return an error.
 
 ## axctl socket and authorization
 
@@ -91,6 +91,8 @@ The data source depends on the operation:
 - `System.Subscribe` sends a `State.Dump` first, followed by events.
 - Applications, icons, notifications, and tray data come from their respective
   services, not the window cache.
+- Media player queries and controls use the daemon's session D-Bus connection,
+  not a compositor adapter or a cached player list.
 
 The cache is optimized for frequent queries. The server refreshes or patches it
 before broadcasting the corresponding event where possible; the attached state

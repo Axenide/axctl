@@ -153,6 +153,20 @@ that are still published but are not registered with the active watcher.
 The tray RPC API has no CLI subcommands; use the methods described in the
 [IPC API](ipc-api.md).
 
+## Media players (MPRIS)
+
+The daemon discovers running MPRIS players on the session D-Bus and reads or
+controls each instance directly. No compositor or `playerctl` process is
+required. The daemon must run on the same session bus as the players; if D-Bus
+is unavailable, media requests fail without preventing the daemon from
+serving other requests.
+
+Players determine the metadata and controls they expose. For example, album
+art is normally a URI from `mpris:artUrl`, not an image returned by axctl.
+Queries are on demand; player changes are not included in `State.Dump` or
+streamed by `axctl subscribe`. See [Media CLI](cli.md#media-players) and
+[Media IPC](ipc-api.md#media-players).
+
 ## Brightness
 
 Brightness sources are:

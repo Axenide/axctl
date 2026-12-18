@@ -38,6 +38,7 @@ axctl system get-compositor
 axctl window list
 axctl workspace list
 axctl monitor list
+axctl media list
 ```
 
 Treat window and workspace IDs as opaque strings, even if they look numeric.
@@ -45,6 +46,10 @@ Use IDs returned by the current session, and pass an explicit target when an
 action would otherwise use the active window. Check `axctl docs compositors`
 before relying on the same action across backends; unsupported operations and
 toggle-only behavior are not interchangeable.
+
+For MPRIS players, use `axctl media metadata --all` to inspect metadata for
+each instance and `axctl media --player NAME` to target a control. See
+`axctl docs cli` and `axctl docs ipc-api` for the media commands and results.
 
 If the CLI cannot connect, check whether the daemon is running and whether both
 processes use the same socket. The order is `AXCTL_SOCKET`,
