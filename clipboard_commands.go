@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 
 	"axctl/pkg/server"
@@ -18,7 +19,10 @@ const clipboardUsage = `Usage: axctl clipboard <action>
 
   copy [--mime MIME]            Copy bytes from stdin (default: text/plain;charset=utf-8)
   paste [--mime MIME] [--id ID] Write current or historical bytes to stdout
-  history                       List history metadata as JSON
+  history [list]                List history metadata as JSON
+  history clear                 Delete all stored items; leave the active selection intact
+  history delete ID             Delete one stored item
+  history move ID POSITION      Move a stored item to a 1-based position
   restore ID                    Advertise a history item's representations as the current clipboard
   clear                        Clear only the active selection; leave history intact
   types                        List active selection MIME types as a JSON array
@@ -75,7 +79,8 @@ func runClipboardCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		return fail("%s", resp.Error)
 	}
 	switch method {
-	case "Clipboard.Copy", "Clipboard.Restore", "Clipboard.Clear":
+	case "Clipboard.Copy", "Clipboard.Restore", "Clipboard.Clear",
+		"Clipboard.HistoryClear", "Clipboard.HistoryDelete", "Clipboard.HistoryMove":
 		var ok bool
 		if err := json.Unmarshal(resp.Result, &ok); err != nil || !ok {
 			return fail("daemon did not confirm success")
@@ -104,9 +109,9 @@ func runClipboardCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 	return 0
 }
 
-func parseClipboardArgs(args []string) (string, map[string]string, error) {
+func parseClipboardArgs(args []string) (string, map[string]any, error) {
 	action, values := args[0], args[1:]
-	params := make(map[string]string)
+	params := make(map[string]any)
 	switch action {
 	case "copy", "paste":
 		for len(values) > 0 {
@@ -129,7 +134,7 @@ func parseClipboardArgs(args []string) (string, map[string]string, error) {
 			params[key] = values[1]
 			values = values[2:]
 		}
-		if action == "copy" && params["mimeType"] == "" {
+		if action == "copy" && params["mimeType"] == nil {
 			params["mimeType"] = "text/plain;charset=utf-8"
 		}
 	case "restore":
@@ -137,7 +142,9 @@ func parseClipboardArgs(args []string) (string, map[string]string, error) {
 			return "", nil, fmt.Errorf("restore requires one history ID")
 		}
 		params["id"] = values[0]
-	case "history", "status", "clear", "types":
+	case "history":
+		return parseClipboardHistoryArgs(values)
+	case "status", "clear", "types":
 		if len(values) != 0 {
 			return "", nil, fmt.Errorf("%s does not accept arguments", action)
 		}
@@ -145,4 +152,36 @@ func parseClipboardArgs(args []string) (string, map[string]string, error) {
 		return "", nil, fmt.Errorf("unknown action")
 	}
 	return "Clipboard." + capitalize(action), params, nil
+}
+
+func parseClipboardHistoryArgs(args []string) (string, map[string]any, error) {
+	params := make(map[string]any)
+	if len(args) == 0 || (len(args) == 1 && args[0] == "list") {
+		return "Clipboard.History", params, nil
+	}
+	switch args[0] {
+	case "clear":
+		if len(args) == 1 {
+			return "Clipboard.HistoryClear", params, nil
+		}
+	case "delete", "move":
+		want := 2
+		if args[0] == "move" {
+			want = 3
+		}
+		if len(args) != want || args[1] == "" || strings.HasPrefix(args[1], "-") {
+			break
+		}
+		params["id"] = args[1]
+		if args[0] == "delete" {
+			return "Clipboard.HistoryDelete", params, nil
+		}
+		position, err := strconv.Atoi(args[2])
+		if err != nil || position < 1 {
+			return "", nil, fmt.Errorf("history position must be a positive integer")
+		}
+		params["position"] = position
+		return "Clipboard.HistoryMove", params, nil
+	}
+	return "", nil, fmt.Errorf("expected history [list|clear|delete ID|move ID POSITION]")
 }

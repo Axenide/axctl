@@ -19,25 +19,29 @@ func TestClipboardCLIBinaryRoundTrip(t *testing.T) {
 	for _, tc := range []struct {
 		name, method string
 		args         []string
-		params       map[string]string
+		params       map[string]any
 		input, want  []byte
 		result       any
 	}{
 		{"copy", "Clipboard.Copy", []string{"copy", "--mime", "image/png"},
-			map[string]string{"mimeType": "image/png", "data": encoded}, payload, nil, true},
+			map[string]any{"mimeType": "image/png", "data": encoded}, payload, nil, true},
 		{"paste", "Clipboard.Paste", []string{"paste", "--mime", "image/png", "--id", "123"},
-			map[string]string{"mimeType": "image/png", "id": "123"}, nil, payload,
+			map[string]any{"mimeType": "image/png", "id": "123"}, nil, payload,
 			map[string]string{"mimeType": "image/png", "data": encoded}},
 		{"empty copy", "Clipboard.Copy", []string{"copy"},
-			map[string]string{"mimeType": "text/plain;charset=utf-8", "data": ""}, nil, nil, true},
-		{"empty paste", "Clipboard.Paste", []string{"paste"}, map[string]string{}, nil, nil,
+			map[string]any{"mimeType": "text/plain;charset=utf-8", "data": ""}, nil, nil, true},
+		{"empty paste", "Clipboard.Paste", []string{"paste"}, map[string]any{}, nil, nil,
 			map[string]string{"mimeType": "text/plain;charset=utf-8", "data": ""}},
-		{"restore", "Clipboard.Restore", []string{"restore", "123"}, map[string]string{"id": "123"}, nil, nil, true},
-		{"clear", "Clipboard.Clear", []string{"clear"}, map[string]string{}, nil, nil, true},
-		{"types", "Clipboard.Types", []string{"types"}, map[string]string{}, nil,
+		{"restore", "Clipboard.Restore", []string{"restore", "123"}, map[string]any{"id": "123"}, nil, nil, true},
+		{"clear", "Clipboard.Clear", []string{"clear"}, map[string]any{}, nil, nil, true},
+		{"types", "Clipboard.Types", []string{"types"}, map[string]any{}, nil,
 			[]byte("[\n  \"image/png\",\n  \"text/plain\"\n]\n"), []string{"image/png", "text/plain"}},
-		{"history", "Clipboard.History", []string{"history"}, map[string]string{}, nil,
+		{"history", "Clipboard.History", []string{"history"}, map[string]any{}, nil,
 			[]byte("[\n  {\n    \"id\": \"123\"\n  }\n]\n"), []map[string]string{{"id": "123"}}},
+		{"history list", "Clipboard.History", []string{"history", "list"}, map[string]any{}, nil, []byte("[]\n"), []any{}},
+		{"history clear", "Clipboard.HistoryClear", []string{"history", "clear"}, map[string]any{}, nil, nil, true},
+		{"history delete", "Clipboard.HistoryDelete", []string{"history", "delete", "123"}, map[string]any{"id": "123"}, nil, nil, true},
+		{"history move", "Clipboard.HistoryMove", []string{"history", "move", "123", "2"}, map[string]any{"id": "123", "position": float64(2)}, nil, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "clipboard.sock")
@@ -48,9 +52,9 @@ func TestClipboardCLIBinaryRoundTrip(t *testing.T) {
 			}
 			defer listener.Close()
 			type request struct {
-				ID     int               `json:"id"`
-				Method string            `json:"method"`
-				Params map[string]string `json:"params"`
+				ID     int            `json:"id"`
+				Method string         `json:"method"`
+				Params map[string]any `json:"params"`
 			}
 			var received request
 			done := make(chan error, 1)
@@ -96,6 +100,8 @@ func TestClipboardCLIArgumentsAndLimit(t *testing.T) {
 		{"paste", "--id", "--mime"}, {"paste", "--id", "a", "--id", "b"},
 		{"restore"}, {"restore", "a", "b"}, {"history", "extra"}, {"status", "--mime", "text/plain"},
 		{"clear", "extra"}, {"types", "extra"},
+		{"history", "clear", "extra"}, {"history", "delete"}, {"history", "move", "id", "0"},
+		{"history", "move", "id", "abc"}, {"history", "move", "id"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := runClipboardCLI(args, nil, &stdout, &stderr); code != 2 || stdout.Len() != 0 || stderr.Len() == 0 {
