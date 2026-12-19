@@ -61,6 +61,8 @@ func main() {
 		runSubscribe()
 	case "media":
 		os.Exit(runMediaCLI(remainingArgs[1:], os.Stdout, os.Stderr))
+	case "clipboard":
+		os.Exit(runClipboardCLI(remainingArgs[1:], os.Stdin, os.Stdout, os.Stderr))
 	case "window", "workspace", "monitor", "layout", "config", "system", "darkmode", "brightness", "overview", "application", "icon", "notification":
 		if len(remainingArgs) < 2 {
 			usage()
@@ -132,6 +134,7 @@ func usage() {
 	fmt.Println("    active                  List active notifications")
 	fmt.Println("    dismiss <id>            Dismiss an active notification")
 	fmt.Println("\n  media <action> [args]     List, inspect, and control MPRIS players (see media --help)")
+	fmt.Println("  clipboard <action>       Copy, paste, and query clipboard history (see clipboard --help)")
 	fmt.Println("\n  monitor <action> [args]")
 	fmt.Println("    list                    List all monitors")
 	fmt.Println("    focus <id>              Focus monitor")
@@ -304,35 +307,43 @@ func runDaemon(customConfigPath string) {
 	if configPath == "" {
 		configPath = config.DefaultConfigPath()
 	}
-	if _, statErr := os.Stat(configPath); statErr == nil && comp != nil {
+	if _, statErr := os.Stat(configPath); statErr == nil {
 		cfg, cfgErr := config.LoadConfig(configPath)
 		if cfgErr != nil {
 			fmt.Printf("[axctl-config] Error loading config: %v\n", cfgErr)
 		} else {
 			fmt.Printf("[axctl-config] Loaded config from %s\n", configPath)
-			configDir := filepath.Dir(configPath)
-			if applyErr := config.ApplyConfig(cfg, comp, configDir); applyErr != nil {
-				fmt.Printf("[axctl-config] Error applying config: %v\n", applyErr)
-			} else {
-				srv.SeedConfigState(cfg.ToIPCConfig())
+			if options := cfg.Clipboard; options != nil && options.Enabled != nil && *options.Enabled {
+				if err := srv.StartClipboard(options.History != nil && *options.History); err != nil {
+					fmt.Printf("Warning: Failed to start clipboard manager: %v\n", err)
+				}
+			}
+			if comp != nil {
+				configDir := filepath.Dir(configPath)
+				if applyErr := config.ApplyConfig(cfg, comp, configDir); applyErr != nil {
+					fmt.Printf("[axctl-config] Error applying config: %v\n", applyErr)
+				} else {
+					srv.SeedConfigState(cfg.ToIPCConfig())
+				}
 			}
 		}
 
-		// Watch for config changes
-		watcher, watchErr := config.NewConfigWatcher()
-		if watchErr != nil {
-			fmt.Printf("[axctl-config] Warning: could not start watcher: %v\n", watchErr)
-		} else {
-			configDir := filepath.Dir(configPath)
-			watcher.Start(configPath, func(newCfg *config.TOMLConfig) {
-				fmt.Println("[axctl-config] Config changed, reloading...")
-				if applyErr := config.ApplyConfig(newCfg, comp, configDir); applyErr != nil {
-					fmt.Printf("[axctl-config] Error applying config: %v\n", applyErr)
-				} else {
-					srv.SeedConfigState(newCfg.ToIPCConfig())
-				}
-			})
-			cfgWatcher = watcher
+		if comp != nil {
+			watcher, watchErr := config.NewConfigWatcher()
+			if watchErr != nil {
+				fmt.Printf("[axctl-config] Warning: could not start watcher: %v\n", watchErr)
+			} else {
+				configDir := filepath.Dir(configPath)
+				watcher.Start(configPath, func(newCfg *config.TOMLConfig) {
+					fmt.Println("[axctl-config] Config changed, reloading...")
+					if applyErr := config.ApplyConfig(newCfg, comp, configDir); applyErr != nil {
+						fmt.Printf("[axctl-config] Error applying config: %v\n", applyErr)
+					} else {
+						srv.SeedConfigState(newCfg.ToIPCConfig())
+					}
+				})
+				cfgWatcher = watcher
+			}
 		}
 	} else if comp != nil {
 		fmt.Printf("[axctl-config] No config file at %s, skipping\n", configPath)

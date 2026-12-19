@@ -36,6 +36,8 @@ type Server struct {
 	idleMgr       *IdleManager
 	media         mediaPlayerClient
 	mediaErr      error
+	clipboard     *clipboardService
+	clipboardErr  error
 
 	mu           sync.RWMutex
 	overviewOpen *bool
@@ -154,6 +156,9 @@ func (s *Server) Close() {
 	}
 	if s.media != nil {
 		_ = s.media.Close()
+	}
+	if s.clipboard != nil {
+		s.clipboard.close()
 	}
 }
 
@@ -622,6 +627,9 @@ func (s *Server) handleConnection(conn net.Conn) {
 		startSubscription := false
 
 		switch req.Method {
+		case "Clipboard.Copy", "Clipboard.Paste", "Clipboard.Clear", "Clipboard.Types",
+			"Clipboard.History", "Clipboard.Restore", "Clipboard.Status":
+			result, err = s.handleClipboard(strings.TrimPrefix(req.Method, "Clipboard."), req.Params)
 		case "Media.List", "Media.Info", "Media.Metadata", "Media.Status", "Media.Play", "Media.Pause",
 			"Media.PlayPause", "Media.Stop", "Media.Next", "Media.Previous", "Media.Position",
 			"Media.Volume", "Media.Loop", "Media.Shuffle", "Media.Open":
