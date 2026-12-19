@@ -13,6 +13,7 @@ import (
 const (
 	playerPrefix = "org.mpris.MediaPlayer2."
 	playerPath   = dbus.ObjectPath("/org/mpris/MediaPlayer2")
+	rootIface    = "org.mpris.MediaPlayer2"
 	playerIface  = "org.mpris.MediaPlayer2.Player"
 	properties   = "org.freedesktop.DBus.Properties"
 )
@@ -59,6 +60,9 @@ func (c *Client) Execute(ctx context.Context, player, action string, value *stri
 		return nil, err
 	}
 	p := endpoint{ctx: ctx, object: c.conn.Object(owner, playerPath)}
+	if action == "Info" {
+		return p.info(player)
+	}
 	return p.execute(action, value, key)
 }
 
