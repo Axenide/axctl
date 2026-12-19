@@ -252,6 +252,30 @@ Use `axctl subscribe` to receive live player, playback, metadata, and seek
 notifications. See [Events](events.md#independent-service-events) for the
 `Event.Media*` payloads.
 
+## Clipboard
+
+Enable the [clipboard service](configuration.md#clipboard) in the daemon
+configuration and restart the daemon. `copy` reads stdin, and `paste` writes
+the exact bytes to stdout with no added newline.
+
+```sh
+printf '%s' 'Hello' | axctl clipboard copy
+axctl clipboard paste
+axctl clipboard copy --mime image/png < screenshot.png
+axctl clipboard paste --mime image/png > current.png
+axctl clipboard types
+axctl clipboard status
+axctl clipboard history
+axctl clipboard paste --id <id> --mime image/png > saved.png
+axctl clipboard restore <id>
+axctl clipboard clear
+```
+
+`restore` makes all the saved formats the current selection. `paste --id`
+reads the item without changing the current selection. `clear` clears only
+the active selection, not the history. See [Clipboard IPC](ipc-api.md#clipboard)
+and [System services](services.md#clipboard) for limits and privacy behavior.
+
 ## Applications and icons
 
 ```sh

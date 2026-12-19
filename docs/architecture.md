@@ -93,6 +93,9 @@ The data source depends on the operation:
   services, not the window cache.
 - Media player queries and controls use the daemon's session D-Bus connection,
   not a compositor adapter or a cached player list.
+- The opt-in clipboard manager uses a separate Wayland connection and
+  discovers clipboard support from advertised protocols, not the selected
+  compositor adapter. History writes are separate from clipboard ownership.
 
 The cache is optimized for frequent queries. The server refreshes or patches it
 before broadcasting the corresponding event where possible; the attached state

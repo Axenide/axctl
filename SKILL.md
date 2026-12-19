@@ -52,6 +52,11 @@ For MPRIS players, use `axctl media info --all` for identity and capabilities,
 a control. For an integration, subscribe before querying initial state.
 See `axctl docs cli`, `axctl docs ipc-api`, and `axctl docs events`.
 
+For the clipboard, start with `axctl clipboard status`. `copy` reads stdin,
+`paste` writes raw bytes, and `history` only lists metadata. Read
+`axctl docs configuration` before enabling this service or its optional
+encrypted history. Clipboard operations can alter or expose user data.
+
 If the CLI cannot connect, check whether the daemon is running and whether both
 processes use the same socket. The order is `AXCTL_SOCKET`,
 `$XDG_RUNTIME_DIR/axctl.sock`, then `/tmp/axctl-<uid>.sock`. If you need to start

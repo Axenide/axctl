@@ -45,7 +45,7 @@ absolute paths, backslashes, and `..` segments are rejected.
 - [Backends](compositors.md): differences and unsupported operations in
   Hyprland, niri, and Mango.
 - [System services](services.md): applications, icons, notifications, tray,
-  MPRIS media players, brightness, idle, dark mode, and modifier-alone binds.
+  MPRIS media players, clipboard, brightness, idle, dark mode, and modifier-alone binds.
 - [Agent guide](../SKILL.md): practical workflows and integration checks.
 - [JSON data schema](wayland_schema.json): structural schema for shared state
   objects; available in the repository, not bundled in the CLI.

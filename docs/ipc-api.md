@@ -36,7 +36,9 @@ Errors are strings, not standard JSON-RPC error objects:
 
 The server accepts multiple sequential requests on the same connection. After
 starting a subscription (`System.Subscribe`), that connection is dedicated to
-receiving notifications; use another connection for new requests.
+receiving notifications; use another connection for new requests. Requests
+are limited to 24 MiB of JSON before decoding; the daemon closes a connection
+that exceeds this limit.
 
 ## Compositor state
 
@@ -269,6 +271,28 @@ that contain an `error`.
 players to `State.Dump`. Subscribe before querying `Media.Info` with
 `{"all":true}` to initialize or reconnect. See
 [Events](events.md#independent-service-events) for handling changes.
+
+## Clipboard
+
+The clipboard service is opt-in and independent of axctl's compositor IPC.
+Bytes in clipboard RPC messages are base64-encoded. The empty string
+represents a valid zero-byte payload. Copy, clear, and restore return `true`
+on success.
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `Clipboard.Copy` | `{ "mimeType": string, "data": string }` | Advertise a single representation as the current selection. |
+| `Clipboard.Paste` | `{ "mimeType"?: string, "id"?: string }` | `{ "mimeType": string, "data": string }`. With `id`, reads a history item without changing the selection. Without `mimeType`, prefers common text types and otherwise uses the first MIME type in lexical order. |
+| `Clipboard.Types` | `{}` | Sorted array of available MIME types for the current selection. |
+| `Clipboard.Clear` | `{}` | Clear only the current selection, not the history. |
+| `Clipboard.History` | `{}` | Newest-first array of `{ "id": string, "date": string, "formats": [{ "mimeType": string, "size": number, "checksum": string }] }`. Dates are UTC RFC 3339; sizes are bytes; checksums are SHA-256 hex over each representation's exact bytes. |
+| `Clipboard.Restore` | `{ "id": string }` | Set the current selection to all stored formats without adding a duplicate history entry. |
+| `Clipboard.Status` | `{}` | `{ "available": bool, "mimeTypes": string[], "history": string, "error"?: string, "historyError"?: string, "historyDropped"?: number }`. `history` can be `disabled`, `ready`, `locked`, or `unavailable`. |
+
+Copy acknowledgement is independent of history persistence. A slow or
+unavailable keyring or storage write does not block ownership of the selection.
+The optional `historyDropped` counts selections the daemon did not archive
+because the history writer was busy or a write failed.
 
 ## Applications, icons, and service status
 

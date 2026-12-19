@@ -169,6 +169,37 @@ not include players. See
 [Events](events.md#independent-service-events), [Media CLI](cli.md#media-players),
 and [Media IPC](ipc-api.md#media-players).
 
+## Clipboard
+
+Axctl can manage the regular Wayland clipboard on one seat. The daemon uses
+`ext-data-control-v1` or falls back to `wlr-data-control` when offered by the
+compositor. It does not require `wl-copy` or `wl-paste`. There is no X11 or
+primary-selection backend. Use only one clipboard manager at a time to avoid
+competing for ownership.
+
+After capturing an offer, the daemon re-offers its MIME representations from
+memory. They remain available after the source exits if axctl finished
+capturing them in time. The protocols cannot make this handoff atomic. Axctl
+does not replace oversized, failed, obsolete, or KDE password-marked offers.
+An item can contain at most 16 formats and 16 MiB total. Formats that the
+manager cannot capture are not available through `axctl clipboard paste`.
+
+History is separately opt-in. Both payloads and the metadata index are
+encrypted and authenticated under a per-user key from the running desktop
+Secret Service. Axctl does not unlock the keyring or fall back to plaintext.
+Copy and paste still work in memory while it is locked or unavailable.
+History can contain sensitive data from applications that do not mark their
+selections. Encryption protects stored history, not a selection offered to
+other apps in your session.
+
+The history stores up to 100 items or 128 MiB of payloads under
+`$XDG_STATE_HOME/axctl/clipboard` (default `~/.local/state/axctl/clipboard`).
+If its writer is busy or unavailable, a copy can succeed without being
+archived. History survives daemon restarts; the active selection is not
+automatically restored. To discard stored history, stop the daemon before
+removing that history directory. See [Configuration](configuration.md#clipboard)
+and the [CLI reference](cli.md#clipboard).
+
 ## Brightness
 
 Brightness sources are:

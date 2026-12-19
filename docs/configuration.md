@@ -14,11 +14,10 @@ compatibility file `~/.local/share/ambxst/axctl.toml`. You can also specify a
 different file with `axctl -c <path> daemon`.
 
 All sections are optional. If no TOML file exists, the daemon runs without
-generating config. If both the file and a compositor are available, the daemon
-attempts to load it at startup and watches the main file and its resolved
-imports. Without a compositor, TOML application and the config watcher are
-skipped. Invalid TOML or a config generation error is reported in the logs; do
-not assume the new state was applied.
+generating config. The daemon loads TOML at startup; if a compositor is
+available, it also applies compositor settings and watches the main file and
+its resolved imports. Invalid TOML or a config generation error is reported
+in the logs; do not assume the new state was applied.
 
 ## Imports and precedence
 
@@ -278,3 +277,20 @@ cached state is rebuilt from TOML or from an explicit `Config.Apply`.
 
 `Config.Reload` only asks the compositor to reload. To change the persistent
 source, edit the TOML file; the watcher applies changes when it detects them.
+
+## Clipboard
+
+The Wayland clipboard service is disabled by default. Add this to the daemon
+configuration and restart the daemon to enable selection persistence:
+
+```toml
+[clipboard]
+enabled = true
+history = true
+```
+
+Omit `history` or set it to `false` to keep the active selection in memory
+without writing a history. History needs the desktop session's Secret Service
+keyring; it is never written without a key. These two settings are read only
+at daemon startup. See [Clipboard](services.md#clipboard) for limits and
+interactions with other clipboard managers.
