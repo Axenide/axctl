@@ -163,8 +163,9 @@ serving other requests.
 
 Players determine the metadata and controls they expose. For example, album
 art is normally a URI from `mpris:artUrl`, not an image returned by axctl.
-Use `axctl subscribe` for live media events and `Media.List` for the initial
-player list; `State.Dump` does not include players. See
+Use `axctl subscribe` for live media events and `Media.Info` with `all: true`
+for the initial player list, identity, and capabilities; `State.Dump` does
+not include players. See
 [Events](events.md#independent-service-events), [Media CLI](cli.md#media-players),
 and [Media IPC](ipc-api.md#media-players).
 

@@ -219,6 +219,7 @@ player.
 
 | Method | Additional params | Result |
 | --- | --- | --- |
+| `Media.Info` | None | Read-only `PlayerInfo` for the selected instance, or per-player entries with `all: true`. |
 | `Media.Metadata` | `{ "key"?: string }` | Metadata object with native MPRIS keys (`xesam:title`, `mpris:artUrl`, etc.), or the selected field's JSON value. Common aliases include `title`, `artist`, and `album`. `mpris:length` is in microseconds. |
 | `Media.Status` | None | `"Playing"`, `"Paused"`, or `"Stopped"`. |
 | `Media.Play`, `Media.Pause`, `Media.PlayPause`, `Media.Stop`, `Media.Next`, `Media.Previous` | None | `true` if the player accepted the command. |
@@ -233,8 +234,34 @@ With `all: true`, each matching player has its own entry, either
 An unfiltered all-player operation returns `[]` when no players are running.
 An explicit selector that matches no players returns a request error.
 
+`Media.Info` reads the player's current properties, not track metadata:
+
+```ts
+type PlayerInfo = {
+  player: string;
+  identity?: string;
+  desktopEntry?: string;
+  canControl?: boolean;
+  canPlay?: boolean;
+  canPause?: boolean;
+  canGoNext?: boolean;
+  canGoPrevious?: boolean;
+  canSeek?: boolean;
+};
+```
+
+`player` is the exact name returned by `Media.List`. `identity` is the display
+name; `desktopEntry` is the advertised desktop entry name without the
+`.desktop` suffix. Missing or unusable properties are omitted. A boolean
+reported as `false` is included: the player explicitly says it does not
+support that operation right now. With `{"all":true}`, each successful entry
+has a `PlayerInfo` as its `result`; the outer `player` also identifies entries
+that contain an `error`.
+
 `System.Subscribe` streams live `Event.Media*` notifications without adding
-players to `State.Dump`. See [Events](events.md#independent-service-events).
+players to `State.Dump`. Subscribe before querying `Media.Info` with
+`{"all":true}` to initialize or reconnect. See
+[Events](events.md#independent-service-events) for handling changes.
 
 ## Applications, icons, and service status
 

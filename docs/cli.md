@@ -217,6 +217,7 @@ permissions, dependencies, and persistence.
 
 ```sh
 axctl media list
+axctl media info --all
 axctl media metadata --all
 axctl media --player vlc metadata xesam:title
 axctl media --player vlc play-pause
@@ -232,7 +233,9 @@ result or error for each matching player. Without `--all`, axctl selects the
 first matching player that supports the action. A base name matches its
 instances too; an exact name takes precedence.
 
-`metadata [KEY]` returns the full MPRIS metadata object or one field.
+`info` reads the player's display identity, desktop entry, and transport
+capabilities; it omits properties the player doesn't expose. `metadata [KEY]`
+returns the full MPRIS track metadata object or one field.
 `status` returns `"Playing"`, `"Paused"`, or `"Stopped"`. Playback controls
 are `play`, `pause`, `play-pause`, `stop`, `next`, and `previous`.
 `position`, `volume`, `loop`, and `shuffle` read the current value when

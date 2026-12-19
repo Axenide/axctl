@@ -91,13 +91,23 @@ optional. See the [IPC API](ipc-api.md) for more details about the methods.
 
 Media events identify the exact instance name returned by `Media.List`.
 `changed` contains the new values the player sent, such as `Metadata`,
-`PlaybackStatus`, `Volume`, `LoopStatus`, and `Shuffle`. If a property appears
-in `invalidated`, query the relevant `Media.*` method for its current value.
-There are no periodic playback-position updates.
+`PlaybackStatus`, `Volume`, `LoopStatus`, `Shuffle`, and capabilities such as
+`CanSeek`. Event keys keep their D-Bus spelling (`CanSeek` corresponds to
+`canSeek` in `Media.Info`). If a property appears in `invalidated`, query the
+relevant `Media.*` method for its current value. Use `Media.Info` for
+capabilities. There are no periodic playback-position updates.
 
 `State.Dump` does not contain players and the subscription does not replay
-prior media events. Open the subscription and query `Media.List` and
-`Media.Metadata` on a separate connection to initialize or resync a client.
+prior media events. To initialize or resync:
+
+1. Open `System.Subscribe` and wait for `State.Dump`.
+2. On a separate connection, query `Media.Info` with `{"all":true}` for the
+   player list, identities, and capabilities. Query `Media.Metadata` and
+   `Media.Status` separately if needed.
+3. Track changes by exact `player` name. Read `Media.Info` for added players,
+   remove entries on `Event.MediaPlayerRemoved`, and apply capability values
+   in `changed` or re-read invalidated ones. If events arrive during the
+   initial queries, re-read the affected players to reconcile the result.
 
 ## Ordering and slow consumers
 
