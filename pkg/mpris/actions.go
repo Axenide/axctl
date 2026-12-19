@@ -117,8 +117,14 @@ func (p endpoint) position(value *string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	id, ok := metadata["mpris:trackid"].Value().(dbus.ObjectPath)
-	if !ok || !id.IsValid() || id == "/org/mpris/MediaPlayer2/TrackList/NoTrack" {
+	var id dbus.ObjectPath
+	switch value := metadata["mpris:trackid"].Value().(type) {
+	case dbus.ObjectPath:
+		id = value
+	case string:
+		id = dbus.ObjectPath(value)
+	}
+	if !id.IsValid() || id == "/org/mpris/MediaPlayer2/TrackList/NoTrack" {
 		return nil, fmt.Errorf("%w: no valid current track ID", ErrUnsupported)
 	}
 	return p.mutate(playerIface+".SetPosition", id, int64(microseconds))

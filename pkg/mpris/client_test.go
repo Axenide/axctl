@@ -106,6 +106,68 @@ func mockPlayer(t *testing.T, suffix, title string) (*dbus.Conn, <-chan []any) {
 	return conn, calls
 }
 
+func TestAbsolutePositionTrackID(t *testing.T) {
+	isolatedBus(t)
+	const player = "seek-fixture"
+	_, calls := mockPlayer(t, player, "Track")
+	client, err := Connect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	ctx := t.Context()
+	target := client.conn.Object(playerPrefix+player, playerPath)
+	const path = "/com/spotify/track/test"
+	const noTrack = "/org/mpris/MediaPlayer2/TrackList/NoTrack"
+	for _, test := range []struct {
+		name  string
+		value any
+		valid bool
+	}{
+		{"object path", dbus.ObjectPath(path), true},
+		{"Spotify string", path, true},
+		{"missing", nil, false},
+		{"wrong type", int64(42), false},
+		{"invalid string", "spotify:track:test", false},
+		{"NoTrack string", noTrack, false},
+		{"NoTrack object path", dbus.ObjectPath(noTrack), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			metadata := map[string]dbus.Variant{}
+			if test.value != nil {
+				metadata["mpris:trackid"] = dbus.MakeVariant(test.value)
+			}
+			if err := target.CallWithContext(ctx, properties+".Set", 0, playerIface, "Metadata", dbus.MakeVariant(metadata)).Err; err != nil {
+				t.Fatal(err)
+			}
+			result, err := client.Execute(ctx, player, "Position", new("10.25"), "")
+			if !test.valid {
+				if !errors.Is(err, ErrUnsupported) {
+					t.Fatalf("absolute seek = %v, %v; expected ErrUnsupported", result, err)
+				}
+				select {
+				case call := <-calls:
+					t.Fatalf("unexpected transport call: %#v", call)
+				default:
+				}
+				return
+			}
+			if err != nil || result != true {
+				t.Fatalf("absolute seek = %v, %v; expected success", result, err)
+			}
+			select {
+			case call := <-calls:
+				want := []any{"SetPosition", dbus.ObjectPath(path), int64(10250000)}
+				if !reflect.DeepEqual(call, want) {
+					t.Fatalf("transport call = %#v; expected %#v", call, want)
+				}
+			default:
+				t.Fatal("player did not receive SetPosition")
+			}
+		})
+	}
+}
+
 func TestClient(t *testing.T) {
 	isolatedBus(t)
 	client, err := Connect()
