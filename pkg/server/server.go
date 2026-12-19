@@ -628,7 +628,8 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 		switch req.Method {
 		case "Clipboard.Copy", "Clipboard.Paste", "Clipboard.Clear", "Clipboard.Types",
-			"Clipboard.History", "Clipboard.Restore", "Clipboard.Status":
+			"Clipboard.History", "Clipboard.HistoryClear", "Clipboard.HistoryDelete", "Clipboard.HistoryMove",
+			"Clipboard.Restore", "Clipboard.Status":
 			result, err = s.handleClipboard(strings.TrimPrefix(req.Method, "Clipboard."), req.Params)
 		case "Media.List", "Media.Info", "Media.Metadata", "Media.Status", "Media.Play", "Media.Pause",
 			"Media.PlayPause", "Media.Stop", "Media.Next", "Media.Previous", "Media.Position",

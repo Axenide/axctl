@@ -38,23 +38,29 @@ type clipboardHistory interface {
 	List(context.Context) ([]clipboard.Entry, error)
 	Read(context.Context, string) (map[string][]byte, error)
 	Add(context.Context, map[string][]byte, time.Time) error
+	Clear(context.Context) error
+	Delete(context.Context, string) error
+	Move(context.Context, string, int) error
 	Close() error
 }
 
 type clipboardCapture struct {
 	formats map[string][]byte
 	date    time.Time
+	epoch   uint64
 }
 
 type clipboardService struct {
-	selection   clipboardSelection
-	history     clipboardHistory
-	historyErr  error
-	lock        *os.File
-	captures    chan clipboardCapture
-	historyStop context.CancelFunc
-	dropped     atomic.Uint64
-	worker      sync.WaitGroup
+	selection    clipboardSelection
+	history      clipboardHistory
+	historyErr   error
+	lock         *os.File
+	captures     chan clipboardCapture
+	historyStop  context.CancelFunc
+	historyMu    sync.Mutex
+	historyEpoch atomic.Uint64
+	dropped      atomic.Uint64
+	worker       sync.WaitGroup
 }
 
 func (s *Server) StartClipboard(withHistory bool) error {
@@ -115,9 +121,7 @@ func (c *clipboardService) startHistory(ctx context.Context) {
 				return
 			case capture := <-c.captures:
 				writeCtx, cancel := context.WithTimeout(ctx, clipboardTimeout)
-				if err := history.Add(writeCtx, capture.formats, capture.date); err != nil {
-					c.dropped.Add(1)
-				}
+				c.archive(writeCtx, capture)
 				cancel()
 			}
 		}
@@ -134,10 +138,29 @@ func (c *clipboardService) record(formats map[string][]byte) {
 		}
 	}
 	select {
-	case c.captures <- clipboardCapture{formats: formats, date: time.Now().UTC()}:
+	case c.captures <- clipboardCapture{formats: formats, date: time.Now().UTC(), epoch: c.historyEpoch.Load()}:
 	default:
 		c.dropped.Add(1)
 	}
+}
+
+func (c *clipboardService) archive(ctx context.Context, capture clipboardCapture) {
+	c.historyMu.Lock()
+	defer c.historyMu.Unlock()
+	if capture.epoch != c.historyEpoch.Load() {
+		return
+	}
+	if err := c.history.Add(ctx, capture.formats, capture.date); err != nil {
+		c.dropped.Add(1)
+	}
+}
+
+func (c *clipboardService) clearHistory(ctx context.Context) error {
+	c.historyMu.Lock()
+	defer c.historyMu.Unlock()
+	err := c.history.Clear(ctx)
+	c.historyEpoch.Add(1)
+	return err
 }
 
 func (c *clipboardService) close() {
@@ -161,12 +184,28 @@ func (s *Server) handleClipboard(action string, raw json.RawMessage) (any, error
 		ID       string  `json:"id"`
 		MIMEType string  `json:"mimeType"`
 		Data     *string `json:"data"`
+		Position *int    `json:"position"`
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &p) != nil {
 		return nil, errors.New("invalid clipboard params")
 	}
-	if p.ID != "" && action != "Paste" && action != "Restore" {
-		return nil, errors.New("clipboard id is only supported by Paste and Restore")
+	switch action {
+	case "Restore", "HistoryDelete", "HistoryMove":
+		if p.ID == "" {
+			return nil, errors.New("clipboard history ID is required")
+		}
+	case "Paste":
+	default:
+		if p.ID != "" {
+			return nil, errors.New("unexpected clipboard history ID")
+		}
+	}
+	if action == "HistoryMove" {
+		if p.Position == nil || *p.Position < 1 {
+			return nil, errors.New("clipboard history position must be a positive integer")
+		}
+	} else if p.Position != nil {
+		return nil, errors.New("clipboard position is only supported by HistoryMove")
 	}
 	if p.MIMEType != "" && (action != "Copy" && action != "Paste") {
 		return nil, errors.New("clipboard mimeType is only supported by Copy and Paste")
@@ -189,19 +228,26 @@ func (s *Server) handleClipboard(action string, raw json.RawMessage) (any, error
 		}
 		return nil, errors.New("clipboard manager is disabled")
 	}
-	if action == "History" || p.ID != "" {
+	if strings.HasPrefix(action, "History") || p.ID != "" {
 		if c.history == nil {
 			if c.historyErr != nil {
 				return nil, c.historyErr
 			}
 			return nil, errors.New("clipboard history is disabled")
 		}
-		if action == "History" {
+		switch action {
+		case "History":
 			return c.history.List(ctx)
+		case "HistoryClear":
+			err := c.clearHistory(ctx)
+			return err == nil, err
+		case "HistoryDelete":
+			err := c.history.Delete(ctx, p.ID)
+			return err == nil, err
+		case "HistoryMove":
+			err := c.history.Move(ctx, p.ID, *p.Position)
+			return err == nil, err
 		}
-	}
-	if action == "Restore" && p.ID == "" {
-		return nil, errors.New("clipboard restore requires a history ID")
 	}
 	if p.ID == "" || action == "Restore" {
 		if err := c.selection.Err(); err != nil {

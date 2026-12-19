@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -42,6 +43,9 @@ func (h *testClipboardHistory) Read(context.Context, string) (map[string][]byte,
 }
 
 func (*testClipboardHistory) Add(context.Context, map[string][]byte, time.Time) error { return nil }
+func (*testClipboardHistory) Clear(context.Context) error                             { return nil }
+func (*testClipboardHistory) Delete(context.Context, string) error                    { return nil }
+func (*testClipboardHistory) Move(context.Context, string, int) error                 { return nil }
 func (*testClipboardHistory) Close() error                                            { return nil }
 
 func TestClipboardRPCWithoutCompositor(t *testing.T) {
@@ -110,5 +114,74 @@ func TestClipboardHistorySkipsSensitiveFormats(t *testing.T) {
 	service.record(map[string][]byte{"text/plain": []byte("ordinary")})
 	if len(service.captures) != 1 || string((<-service.captures).formats["text/plain"]) != "ordinary" {
 		t.Fatal("a password-marked selection was queued for history")
+	}
+}
+
+func TestClipboardHistoryMutationsLeaveSelectionIntact(t *testing.T) {
+	history, err := clipboard.OpenHistory(filepath.Join(t.TempDir(), "history"), func(context.Context, bool) ([]byte, error) {
+		return make([]byte, 32), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = history.Close() })
+	ctx := t.Context()
+	if err := history.Add(ctx, map[string][]byte{"text/plain": []byte("first")}, time.Unix(100, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := history.Add(ctx, map[string][]byte{"text/plain": []byte("second")}, time.Unix(200, 0)); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := history.List(ctx)
+	if err != nil || len(initial) != 2 {
+		t.Fatalf("initial history = %v, %v", initial, err)
+	}
+	selection := &testSelection{formats: map[string][]byte{"text/plain": []byte("active")}}
+	s := &Server{servicesCtx: ctx, clipboard: &clipboardService{selection: selection, history: history}}
+	encoder, decoder := connectMediaTestRPC(t, s)
+	call := func(action string, params map[string]any, wantError bool) json.RawMessage {
+		t.Helper()
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := encoder.Encode(Request{ID: 1, Method: "Clipboard." + action, Params: raw}); err != nil {
+			t.Fatal(err)
+		}
+		var response struct {
+			Result json.RawMessage
+			Error  string
+		}
+		if err := decoder.Decode(&response); err != nil {
+			t.Fatal(err)
+		}
+		if (response.Error != "") != wantError {
+			t.Fatalf("%s: unexpected error result %q", action, response.Error)
+		}
+		return response.Result
+	}
+	call("HistoryMove", map[string]any{"id": initial[1].ID, "position": "1"}, true)
+	call("HistoryMove", map[string]any{"id": initial[1].ID}, true)
+	if got := string(call("HistoryMove", map[string]any{"id": initial[1].ID, "position": 1}, false)); got != "true" {
+		t.Fatalf("move response = %s", got)
+	}
+	moved, err := history.List(ctx)
+	if err != nil || !reflect.DeepEqual(moved, []clipboard.Entry{initial[1], initial[0]}) {
+		t.Fatalf("moved history = %v, %v", moved, err)
+	}
+	if got := string(call("HistoryDelete", map[string]any{"id": initial[0].ID}, false)); got != "true" {
+		t.Fatalf("delete response = %s", got)
+	}
+	call("Paste", map[string]any{"id": initial[0].ID}, true)
+	stale := clipboardCapture{formats: selection.Snapshot(), epoch: s.clipboard.historyEpoch.Load()}
+	if got := string(call("HistoryClear", nil, false)); got != "true" {
+		t.Fatalf("clear response = %s", got)
+	}
+	s.clipboard.archive(ctx, stale)
+	if got := string(call("History", nil, false)); got != "[]" {
+		t.Fatalf("history after clearing = %s", got)
+	}
+	if got := string(call("Paste", nil, false)); got != `{"data":"YWN0aXZl","mimeType":"text/plain"}` {
+		t.Fatalf("active selection changed: %s", got)
 	}
 }
