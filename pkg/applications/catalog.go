@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -274,6 +275,7 @@ func (c *Catalog) Launch(id, actionID string, uris []string) error {
 		}
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if entry.WorkingDirectory != "" {
 		cmd.Dir = entry.WorkingDirectory
 	}
@@ -281,9 +283,7 @@ func (c *Catalog) Launch(id, actionID string, uris []string) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("launch %s: %w", id, err)
 	}
-	if err := cmd.Process.Release(); err != nil {
-		return err
-	}
+	go cmd.Wait()
 	return c.RecordUsage(entry.ID)
 }
 
