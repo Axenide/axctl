@@ -175,20 +175,7 @@ func (h *History) Add(ctx context.Context, formats map[string][]byte, date time.
 	next := make([]Entry, 0, len(h.entries)+1)
 	next = append(next, entry)
 	next = append(next, h.entries...)
-	sort.SliceStable(next, func(i, j int) bool { return next[i].Date.After(next[j].Date) })
 	retained := retainedEntries(next)
-	for _, evicted := range next[retained:] {
-		if evicted.ID == entry.ID {
-			return nil
-		}
-	}
-	indexData, err := json.Marshal(next[:retained])
-	if err != nil {
-		return err
-	}
-	if len(indexData) > maxIndex {
-		return errors.New("clipboard history index is too large")
-	}
 	data := make([]byte, 0, size+aead.Overhead())
 	for _, format := range entry.Formats {
 		data = append(data, formats[format.MIMEType]...)
@@ -201,26 +188,140 @@ func (h *History) Add(ctx context.Context, formats map[string][]byte, date time.
 		h.root.Remove(name)
 		return err
 	}
-	if err := h.writeEncrypted(aead, historyIndex, indexData); err != nil {
-		h.root.Remove(name)
+	published, err := h.commitIndex(aead, next[:retained:retained])
+	if err != nil {
+		if !published {
+			h.root.Remove(name)
+		}
 		return err
+	}
+	defer clear(next[retained:])
+	return h.removePayloads(next[retained:])
+}
+
+func (h *History) Clear(ctx context.Context) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	aead, err := h.unlock(ctx, false)
+	if err != nil || len(h.entries) == 0 {
+		return err
+	}
+	removed := h.entries
+	if _, err := h.commitIndex(aead, []Entry{}); err != nil {
+		return err
+	}
+	return h.removePayloads(removed)
+}
+
+func (h *History) Delete(ctx context.Context, id string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	aead, err := h.unlock(ctx, false)
+	if err != nil {
+		return err
+	}
+	i, err := h.entryIndex(id)
+	if err != nil {
+		return err
+	}
+	removed := h.entries[i : i+1]
+	next := make([]Entry, 0, len(h.entries)-1)
+	next = append(next, h.entries[:i]...)
+	next = append(next, h.entries[i+1:]...)
+	if _, err := h.commitIndex(aead, next); err != nil {
+		return err
+	}
+	return h.removePayloads(removed)
+}
+
+func (h *History) Move(ctx context.Context, id string, position int) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	aead, err := h.unlock(ctx, false)
+	if err != nil {
+		return err
+	}
+	i, err := h.entryIndex(id)
+	if err != nil {
+		return err
+	}
+	if position < 1 || position > len(h.entries) {
+		return fmt.Errorf("clipboard history position out of range: %w", os.ErrInvalid)
+	}
+	target := position - 1
+	if i == target {
+		return nil
+	}
+	next := append([]Entry(nil), h.entries...)
+	if i < target {
+		copy(next[i:target], next[i+1:target+1])
+	} else {
+		copy(next[target+1:i+1], next[target:i])
+	}
+	next[target] = h.entries[i]
+	_, err = h.commitIndex(aead, next)
+	return err
+}
+
+func (h *History) entryIndex(id string) (int, error) {
+	if !validHex(id, 16) {
+		return -1, fmt.Errorf("invalid clipboard history ID: %w", os.ErrInvalid)
+	}
+	for i, entry := range h.entries {
+		if entry.ID == id {
+			return i, nil
+		}
+	}
+	return -1, fmt.Errorf("clipboard history entry %s: %w", id, os.ErrNotExist)
+}
+
+func (h *History) commitIndex(aead cipher.AEAD, entries []Entry) (published bool, err error) {
+	indexData, err := json.Marshal(entries)
+	if err != nil {
+		return false, err
+	}
+	if len(indexData) > maxIndex {
+		return false, errors.New("clipboard history index is too large")
+	}
+	if err := h.writeEncrypted(aead, historyIndex, indexData); err != nil {
+		return false, err
 	}
 	h.seen = true
 	if err := h.dir.Sync(); err != nil {
 		h.clearIndex()
-		var pathErr *os.PathError
-		if errors.As(err, &pathErr) {
-			err = pathErr.Err
-		}
-		return fmt.Errorf("sync clipboard history index directory: %w", err)
+		return true, fmt.Errorf("sync clipboard history index directory: %w", historyFileError(err))
 	}
-	h.entries = next[:retained:retained]
+	h.entries = entries
 	h.index, _ = h.root.Lstat(historyIndex)
-	for _, evicted := range next[retained:] {
-		h.root.Remove(payloadName(evicted.ID))
+	return true, nil
+}
+
+func (h *History) removePayloads(entries []Entry) error {
+	var cleanupErr error
+	removed := false
+	for _, entry := range entries {
+		err := h.root.Remove(payloadName(entry.ID))
+		if err == nil {
+			removed = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			cleanupErr = errors.Join(cleanupErr, historyFileError(err))
+		}
 	}
-	clear(next[retained:])
+	if removed {
+		cleanupErr = errors.Join(cleanupErr, historyFileError(h.dir.Sync()))
+	}
+	if cleanupErr != nil {
+		return fmt.Errorf("clipboard history index updated but payload cleanup failed: %w", cleanupErr)
+	}
 	return nil
+}
+
+func historyFileError(err error) error {
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Err
+	}
+	return err
 }
 
 func (h *History) unlock(ctx context.Context, create bool) (_ cipher.AEAD, err error) {
@@ -414,11 +515,8 @@ func validEntries(entries []Entry) bool {
 		return false
 	}
 	ids := make(map[string]bool, len(entries))
-	for i, entry := range entries {
+	for _, entry := range entries {
 		if !validHex(entry.ID, 16) || ids[entry.ID] || len(entry.Formats) == 0 || len(entry.Formats) > maxFormats {
-			return false
-		}
-		if i > 0 && entries[i-1].Date.Before(entry.Date) {
 			return false
 		}
 		ids[entry.ID] = true
