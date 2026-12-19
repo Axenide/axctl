@@ -229,7 +229,7 @@ func TestClipboardSupersededAndSensitive(t *testing.T) {
 	}
 	old := os.NewFile(uintptr(fd), "superseded-source")
 	defer old.Close()
-	s.offer(id+1, "text/plain", "application/x-kde-passwordManagerHint")
+	s.offer(id+1, "text/plain", "x-kde-passwordManagerHint")
 	s.recv(id, 1)
 	s.send(s.device, 1, words(0), -1)
 	s.recv(id+1, 1)
@@ -257,6 +257,22 @@ func TestClipboardSupersededAndSensitive(t *testing.T) {
 
 func TestClipboardUnavailable(t *testing.T) {
 	startMock(t, nil, nil)
+}
+
+func TestClipboardSensitiveMIME(t *testing.T) {
+	for _, mime := range []string{
+		"x-kde-passwordManagerHint",
+		"application/x-kde-passwordManagerHint",
+		"X-KDE-PASSWORDMANAGERHINT",
+		"APPLICATION/X-KDE-PASSWORDMANAGERHINT",
+	} {
+		if !IsSensitiveMIME(mime) {
+			t.Errorf("did not recognize password hint %q", mime)
+		}
+	}
+	if IsSensitiveMIME("text/plain") {
+		t.Error("ordinary text format was flagged as sensitive")
+	}
 }
 
 func TestClipboardClearBeforeCaptureBarrier(t *testing.T) {

@@ -271,7 +271,7 @@ func (m *Manager) Copy(ctx context.Context, formats map[string][]byte) error {
 	}
 	total := 0
 	for mime, data := range formats {
-		if isSensitive(mime) {
+		if IsSensitiveMIME(mime) {
 			return errors.New("clipboard format marks the selection as sensitive")
 		}
 		if !validMIME(mime) || strings.HasPrefix(mime, m.marker) {
@@ -302,8 +302,10 @@ func validMIME(mime string) bool {
 	return len(mime) > 0 && len(mime) <= maxMIMEBytes && !strings.ContainsRune(mime, 0)
 }
 
-func isSensitive(mime string) bool {
-	return strings.EqualFold(mime, "application/x-kde-passwordManagerHint")
+// IsSensitiveMIME reports whether the format marks a selection as sensitive.
+func IsSensitiveMIME(mime string) bool {
+	return strings.EqualFold(mime, "x-kde-passwordManagerHint") ||
+		strings.EqualFold(mime, "application/x-kde-passwordManagerHint")
 }
 
 func (m *Manager) publish(ctx context.Context, formats map[string][]byte) error {
@@ -426,7 +428,7 @@ func (m *Manager) handle(msg message) error {
 		if err != nil || len(rest) != 0 {
 			return errProtocol
 		}
-		if isSensitive(mime) {
+		if IsSensitiveMIME(mime) {
 			o.sensitive = true
 		} else if suffix, ok := strings.CutPrefix(mime, m.marker); ok {
 			if id, err := strconv.ParseUint(suffix, 10, 32); err == nil {
