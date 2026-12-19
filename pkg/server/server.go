@@ -622,7 +622,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 		startSubscription := false
 
 		switch req.Method {
-		case "Media.List", "Media.Metadata", "Media.Status", "Media.Play", "Media.Pause",
+		case "Media.List", "Media.Info", "Media.Metadata", "Media.Status", "Media.Play", "Media.Pause",
 			"Media.PlayPause", "Media.Stop", "Media.Next", "Media.Previous", "Media.Position",
 			"Media.Volume", "Media.Loop", "Media.Shuffle", "Media.Open":
 			result, err = s.handleMedia(strings.TrimPrefix(req.Method, "Media."), req.Params)

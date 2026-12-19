@@ -35,6 +35,13 @@ func (f *fakeMediaClient) Execute(_ context.Context, player, action string, valu
 	f.calls = append(f.calls, player)
 	f.mu.Unlock()
 	switch action {
+	case "Info":
+		info := map[string]any{"player": player}
+		if player == "demo" {
+			info["identity"] = "Demo"
+			info["canSeek"] = false
+		}
+		return info, nil
 	case "PlayPause":
 		if player == "demo" {
 			return nil, mpris.ErrUnsupported
@@ -84,6 +91,8 @@ func TestStandaloneMediaRPC(t *testing.T) {
 		method, params, result, rpcError string
 	}{
 		{"List", `{}`, `["demo","demo.instance1","other"]`, ""},
+		{"Info", `{"player":"demo.instance1"}`, `{"player":"demo.instance1"}`, ""},
+		{"Info", `{"player":"demo","all":true}`, `[{"player":"demo","result":{"canSeek":false,"identity":"Demo","player":"demo"}},{"player":"demo.instance1","result":{"player":"demo.instance1"}}]`, ""},
 		{"Metadata", `{"player":"demo.instance1"}`, `{"xesam:title":"demo.instance1"}`, ""},
 		{"PlayPause", `{"player":"demo"}`, `true`, ""},
 		{"Metadata", `{"player":"demo","all":true,"key":"failed"}`, `[{"player":"demo","error":"player disconnected"},{"player":"demo.instance1","result":{"xesam:title":"demo.instance1"}}]`, ""},
@@ -108,7 +117,7 @@ func TestStandaloneMediaRPC(t *testing.T) {
 	}
 	client.mu.Lock()
 	defer client.mu.Unlock()
-	if want := []string{"demo.instance1", "demo", "demo.instance1", "demo", "demo.instance1", "demo"}; !reflect.DeepEqual(client.calls, want) {
+	if want := []string{"demo.instance1", "demo", "demo.instance1", "demo.instance1", "demo", "demo.instance1", "demo", "demo.instance1", "demo"}; !reflect.DeepEqual(client.calls, want) {
 		t.Errorf("target calls = %v, want %v", client.calls, want)
 	}
 }
@@ -178,11 +187,13 @@ func TestMediaWithoutPlayers(t *testing.T) {
 		t.Fatalf("unavailable bus error = %v", err)
 	}
 	s.media = &fakeMediaClient{players: []string{}}
-	result, err := s.handleMedia("Metadata", json.RawMessage(`{"all":true}`))
-	if err != nil || !reflect.DeepEqual(result, []mediaPlayerResult{}) {
-		t.Fatalf("all-player result = %#v, error = %v", result, err)
-	}
-	if _, err := s.handleMedia("Metadata", nil); err == nil {
-		t.Fatal("expected an error when no default player exists")
+	for _, action := range []string{"Info", "Metadata"} {
+		result, err := s.handleMedia(action, json.RawMessage(`{"all":true}`))
+		if err != nil || !reflect.DeepEqual(result, []mediaPlayerResult{}) {
+			t.Errorf("%s all-player result = %#v, error = %v", action, result, err)
+		}
+		if _, err := s.handleMedia(action, nil); err == nil {
+			t.Errorf("%s: expected an error when no default player exists", action)
+		}
 	}
 }
