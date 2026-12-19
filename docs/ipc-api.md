@@ -234,6 +234,13 @@ With `all: true`, each matching player has its own entry, either
 An unfiltered all-player operation returns `[]` when no players are running.
 An explicit selector that matches no players returns a request error.
 
+All-player queries run concurrently (up to eight at a time), with up to two
+seconds per player within the five-second request deadline. Axctl sends one
+response after the batch finishes, in selected player order, with errors for
+timed-out players alongside successful results. All-player commands that
+change playback or player properties still run in order, since multiple
+names can refer to the same player.
+
 `Media.Info` reads the player's current properties, not track metadata:
 
 ```ts

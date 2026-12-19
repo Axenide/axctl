@@ -233,6 +233,9 @@ result or error for each matching player. Without `--all`, axctl selects the
 first matching player that supports the action. A base name matches its
 instances too; an exact name takes precedence.
 
+With `--all`, queries run concurrently and return results in player order.
+Commands that change playback or settings run in order.
+
 `info` reads the player's display identity, desktop entry, and transport
 capabilities; it omits properties the player doesn't expose. `metadata [KEY]`
 returns the full MPRIS track metadata object or one field.
