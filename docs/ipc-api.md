@@ -285,7 +285,10 @@ on success.
 | `Clipboard.Paste` | `{ "mimeType"?: string, "id"?: string }` | `{ "mimeType": string, "data": string }`. With `id`, reads a history item without changing the selection. Without `mimeType`, prefers common text types and otherwise uses the first MIME type in lexical order. |
 | `Clipboard.Types` | `{}` | Sorted array of available MIME types for the current selection. |
 | `Clipboard.Clear` | `{}` | Clear only the current selection, not the history. |
-| `Clipboard.History` | `{}` | Newest-first array of `{ "id": string, "date": string, "formats": [{ "mimeType": string, "size": number, "checksum": string }] }`. Dates are UTC RFC 3339; sizes are bytes; checksums are SHA-256 hex over each representation's exact bytes. |
+| `Clipboard.History` | `{}` | Ordered array of `{ "id": string, "date": string, "formats": [{ "mimeType": string, "size": number, "checksum": string }] }`. New copies are inserted first; dates are UTC RFC 3339; sizes are bytes; checksums are SHA-256 hex over each representation's exact bytes. |
+| `Clipboard.HistoryClear` | `{}` | `true` on success. Remove all history entries; keep the key and active selection. |
+| `Clipboard.HistoryDelete` | `{ "id": string }` | `true` on success. Remove one entry without changing the active selection. |
+| `Clipboard.HistoryMove` | `{ "id": string, "position": int }` | `true` on success. Move an entry to a 1-based position in the full list without changing its timestamp or data. |
 | `Clipboard.Restore` | `{ "id": string }` | Set the current selection to all stored formats without adding a duplicate history entry. |
 | `Clipboard.Status` | `{}` | `{ "available": bool, "mimeTypes": string[], "history": string, "error"?: string, "historyError"?: string, "historyDropped"?: number }`. `history` can be `disabled`, `ready`, `locked`, or `unavailable`. |
 
@@ -293,6 +296,11 @@ Copy acknowledgement is independent of history persistence. A slow or
 unavailable keyring or storage write does not block ownership of the selection.
 The optional `historyDropped` counts selections the daemon did not archive
 because the history writer was busy or a write failed.
+
+History mutations require access to the unlocked history. The manual order
+survives restart and new copies; retention removes entries from the end.
+If file cleanup fails after a deletion is recorded, the method reports an
+error even though the removed entries no longer appear in the list.
 
 ## Applications, icons, and service status
 

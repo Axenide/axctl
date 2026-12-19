@@ -195,10 +195,12 @@ other apps in your session.
 The history stores up to 100 items or 128 MiB of payloads under
 `$XDG_STATE_HOME/axctl/clipboard` (default `~/.local/state/axctl/clipboard`).
 If its writer is busy or unavailable, a copy can succeed without being
-archived. History survives daemon restarts; the active selection is not
-automatically restored. To discard stored history, stop the daemon before
-removing that history directory. See [Configuration](configuration.md#clipboard)
-and the [CLI reference](cli.md#clipboard).
+archived. History and its manual ordering survive daemon restarts; the active
+selection is not automatically restored. Use `axctl clipboard history delete ID`
+or `axctl clipboard history clear` to discard past entries while the history is
+unlocked. Neither command clears the active clipboard or guarantees forensic
+erasure. See [Configuration](configuration.md#clipboard) and the
+[CLI reference](cli.md#clipboard).
 
 ## Brightness
 

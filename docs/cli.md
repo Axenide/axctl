@@ -266,6 +266,9 @@ axctl clipboard paste --mime image/png > current.png
 axctl clipboard types
 axctl clipboard status
 axctl clipboard history
+axctl clipboard history move <id> 1
+axctl clipboard history delete <id>
+axctl clipboard history clear
 axctl clipboard paste --id <id> --mime image/png > saved.png
 axctl clipboard restore <id>
 axctl clipboard clear
@@ -273,8 +276,11 @@ axctl clipboard clear
 
 `restore` makes all the saved formats the current selection. `paste --id`
 reads the item without changing the current selection. `clear` clears only
-the active selection, not the history. See [Clipboard IPC](ipc-api.md#clipboard)
-and [System services](services.md#clipboard) for limits and privacy behavior.
+the active selection. `history clear`, `history delete`, and `history move`
+only change history. `history move` takes a 1-based position in the full list;
+new captures go to the front without resetting the manual order. See
+[Clipboard IPC](ipc-api.md#clipboard) and [System services](services.md#clipboard)
+for limits and privacy behavior.
 
 ## Applications and icons
 
