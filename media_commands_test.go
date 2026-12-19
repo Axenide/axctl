@@ -75,8 +75,12 @@ func TestMediaCLIArgs(t *testing.T) {
 	if err != nil || pathErr != nil || uri.Scheme != "file" || uri.Path != path {
 		t.Fatalf("open URI = %v (wanted file %q), errors = %v, %v", uri, path, err, pathErr)
 	}
+	method, params, err = parseMediaArgs([]string{"info", "--all"})
+	if err != nil || method != "Media.Info" || len(params) != 1 || params["all"] != true {
+		t.Errorf("info: method = %q, params = %v, error = %v", method, params, err)
+	}
 	for _, args := range [][]string{
-		{"--player"}, {"open"}, {"pause", "unexpected"}, {"list", "--all"}, {"unknown"},
+		{"--player"}, {"open"}, {"pause", "unexpected"}, {"info", "unexpected"}, {"list", "--all"}, {"unknown"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if status := runMediaCLI(args, &stdout, &stderr); status != 2 || stderr.Len() == 0 {

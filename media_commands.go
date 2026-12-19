@@ -13,6 +13,7 @@ import (
 const mediaUsage = `Usage: axctl media [--player NAME] [--all] <action> [argument]
 
   list                       List player names
+  info                       Get player identity and capabilities
   metadata [KEY]             Get track metadata or one field
   status                     Get playback status
   play | pause | play-pause | stop | next | previous
@@ -103,7 +104,7 @@ func parseMediaArgs(args []string) (string, map[string]any, error) {
 			return "", nil, fmt.Errorf("list does not take a player selection")
 		}
 		fallthrough
-	case "status", "play", "pause", "play-pause", "stop", "next", "previous":
+	case "info", "status", "play", "pause", "play-pause", "stop", "next", "previous":
 		if len(values) != 0 {
 			return "", nil, fmt.Errorf("%s does not accept an argument", action)
 		}
