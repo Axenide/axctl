@@ -231,6 +231,9 @@ player.
 | `Media.Shuffle` | `{ "value"?: string }` | Current boolean, or `true` when set to `On`, `Off`, or `Toggle`. |
 | `Media.Open` | `{ "value": string }` | `true` if the player accepted the URI or absolute file path. |
 
+Absolute seeks accept valid track object paths even when a player such as
+Spotify reports them as plain strings in metadata.
+
 With `all: true`, each matching player has its own entry, either
 `{ "player": string, "result": ... }` or `{ "player": string, "error": string }`.
 An unfiltered all-player operation returns `[]` when no players are running.
