@@ -206,12 +206,18 @@ func (h *History) Add(ctx context.Context, formats map[string][]byte, date time.
 		return err
 	}
 	h.seen = true
+	if err := h.dir.Sync(); err != nil {
+		h.clearIndex()
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
+			err = pathErr.Err
+		}
+		return fmt.Errorf("sync clipboard history index directory: %w", err)
+	}
 	h.entries = next[:retained:retained]
 	h.index, _ = h.root.Lstat(historyIndex)
-	if h.dir.Sync() == nil {
-		for _, evicted := range next[retained:] {
-			h.root.Remove(payloadName(evicted.ID))
-		}
+	for _, evicted := range next[retained:] {
+		h.root.Remove(payloadName(evicted.ID))
 	}
 	clear(next[retained:])
 	return nil
