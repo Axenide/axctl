@@ -9,12 +9,18 @@ type TOMLConfig struct {
 	Appearance  *AppearanceConfig  `toml:"appearance,omitempty"`
 	General     *GeneralConfig     `toml:"general,omitempty"`
 	Input       *InputConfig       `toml:"input,omitempty"`
+	Clipboard   *ClipboardConfig   `toml:"clipboard,omitempty"`
 	Keybinds    []KeybindConfig    `toml:"keybinds,omitempty"`
 	WindowRules []WindowRuleConfig `toml:"window_rules,omitempty"`
 	LayerRules  []LayerRuleConfig  `toml:"layer_rules,omitempty"`
 	Startup     *StartupConfig     `toml:"startup,omitempty"`
 	Exec        interface{}        `toml:"exec,omitempty"`
 	ExecOnce    interface{}        `toml:"exec-once,omitempty"`
+}
+
+type ClipboardConfig struct {
+	Enabled *bool `toml:"enabled,omitempty"`
+	History *bool `toml:"history,omitempty"`
 }
 
 // TargetConfig declares where the generated compositor configuration files

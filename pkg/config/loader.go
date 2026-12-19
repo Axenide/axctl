@@ -180,6 +180,18 @@ func resolvePath(path string) (string, error) {
 // mergeConfig overlays src onto dst. Non-nil values in src override dst.
 // Scalar fields are overwritten; array fields (keybinds, window rules) are appended.
 func mergeConfig(dst, src *TOMLConfig) {
+	if src.Clipboard != nil {
+		if dst.Clipboard == nil {
+			dst.Clipboard = &ClipboardConfig{}
+		}
+		if src.Clipboard.Enabled != nil {
+			dst.Clipboard.Enabled = src.Clipboard.Enabled
+		}
+		if src.Clipboard.History != nil {
+			dst.Clipboard.History = src.Clipboard.History
+		}
+	}
+
 	if src.Appearance != nil {
 		if dst.Appearance == nil {
 			dst.Appearance = &AppearanceConfig{}
