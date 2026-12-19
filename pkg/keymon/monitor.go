@@ -283,5 +283,7 @@ func (m *Monitor) dispatch(group string) {
 }
 
 func runShell(cmd string) error {
-	return exec.Command("sh", "-c", cmd).Run()
+	child := exec.Command("sh", "-c", cmd)
+	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return child.Run()
 }

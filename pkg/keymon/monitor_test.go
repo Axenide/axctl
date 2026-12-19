@@ -11,6 +11,15 @@ func handle(m *Monitor, evType uint16, code uint16, value int32) string {
 func handlePress(m *Monitor, code uint16) string   { return handle(m, evKey, code, 1) }
 func handleRelease(m *Monitor, code uint16) string { return handle(m, evKey, code, 0) }
 
+func TestRunShellStartsNewSession(t *testing.T) {
+	const command = `IFS= read -r stat < "/proc/$$/stat" || exit 1
+set -- ${stat##*) }
+[ "$3" = "$$" ] && [ "$4" = "$$" ]`
+	if err := runShell(command); err != nil {
+		t.Fatalf("modifier command did not start in its own group and session: %v", err)
+	}
+}
+
 func TestMonitorCrossDeviceClickCancelsCandidate(t *testing.T) {
 	m := NewMonitor()
 	if got := handlePress(m, keyLeftMeta); got != "" {
