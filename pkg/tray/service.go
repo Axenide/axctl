@@ -841,18 +841,22 @@ func (s *Service) signalLoop(ch chan *dbus.Signal) {
 				}
 				continue
 			}
-			if signal.Name == itemInterface+".NewTitle" || signal.Name == itemInterface+".NewIcon" || signal.Name == itemInterface+".NewAttentionIcon" || signal.Name == itemInterface+".NewOverlayIcon" || signal.Name == itemInterface+".NewToolTip" || signal.Name == itemInterface+".NewStatus" || signal.Name == itemInterface+".NewMenu" || signal.Name == itemInterface+".NewItemIsMenu" {
+			switch signal.Name {
+			case itemInterface + ".NewTitle", itemInterface + ".NewIcon", itemInterface + ".NewIconThemePath",
+				itemInterface + ".NewAttentionIcon", itemInterface + ".NewOverlayIcon", itemInterface + ".NewToolTip",
+				itemInterface + ".NewStatus", itemInterface + ".NewMenu", itemInterface + ".NewItemIsMenu":
 				id := itemID(ItemRef{Service: signal.Sender, Path: signal.Path})
-				if id == "" {
-					s.mu.RLock()
+				s.mu.RLock()
+				if _, exists := s.refs[id]; !exists {
+					id = ""
 					for candidate, ref := range s.refs {
 						if ref.Path == signal.Path && ref.Owner == signal.Sender {
 							id = candidate
 							break
 						}
 					}
-					s.mu.RUnlock()
 				}
+				s.mu.RUnlock()
 				if id != "" {
 					_ = s.refreshItem(id)
 					s.publish(Event{Type: "changed", Items: s.List()})
@@ -986,8 +990,10 @@ func (s *Service) refreshItem(id string) error {
 		Menu:       variantObjectPath(values["Menu"]),
 		ItemIsMenu: variantBool(values["ItemIsMenu"]),
 	}
-	if iconPath := variantString(values["IconName"], ""); filepath.IsAbs(iconPath) {
-		item.IconPath = iconPath
+	if filepath.IsAbs(item.IconName) {
+		item.IconPath = item.IconName
+	} else {
+		item.IconPath = resolveThemeIcon(variantString(values["IconThemePath"], ""), item.IconName)
 	}
 	if tooltipValue, ok := values["ToolTip"]; ok {
 		var tip tooltip
