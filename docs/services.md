@@ -140,6 +140,12 @@ properties. axctl loads the item metadata asynchronously and retries temporary
 property-read failures, so an item can appear in `Tray.List` shortly after its
 application registers it.
 
+If an item advertises an `IconThemePath`, axctl looks for its named icon in
+that directory, including common `hicolor` layouts, and returns the file as
+`iconPath`. This works with app-bundled icons such as Spotify's without
+requiring the client to substitute a themed icon. The original `iconName` is
+preserved, and axctl refreshes the item when `NewIconThemePath` is signaled.
+
 Received pixmaps are decoded from the specification's network-order ARGB32
 format, converted to PNG, and cached in `$XDG_CACHE_HOME/axctl/tray` or
 `~/.cache/axctl/tray`. Registered D-Bus item references are cached in

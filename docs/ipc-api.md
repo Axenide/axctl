@@ -492,8 +492,11 @@ type MenuItem = {
 ```
 
 Optional tray fields are omitted when empty (or when `toggleState` is zero).
-Invisible menu items are omitted. When available, `iconData` is returned as a
-data URI.
+`iconPath` can point to the item's own file resolved through `IconThemePath`,
+an absolute icon supplied by the item, or a cached PNG from a pixmap.
+`iconName` remains available when reported. The same fields are used in
+`Event.TrayChanged`. Invisible menu items are omitted. When available,
+`iconData` is returned as a data URI.
 
 ## Event subscription
 
