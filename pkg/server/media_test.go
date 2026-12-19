@@ -7,6 +7,7 @@ import (
 	"net"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -16,10 +17,12 @@ import (
 )
 
 type fakeMediaClient struct {
-	players []string
-	events  chan mpris.Event
-	mu      sync.Mutex
-	calls   []string
+	players      []string
+	events       chan mpris.Event
+	mu           sync.Mutex
+	calls        []string
+	controlCalls []string
+	execute      func(context.Context, string, string, *string, string) (any, error)
 }
 
 func (f *fakeMediaClient) Close() error { return nil }
@@ -30,10 +33,16 @@ func (f *fakeMediaClient) Watch(context.Context) (<-chan mpris.Event, error) {
 
 func (f *fakeMediaClient) List(context.Context) ([]string, error) { return f.players, nil }
 
-func (f *fakeMediaClient) Execute(_ context.Context, player, action string, value *string, key string) (any, error) {
+func (f *fakeMediaClient) Execute(ctx context.Context, player, action string, value *string, key string) (any, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, player)
+	if action == "PlayPause" {
+		f.controlCalls = append(f.controlCalls, player)
+	}
 	f.mu.Unlock()
+	if f.execute != nil {
+		return f.execute(ctx, player, action, value, key)
+	}
 	switch action {
 	case "Info":
 		info := map[string]any{"player": player}
@@ -117,8 +126,12 @@ func TestStandaloneMediaRPC(t *testing.T) {
 	}
 	client.mu.Lock()
 	defer client.mu.Unlock()
-	if want := []string{"demo.instance1", "demo", "demo.instance1", "demo.instance1", "demo", "demo.instance1", "demo", "demo.instance1", "demo"}; !reflect.DeepEqual(client.calls, want) {
+	sort.Strings(client.calls)
+	if want := []string{"demo", "demo", "demo", "demo", "demo.instance1", "demo.instance1", "demo.instance1", "demo.instance1", "demo.instance1"}; !reflect.DeepEqual(client.calls, want) {
 		t.Errorf("target calls = %v, want %v", client.calls, want)
+	}
+	if want := []string{"demo", "demo.instance1"}; !reflect.DeepEqual(client.controlCalls, want) {
+		t.Errorf("control fallback calls = %v, want %v", client.controlCalls, want)
 	}
 }
 

@@ -6,9 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"axctl/pkg/mpris"
+)
+
+const (
+	mediaReadWorkers = 8
+	mediaReadTimeout = 2 * time.Second
 )
 
 type mediaPlayerClient interface {
@@ -108,16 +115,12 @@ func (s *Server) handleMedia(action string, raw json.RawMessage) (any, error) {
 		}
 	}
 	if p.All {
-		results := make([]mediaPlayerResult, 0, len(players))
-		for _, player := range players {
-			result, err := s.media.Execute(ctx, player, action, p.Value, p.Key)
-			entry := mediaPlayerResult{Player: player}
-			if err != nil {
-				entry.Error = err.Error()
-			} else {
-				entry.Result = mediaResult(result)
-			}
-			results = append(results, entry)
+		if p.Value == nil && isMediaRead(action) {
+			return s.readMediaBatch(ctx, players, action, p.Key, mediaReadTimeout), nil
+		}
+		results := make([]mediaPlayerResult, len(players))
+		for i, player := range players {
+			results[i] = s.executeMediaBatchEntry(ctx, player, action, p.Value, p.Key)
 		}
 		return results, nil
 	}
@@ -138,6 +141,51 @@ func (s *Server) handleMedia(action string, raw json.RawMessage) (any, error) {
 		}
 	}
 	return nil, unsupported
+}
+
+func isMediaRead(action string) bool {
+	switch action {
+	case "Info", "Metadata", "Status", "Position", "Volume", "Loop", "Shuffle":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) readMediaBatch(ctx context.Context, players []string, action, key string, timeout time.Duration) []mediaPlayerResult {
+	results := make([]mediaPlayerResult, len(players))
+	var workers sync.WaitGroup
+	var next atomic.Int64
+	for range min(mediaReadWorkers, len(players)) {
+		workers.Go(func() {
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= len(players) {
+					return
+				}
+				playerCtx, cancel := context.WithTimeout(ctx, timeout)
+				results[i] = s.executeMediaBatchEntry(playerCtx, players[i], action, nil, key)
+				cancel()
+			}
+		})
+	}
+	workers.Wait()
+	return results
+}
+
+func (s *Server) executeMediaBatchEntry(ctx context.Context, player, action string, value *string, key string) mediaPlayerResult {
+	entry := mediaPlayerResult{Player: player}
+	if err := ctx.Err(); err != nil {
+		entry.Error = err.Error()
+		return entry
+	}
+	result, err := s.media.Execute(ctx, player, action, value, key)
+	if err != nil {
+		entry.Error = err.Error()
+	} else {
+		entry.Result = mediaResult(result)
+	}
+	return entry
 }
 
 func mediaResult(result any) any {
