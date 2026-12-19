@@ -40,7 +40,9 @@ enumerate every icon in an icon theme.
 - Usage scores decay over time (with a one-week scale constant) and increase
   with the launch count.
 - `Application.Launch` attempts D-Bus activation for `DBusActivatable` entries;
-  if that fails and `Exec` is present, it runs that command. RPC supports
+  if that fails and `Exec` is present, it runs that command in a separate
+  process session. Directly launched applications can outlive axctl and its
+  process group. RPC supports
   desktop actions and URIs. Single- and double-quoted arguments are kept
   together. Common field codes `%c`, `%k`, `%%`, `%f`, `%u`, `%F`, `%U`, and
   `%i` are expanded.
@@ -297,7 +299,8 @@ recognized modifier groups are Super, Alt, Ctrl, and Shift.
 - **Hyprland and Mango**: the generator writes a native release bind.
 - **niri**: the compositor has no release action. axctl reads events from
   `/dev/input/event*` in read-only mode (no grab or uinput) and runs the
-  command when the modifier is released without other interaction.
+  command when the modifier is released without other interaction. The command
+  runs in a separate process session so it can outlive axctl.
 
 For niri, the daemon user must belong to the `input` group and must log in
 again for the new group membership to take effect. The installer attempts to

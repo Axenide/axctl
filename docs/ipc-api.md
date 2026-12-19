@@ -314,7 +314,7 @@ error even though the removed entries no longer appear in the list.
 | `Application.Get` | `{ "id": string }` | `Entry` by desktop ID. |
 | `Application.Resolve` | `{ "identity": string }` | `Entry` found by ID, `StartupWMClass`, name, or executable. |
 | `Application.Search` | `{ "query": string, "limit"?: int }` | `SearchResult[]` ranked by relevance and usage; an omitted or non-positive limit defaults to 10. |
-| `Application.Launch` | `{ "id": string, "actionId"?: string, "uris"?: string[] }` | Launch a desktop entry or action. |
+| `Application.Launch` | `{ "id": string, "actionId"?: string, "uris"?: string[] }` | Launch a desktop entry or action. Directly launched processes run in a separate process session and can outlive axctl. |
 | `Application.RecordUsage` | `{ "id": string }` | Increment the persistent usage record. |
 | `Application.Revision` | `{}` | `{ "revision": uint }`; increases when catalog changes are detected. |
 | `Icon.Resolve` | `{ "name": string, "size"?: int, "scale"?: int }` | `{ "path": string }`; empty if not found. |
