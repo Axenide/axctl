@@ -22,7 +22,7 @@ func TestVerifyPeerUIDAcceptsSameUser(t *testing.T) {
 			return
 		}
 		defer conn.Close()
-		done <- verifyPeerUID(conn)
+		done <- VerifyPeerUID(conn)
 	}()
 
 	c, err := net.Dial("unix", sock)
@@ -38,7 +38,7 @@ func TestVerifyPeerUIDAcceptsSameUser(t *testing.T) {
 }
 
 func TestVerifyPeerUIDRejectsNil(t *testing.T) {
-	if err := verifyPeerUID(nil); err == nil {
+	if err := VerifyPeerUID(nil); err == nil {
 		t.Fatal("nil connection was not rejected")
 	}
 }

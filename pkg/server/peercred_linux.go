@@ -10,10 +10,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// verifyPeerUID rejects connections from processes running as a different
+// VerifyPeerUID rejects connections from processes running as a different
 // user. The socket lives in the per-user runtime dir, but this still
 // guards against a listener planted on a legacy /tmp path.
-func verifyPeerUID(conn net.Conn) error {
+func VerifyPeerUID(conn net.Conn) error {
 	uc, ok := conn.(*net.UnixConn)
 	if !ok {
 		return fmt.Errorf("connection is not a unix socket")

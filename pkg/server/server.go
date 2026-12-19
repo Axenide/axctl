@@ -586,7 +586,7 @@ func (s *Server) resolveID(id string) (string, error) {
 
 func (s *Server) handleConnection(conn net.Conn) {
 	defer conn.Close()
-	if err := verifyPeerUID(conn); err != nil {
+	if err := VerifyPeerUID(conn); err != nil {
 		fmt.Printf("[axctl] rejected connection: %v\n", err)
 		return
 	}
@@ -599,7 +599,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 		s.clientsMu.Unlock()
 	}()
 
-	dec := json.NewDecoder(conn)
+	dec := newRequestDecoder(conn, maxRequestBytes)
 	enc := json.NewEncoder(conn)
 
 	for {
