@@ -59,6 +59,8 @@ func (m *Mango) GetCapabilities() (ipc.Capabilities, error) {
 		RoundedCorners:      true,
 		WindowsSupported:    true,
 		WorkspacesSupported: true,
+		LayoutIntrospection: true,
+		LayoutSetSupported:  true,
 	}, nil
 }
 

@@ -172,6 +172,18 @@
         },
         "windows_supported": {
           "type": "boolean"
+        },
+        "layout_introspection": {
+          "type": "boolean"
+        },
+        "layout_set_supported": {
+          "type": "boolean"
+        },
+        "blind_state_toggles": {
+          "type": "boolean"
+        },
+        "live_config_get": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -180,7 +192,11 @@
         "animations",
         "rounded_corners",
         "workspaces_supported",
-        "windows_supported"
+        "windows_supported",
+        "layout_introspection",
+        "layout_set_supported",
+        "blind_state_toggles",
+        "live_config_get"
       ],
       "additionalProperties": false
     },

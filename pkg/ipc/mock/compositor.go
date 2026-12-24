@@ -676,5 +676,8 @@ func (m *Compositor) GetCapabilities() (ipc.Capabilities, error) {
 		RoundedCorners:      true,
 		WorkspacesSupported: true,
 		WindowsSupported:    true,
+		LayoutIntrospection: true,
+		LayoutSetSupported:  true,
+		LiveConfigGet:       true,
 	}, nil
 }

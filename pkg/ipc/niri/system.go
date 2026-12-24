@@ -38,6 +38,7 @@ func (n *Niri) GetCapabilities() (ipc.Capabilities, error) {
 		RoundedCorners:      true,
 		WorkspacesSupported: true,
 		WindowsSupported:    true,
+		BlindStateToggles:   true,
 	}, nil
 }
 

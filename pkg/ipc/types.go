@@ -56,6 +56,14 @@ type Capabilities struct {
 	RoundedCorners      bool `json:"rounded_corners"`
 	WorkspacesSupported bool `json:"workspaces_supported"`
 	WindowsSupported    bool `json:"windows_supported"`
+	// Behavioral capabilities (additive): whether layout enumeration is
+	// introspected (vs a static list), whether SetLayout works, whether
+	// maximize/fake-fullscreen are blind toggles (state not queryable),
+	// and whether GetConfig reads live compositor state.
+	LayoutIntrospection bool `json:"layout_introspection"`
+	LayoutSetSupported  bool `json:"layout_set_supported"`
+	BlindStateToggles   bool `json:"blind_state_toggles"`
+	LiveConfigGet       bool `json:"live_config_get"`
 }
 
 // LayoutSource describes how a layout list was obtained.

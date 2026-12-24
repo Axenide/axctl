@@ -127,7 +127,7 @@ are described in [TOML configuration](configuration.md).
 |---|---|---|
 | `System.Execute` | `{ "command": string }` | Execute a command through the compositor. |
 | `System.GetCursorPosition` | `{}` | `{ "x": int, "y": int }`; not supported by every backend. |
-| `System.GetCapabilities` | `{}` | `{ "blur": bool, "shadows": bool, "animations": bool, "rounded_corners": bool, "workspaces_supported": bool, "windows_supported": bool }`. |
+| `System.GetCapabilities` | `{}` | `{ "blur": bool, "shadows": bool, "animations": bool, "rounded_corners": bool, "workspaces_supported": bool, "windows_supported": bool, "layout_introspection": bool, "layout_set_supported": bool, "blind_state_toggles": bool, "live_config_get": bool }` Behavioral fields: layout enumeration introspected vs static, `layout set` supported, maximize/fake-fullscreen are blind toggles (niri), and live `Config.Get` (hyprland only)`. |
 | `System.GetCompositor` | `{}` | String: `hyprland`, `niri`, `mango`, or `unknown`. |
 | `System.KeymonStatus` | `{}` | `{ "open": bool, "binds": map<string, string>, "devices": string[], "errors": map<string, string> }` for the modifier-alone bind monitor. |
 | `System.SwitchKeyboardLayout` | `{ "action"?: string }` | `next`, `prev`, or an index when supported by the backend; omitted means `next`. |
