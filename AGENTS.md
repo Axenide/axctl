@@ -18,6 +18,17 @@ Axctl is a single Go binary (module `axctl`, Go 1.27.1+) with daemon and CLI rol
 
 ## Architecture guardrails
 
+### Maintain the DDD/SOLID architecture
+
+This codebase is deliberately structured as bounded contexts behind narrow capability ports. Keep it that way in every change; do not reintroduce coupling for convenience:
+
+- **Contexts own their rules in their own packages** (`pkg/ipc` adapters, `pkg/config`, `pkg/idle`, `pkg/brightness`, `pkg/darkmode`, `pkg/applications`, `pkg/notifications`, `pkg/tray`, `pkg/clipboard`, `pkg/mpris`, `pkg/keymon`, `pkg/icons`, `pkg/transport`). `pkg/server` is transport + application coordination only: per-category handlers behind `dispatchRequest`, no business rules that belong to a context, no concrete compositor adapters, no direct Wayland/exec system logic.
+- **Respect the dependency rules** enforced by `arch_test.go` fitness tests: adapters import only `pkg/ipc` (plus generated Wayland packages); `pkg/config` imports only `pkg/ipc` from axctl; `pkg/server` never imports compositor adapters; leaf services never import `pkg/server`/`pkg/config`. Composition (concrete wiring) belongs in `main.go` / constructors, injected via capability interfaces (`ipc.Bundle` fields, service backend interfaces, `server.Options`).
+- **Consumers depend on the narrowest capability they use** (a single `ipc.*Manager`, a service backend interface), never on a concrete adapter or a fat contract. Unsupported operations must return `ipc.ErrNotSupported` honestly; never fake success. Conditional support (backend version, config key, layout) is runtime semantics — keep it behind capabilities/`GetCapabilities`, not type switches on concrete backend types outside the composition root.
+- **Events and state stay typed**: adapters fill typed `ipc.Event` fields (no raw payload bag) and typed `Window`/`Workspace`/`Monitor` fields are canonical — universal data must not be duplicated into `metadata` again. `Metadata` is only for backend-specific extension data with no universal field.
+- **Protect invariants on every write path**: config mutations go through `Plan*` → apply/write → `Commit` (`pkg/config/state.go`, serialized by `Server.applyMu`); a rejected mutation must not change cached config or keymon projection. `StateCache` owns its slices (copies in/out). When adding a mutation path, check the rejection case, not just success.
+- **Verify before merging structural changes**: run `go test . -run 'TestArchitecture' -count=1` plus the affected package tests (full suite: `dbus-run-session -- go test -count=1 ./...`). If a change seems to require breaking these rules, stop and redesign around a port/adapter or an explicit, documented exception — do not silently erode the boundaries. Intentional exceptions must be recorded here with their reason and removal condition.
+
 - `main.go` dispatches `docs`, `skill`, and `source` before daemon/socket/config handling. `-c` is only parsed before `daemon`.
 - Normal CLI categories become JSON-RPC `Category.Action` requests to axctl's own Unix socket. Do not make the CLI talk directly to a compositor socket; adapters own native transports.
 - Daemon compositor detection: a Mango session (`MANGO_INSTANCE_SIGNATURE` set or `XDG_CURRENT_DESKTOP` contains `mango`) tries Mango only. Otherwise detection order is Hyprland, then niri, then Mango. If none is found, the daemon still starts independent services with a zero `ipc.Bundle`.
