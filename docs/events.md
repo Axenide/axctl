@@ -50,7 +50,7 @@ field omit `params`. Do not rely on fields that are not listed in the table.
 | `Event.WindowCreated` | `Window` object | A new window appears. |
 | `Event.WindowClosed` | `{ "window_id": string }` | A window closes. |
 | `Event.WindowFocused` | Canonical keys (`window_id`, plus `title`/`app_id`/`workspace_id`/`monitor_id` when known) | Window focus changes. |
-| `Event.WindowTitleChanged` | Canonical keys (`window_id`, `title`) | The title changes. Hyprland title events carry no new title string (only the window ID); the refreshed `state` has it. |
+| `Event.WindowTitleChanged` | Canonical keys (`window_id`, `title`) | The title changes. The legacy Hyprland title event carries no new title string (only the window ID); the refreshed `state` has it. The v2 event includes `title` in `params`. |
 | `Event.WindowMoved` | Canonical keys (`window_id`, `workspace_id`) | A window moves to another workspace. |
 | `Event.FloatingChanged` | `{ "window_id": string, "floating": bool }` | Floating state changes in a backend event that reports floating state. |
 | `Event.WorkspaceChanged` | Canonical keys (`workspace_name`, `workspace_id`, `active_window_id`, `urgent`, `focused`, and/or `workspaces` on Mango) | Workspace/tag changes. |
@@ -59,15 +59,45 @@ field omit `params`. Do not rely on fields that are not listed in the table.
 | `Event.FullscreenChanged` | Canonical keys (`window_id` when resolvable, `fullscreen`) | Fullscreen changes; the cache is queried again. |
 | `Event.OverviewChanged` | `{ "is_open": bool }` when known | Overview state changes. |
 | `Event.ConfigReloaded` | `{ "failed": bool }` on niri when reported; otherwise omitted | The compositor config is reloaded. |
-| `Event.CacheRefreshed` | `params` may be omitted | Axctl refreshes the cache after an event without a dedicated translation. |
+| `Event.CacheRefreshed` | `params` may be omitted | Axctl refreshed the cache after an event without a dedicated translation (for example, Hyprland pin/group/layer/workspace-assignment events), after a niri layout change that is not a fullscreen transition, or after a Hyprland geometry-only change detected by the adapter's periodic window-list diff (see freshness below). |
 | `Event.IdleMonitorChanged` | `{ "id": uint, "is_idle": bool }` | An RPC-created idle monitor changes state. |
 | `Event.BrightnessChanged` | `{ "monitor": string, "value": number }` | Brightness is applied; `value` is the absolute normalized value from 0 to 1. |
 
-For events that trigger a full cache refresh, the daemon refreshes before
-broadcasting; handlers for targeted changes patch the cache before broadcasting.
-The attached `state` is the cached snapshot at broadcast time, not an atomic
-compositor snapshot, and failed backend queries can leave cached fields stale.
-Query the list APIs again if you need to reconcile a UI with current state.
+For events that trigger a full cache refresh, the daemon re-queries the
+backend before broadcasting, so the attached `state` is as fresh as that
+query. Handlers for targeted changes patch only the named fields before
+broadcasting; every other field in the attached `state` is the cached
+snapshot at broadcast time, not an atomic compositor snapshot, and failed
+backend queries can leave cached fields stale.
+
+How fresh each field is depends on the event and backend:
+
+- Targeted patches (focus, title when the event carries it, floating): the
+  patched field and the attached `state` copy are current at broadcast time;
+  other fields may lag until the next refresh.
+- Full-refresh events (workspace, monitor, fullscreen, window created/moved
+  on Hyprland, config reload, `Event.CacheRefreshed`): all `state` fields
+  come from a backend re-query made for that broadcast.
+- Window geometry (`x`, `y`, `width`, `height`) per backend:
+  - Mango: live. Window geometry changes are detected by snapshot diffs and
+    trigger a refresh.
+  - Hyprland: socket2 emits no geometry events (not during a drag and not
+    when it ends), so the adapter polls the window list every 500 ms, diffs
+    it, and patches the cache when geometry or workspace assignment changed,
+    broadcasting `Event.CacheRefreshed` with the fresh `state`. Geometry in
+    `state` therefore lags real geometry by at most ~500 ms, including the
+    settled position after a drag ends. Discrete Hyprland events that change
+    geometry or assignment without coordinates (pin, minimized, group
+    changes, layer mapping, workspace create/destroy/move/rename) trigger a
+    full refresh instead of being dropped.
+  - niri: the model has no absolute `x`/`y`, so those fields stay absent.
+    Layout changes that are not fullscreen transitions trigger a full
+    refresh (`Event.CacheRefreshed`), keeping enumeration order current.
+
+`Window.List`, `Workspace.List`, `Monitor.List`, and `State.Dump` read the
+same cache, so querying them does not by itself force a backend re-query;
+their freshness is bounded by the rules above. Query a list API after an
+event only to re-read the cache, not to bypass it.
 
 ## Independent service events
 
