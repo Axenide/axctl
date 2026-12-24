@@ -8,69 +8,69 @@ import (
 
 // Gaps config
 type Gaps struct {
-	Inner *int `json:"inner,omitempty"`
-	Outer *int `json:"outer,omitempty"`
+	Inner *int `json:"inner,omitempty" toml:"inner,omitempty"`
+	Outer *int `json:"outer,omitempty" toml:"outer,omitempty"`
 }
 
 // Border config
 type Border struct {
-	Width         *int    `json:"width,omitempty"`
-	ActiveColor   *string `json:"active_color,omitempty"`
-	InactiveColor *string `json:"inactive_color,omitempty"`
-	Rounding      *int    `json:"rounding,omitempty"`
+	Width         *int    `json:"width,omitempty" toml:"width,omitempty"`
+	ActiveColor   *string `json:"active_color,omitempty" toml:"active_color,omitempty"`
+	InactiveColor *string `json:"inactive_color,omitempty" toml:"inactive_color,omitempty"`
+	Rounding      *int    `json:"rounding,omitempty" toml:"rounding,omitempty"`
 }
 
 // Opacity config
 type Opacity struct {
-	Active   *float64 `json:"active,omitempty"`
-	Inactive *float64 `json:"inactive,omitempty"`
+	Active   *float64 `json:"active,omitempty" toml:"active,omitempty"`
+	Inactive *float64 `json:"inactive,omitempty" toml:"inactive,omitempty"`
 }
 
 // Blur config
 type Blur struct {
-	Enabled *bool `json:"enabled,omitempty"`
-	Size    *int  `json:"size,omitempty"`
-	Passes  *int  `json:"passes,omitempty"`
+	Enabled *bool `json:"enabled,omitempty" toml:"enabled,omitempty"`
+	Size    *int  `json:"size,omitempty" toml:"size,omitempty"`
+	Passes  *int  `json:"passes,omitempty" toml:"passes,omitempty"`
 }
 
 // Shadow config
 type Shadow struct {
-	Enabled *bool   `json:"enabled,omitempty"`
-	Size    *int    `json:"size,omitempty"`
-	Color   *string `json:"color,omitempty"`
+	Enabled *bool   `json:"enabled,omitempty" toml:"enabled,omitempty"`
+	Size    *int    `json:"size,omitempty" toml:"size,omitempty"`
+	Color   *string `json:"color,omitempty" toml:"color,omitempty"`
 }
 
 // Animations config
 type Animations struct {
-	Enabled *bool `json:"enabled,omitempty"`
+	Enabled *bool `json:"enabled,omitempty" toml:"enabled,omitempty"`
 	// WorkspaceStyle carries the shell's bar-oriented workspace slide style.
 	// Hyprland uses it directly; Mango maps slidefade/slidefadevert to its
 	// horizontal/vertical tag animation direction. When nil, axctl uses the
 	// default slidefade style where supported.
-	WorkspaceStyle *string `json:"workspaceStyle,omitempty"`
+	WorkspaceStyle *string `json:"workspaceStyle,omitempty" toml:"workspace_style,omitempty"`
 }
 
 // ConfigAppearance holds universal configuration for UI and layout
 type ConfigAppearance struct {
-	Gaps                    *Gaps             `json:"gaps,omitempty"`
-	Border                  *Border           `json:"border,omitempty"`
-	Opacity                 *Opacity          `json:"opacity,omitempty"`
-	Blur                    *Blur             `json:"blur,omitempty"`
-	Shadow                  *Shadow           `json:"shadow,omitempty"`
-	Animations              *Animations       `json:"animations,omitempty"`
-	Layout                  *string           `json:"layout,omitempty"`
-	WorkspaceLayoutsEnabled bool              `json:"workspace_layouts_enabled,omitempty"`
-	WorkspaceLayouts        map[string]string `json:"workspace_layouts,omitempty"`
+	Gaps                    *Gaps             `json:"gaps,omitempty" toml:"gaps,omitempty"`
+	Border                  *Border           `json:"border,omitempty" toml:"border,omitempty"`
+	Opacity                 *Opacity          `json:"opacity,omitempty" toml:"opacity,omitempty"`
+	Blur                    *Blur             `json:"blur,omitempty" toml:"blur,omitempty"`
+	Shadow                  *Shadow           `json:"shadow,omitempty" toml:"shadow,omitempty"`
+	Animations              *Animations       `json:"animations,omitempty" toml:"animations,omitempty"`
+	Layout                  *string           `json:"layout,omitempty" toml:"layout,omitempty"`
+	WorkspaceLayoutsEnabled bool              `json:"workspace_layouts_enabled,omitempty" toml:"workspace_layouts_enabled,omitempty"`
+	WorkspaceLayouts        map[string]string `json:"workspace_layouts,omitempty" toml:"workspace_layouts,omitempty"`
 }
 
 // Keybind represents a single keyboard shortcut
 type Keybind struct {
-	Modifiers  []string `json:"modifiers"`
-	Key        string   `json:"key"`
-	Dispatcher string   `json:"dispatcher"`
-	Argument   string   `json:"argument"`
-	Flags      string   `json:"flags,omitempty"`
-	Enabled    bool     `json:"enabled"`
+	Modifiers  []string `json:"modifiers" toml:"modifiers"`
+	Key        string   `json:"key" toml:"key"`
+	Dispatcher string   `json:"dispatcher" toml:"dispatcher"`
+	Argument   string   `json:"argument" toml:"argument"`
+	Flags      string   `json:"flags,omitempty" toml:"flags,omitempty"`
+	Enabled    bool     `json:"enabled" toml:"enabled"`
 }
 
 // KeybindTarget identifies a keybind by modifiers and key (for unbinding)
@@ -131,50 +131,50 @@ type ConfigKeybinds struct {
 // block syntax with individual window rule properties.
 type WindowRule struct {
 	// Legacy single-line syntax fields (kept for backward compatibility)
-	Match  string `json:"match"`
-	Rule   string `json:"rule"`
-	Action string `json:"action"`
+	Match  string `json:"match" toml:"match"`
+	Rule   string `json:"rule" toml:"rule"`
+	Action string `json:"action" toml:"action"`
 
 	// Block syntax fields for granular window rule control
 	// Float makes the window floating
-	Float *bool `json:"float,omitempty"`
+	Float *bool `json:"float,omitempty" toml:"float,omitempty"`
 	// NoBlur disables blur effect on the window
-	NoBlur *bool `json:"no_blur,omitempty"`
+	NoBlur *bool `json:"no_blur,omitempty" toml:"no_blur,omitempty"`
 	// NoShadow disables shadow on the window
-	NoShadow *bool `json:"no_shadow,omitempty"`
+	NoShadow *bool `json:"no_shadow,omitempty" toml:"no_shadow,omitempty"`
 	// Rounding sets the window corner rounding (0 to disable)
-	Rounding *int `json:"rounding,omitempty"`
+	Rounding *int `json:"rounding,omitempty" toml:"rounding,omitempty"`
 	// BorderSize sets the window border size
-	BorderSize *int `json:"border_size,omitempty"`
+	BorderSize *int `json:"border_size,omitempty" toml:"border_size,omitempty"`
 	// Pin pins the window to all workspaces
-	Pin *bool `json:"pin,omitempty"`
+	Pin *bool `json:"pin,omitempty" toml:"pin,omitempty"`
 	// Fullscreen sets the window to fullscreen state
-	Fullscreen *bool `json:"fullscreen,omitempty"`
+	Fullscreen *bool `json:"fullscreen,omitempty" toml:"fullscreen,omitempty"`
 	// IdleInhibit inhibits idle timeout while window is focused
-	IdleInhibit *bool `json:"idle_inhibit,omitempty"`
+	IdleInhibit *bool `json:"idle_inhibit,omitempty" toml:"idle_inhibit,omitempty"`
 	// NoScreenShare disables screen sharing for the window
-	NoScreenShare *bool `json:"no_screen_share,omitempty"`
+	NoScreenShare *bool `json:"no_screen_share,omitempty" toml:"no_screen_share,omitempty"`
 	// Move sets the window position (e.g., "100,100" or "center")
-	Move *string `json:"move,omitempty"`
+	Move *string `json:"move,omitempty" toml:"move,omitempty"`
 	// Size sets the window size (e.g., "800x600" or "auto")
-	Size *string `json:"size,omitempty"`
+	Size *string `json:"size,omitempty" toml:"size,omitempty"`
 	// Name is the identifier for named windowrules (block syntax)
-	Name string `json:"name,omitempty"`
+	Name string `json:"name,omitempty" toml:"name,omitempty"`
 }
 
 // LayerRule represents a Hyprland layer rule configuration.
 type LayerRule struct {
-	NoAnim           *bool    `json:"no_anim,omitempty"`
-	Blur             *bool    `json:"blur,omitempty"`
-	BlurPopups       *bool    `json:"blur_popups,omitempty"`
-	IgnoreAlpha      *bool    `json:"ignore_alpha,omitempty"`
-	NoShadow         *bool    `json:"no_shadow,omitempty"`
-	IgnoreZeroAlpha  *bool    `json:"ignore_zero_alpha,omitempty"`
-	IgnoreAlphaValue *float64 `json:"ignore_alpha_value,omitempty"`
+	NoAnim           *bool    `json:"no_anim,omitempty" toml:"no_anim,omitempty"`
+	Blur             *bool    `json:"blur,omitempty" toml:"blur,omitempty"`
+	BlurPopups       *bool    `json:"blur_popups,omitempty" toml:"blur_popups,omitempty"`
+	IgnoreAlpha      *bool    `json:"ignore_alpha,omitempty" toml:"ignore_alpha,omitempty"`
+	NoShadow         *bool    `json:"no_shadow,omitempty" toml:"no_shadow,omitempty"`
+	IgnoreZeroAlpha  *bool    `json:"ignore_zero_alpha,omitempty" toml:"ignore_zero_alpha,omitempty"`
+	IgnoreAlphaValue *float64 `json:"ignore_alpha_value,omitempty" toml:"ignore_alpha_value,omitempty"`
 	// PlaceWithinBackdrop moves the layer surface into niri's overview
 	// backdrop (niri-only). Niri-specific: other compositors ignore it.
-	PlaceWithinBackdrop *bool  `json:"place_within_backdrop,omitempty"`
-	Namespace           string `json:"namespace"`
+	PlaceWithinBackdrop *bool  `json:"place_within_backdrop,omitempty" toml:"place_within_backdrop,omitempty"`
+	Namespace           string `json:"namespace" toml:"namespace"`
 }
 
 // ConfigUniversal holds the entire configuration state
