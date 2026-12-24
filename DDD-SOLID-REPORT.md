@@ -1,6 +1,6 @@
 # Auditoría DDD/SOLID — axctl
 
-> Estado: **completo** — auditoría + primera oleada de refactor aplicada (§6).
+> Estado: **completo** — auditoría + refactor R1–R6 aplicado y re-auditado (§8).
 > Base auditada: rama `solid`, commit `3ac970d7` («Document detached process launches»).
 > Las citas `fichero:línea` de los hallazgos (§3–§5) refieren a esa base,
 > salvo que se indique lo contrario; §6 describe el estado ya aplicado.
@@ -627,3 +627,114 @@ go list (grafo): pkg/config ya no importa pkg/server
 Pendiente de entorno real (no ejecutable aquí): tests live de Mango
 (`AXCTL_MANGO_LIVE=1`, mutan sesión) — los cambios no tocan el adaptador
 mango salvo dos métodos descriptor triviales cubiertos por tests unitarios.
+
+---
+
+## 8. Segunda oleada y re-auditoría (cierre)
+
+Tras la primera oleada (§6) se ejecutó la hoja de ruta R1–R6 completa y se
+re-auditó el árbol entero. Commits (`41fa184b..HEAD`):
+
+| Commit | Cambio | Cierra |
+|---|---|---|
+| `c2272f29` Move socket path and peer verification into pkg/transport | `pkg/transport` (peercred + `DefaultSocketPath`); fuera `socketExists`/`findLatestSocket` muertos; CLI ya no importa `server` por `VerifyPeerUID` | R6 parcial |
+| `ffd06d69` Move brightness and darkmode into their own packages | `pkg/brightness`, `pkg/darkmode` con tests; handlers RPC finos en `server` | R3 parcial |
+| `8dfc23a9` Add idle parser characterization tests and pactl seam | Tests de parsers puros de idle + seam `runPactlListSinkInputs` | R3 (red de seguridad) |
+| `4dee92ed` Move idle manager into pkg/idle | `pkg/idle` (directorio vacío reutilizado) | R3 |
+| `237fbb42` Split idle manager by responsibility | `manager/wayland/wait/monitors/surface/system_inhibit/media_apps/appcheck` | R3/SRP |
+| `e86fc4bc` Add typed event fields and consume them in server | Campos tipados en `ipc.Event` + `FillTypedFromPayload`/resolvers; adaptadores los rellenan; `watchEvents` los consume con fallback a `Payload` (wire intacto) | R1 parcial |
+| `b94a516d` Narrow ConfigHandler dependency to reload port | `ConfigHandler` depende de `configReloader`, no de `ipc.Compositor` | R2 |
+| `3f6719a4` Add injectable server options preserving New defaults | `Options`/`NewWithOptions` inyectables; `New` delega con defaults idénticos + tests | R4 |
+| `f3b3616c` Commit generated config state only after successful apply | `Plan*`/`Commit` en `ConfigState`; `applyGeneratedConfig` confirma caché solo tras escribir+recargar; test de fallo sin mutación | R5 |
+| `025fd3b2` Unify CLI daemon RPC client preserving call-site messages | `rpc_client.go` único (`dialDaemon`/`rpcCall`) para handleRPC/media/clipboard/subscribe, con errores por etapa | R6 |
+| `94611604` Drive dispatch and compositor guard from one route catalog | Tabla de rutas única en `dispatch.go`; guard y dispatcher derivan de ella | R6/OCP |
+| `fe456be9`/`03bb298d`/`7cd5be25` Split niri/hyprland/mango adapter by responsibility | Adaptadores troceados por fichero (transport/windows/workspaces/monitors/config/subscribe/system) | SRP |
+| `018d2e1f`+`8200892b`, `5a5c117a`, `15018f16` Split tray/notifications/applications | Servicios troceados por responsabilidad interna | SRP |
+| `bef83c25` Extract CLI RPC parameter building from handleRPC | `buildRPCParams` a `rpc_params.go` + tests; `main.handleRPC` queda en ~50 líneas | SRP CLI |
+| `d314619d` Render headless configs through injected renderer registry | `pkg/config` ya no importa adaptadores (solo `pkg/ipc`); registro construido en `main` | R2 |
+| `fa0fe8d1` Expose behavioral compositor capabilities | 4 campos aditivos en `Capabilities` + docs/schema | R1 |
+| `534bf0e5` Depend on narrow service ports instead of concrete services | Puertos `notificationBackend`/`trayBackend`/`applicationCatalogBackend`/`iconResolverBackend`/`keyMonitorBackend` en `Server` | DIP |
+| `4b1f2c9d` Route server handlers through narrow compositor capabilities | Handlers usan `WindowManager`/`WorkspaceManager`/… por separado; `s.compositor` solo para descriptor/`NewConfigHandler`/nil-check | ISP |
+| `2076f05e` Move config state aggregate into pkg/config | `ConfigState` (con `Plan`/`Commit`) vive con el agregado config; `KeymonBindsFromPayload` exportado | M1 |
+| `f3dba8e0` Add command runner seams to system adapters | Seams `commandOutput`/`commandRun` en brightness/darkmode/icons/idle + test | DIP |
+
+### 8.1 Resultado de la re-auditoría (HEAD)
+
+Chequeos ejecutados sobre el árbol completo:
+
+- `go list ./...` sin ciclos; `pkg/config → solo pkg/ipc`;
+  `pkg/server` sin imports de adaptadores de compositor concretos.
+- Imports de adaptadores concretos solo en `main.go` (composition root:
+  detección + registro de renderers) y dentro de cada adaptador.
+- Ningún fichero manual >900 líneas salvo generadores puros
+  (`niri/generator.go` 870, `mango/generator.go` 777,
+  `hyprland/generator_lua.go` 603 — renderers cohesivos de un solo
+  formato; el tamaño refleja tablas de mapeo, no responsabilidades
+  mezcladas), `source_commands.go` (676, herramienta embed/docs cohesiva)
+  y código generado Wayland (excluido por §1.1).
+- `net.Dial` a la daemon solo en `rpc_client.go` (+ `main.go` el probe de
+  instancia única existente y los sockets propios de cada adaptador).
+- `exec.Command` confinado a adaptadores de sistema/proceso:
+  brightness/darkmode/icons/idle vía seams sustituibles;
+  `keymon.runShell` y `applications.Launch` son en sí la operación del
+  adaptador (ejecutar); `hyprland` usa `hyprctl` solo como fallback de
+  introspección de layouts; `systemd-inhibit` conserva el `*exec.Cmd`
+  interno por su ciclo de vida start/kill.
+- Sin `TODO`/`FIXME`, sin directorios vacíos, sin *type switches* a tipos
+  concretos fuera de `main`.
+
+### 8.2 Desviaciones aceptadas explícitamente (documentadas, no deuda oculta)
+
+1. **`ipc.Compositor` (45 métodos) se conserva como unión** de las 8
+   interfaces de capacidad: compatibilidad con mock/tests y wiring.
+   Los *stubs* `ErrNotSupported` permanecen en los adaptadores, pero ahora
+   son semántica de capacidad consultable vía `Capabilities` conductuales
+   y puertos estrechos por consumidor. Retirar métodos del puerto
+   universal exigiría romper la API interna del mock/servidor sin
+   beneficio de comportamiento.
+2. **`Window.Metadata` sigue siendo bolsa abierta** como extensión
+   documentada; los campos de alto tráfico de eventos sí están tipados
+   (§8, `e86fc4bc`) y `Event.Payload` se mantiene por compatibilidad de
+   cable con suscriptores existentes.
+3. **Modelo TOML↔IPC duplicado** (`pkg/config/types.go` +
+   `ToIPCConfig`): es el ACL entre formato TOML (tags toml) y modelo
+   universal (tags json); fusionarlo acoplaría formatos. El agregado
+   (`ConfigState`) ya tiene dueño único en `pkg/config`.
+4. **`Server` sigue siendo el contenedor de estado del daemon** (campos
+   puerto, no structs concretos, salvo `idleMgr *idle.IdleManager` y
+   `clipboard *clipboardService`, servicios de contexto propio). Es el
+   *application service* raíz; los contextos viven en sus paquetes.
+
+### 8.3 Puntuación final estimada
+
+| Dimensión | Base (§2) | Tras §6 | Cierre (§8) |
+|---|---|---|---|
+| Contextos acotados | 4 | 5 | 8 |
+| Lenguaje ubicuo/dominio | 3 | 3 | 6 |
+| Dependencias/capas | 2 | 5 | 8 |
+| Puertos/ACL | 5 | 6 | 8 |
+| Aplicación/casos de uso | 2 | 5 | 7 |
+| Consistencia agregado | 2 | 2 | 7 |
+| SOLID agregado | 3 | 5 | 8 |
+| Testabilidad | 6 | 6 | 8 |
+
+### 8.4 Verificación de cierre
+
+```
+dbus-run-session -- go test -count=1 ./...
+# ok: axctl, pkg/applications, pkg/brightness, pkg/clipboard, pkg/config,
+#     pkg/darkmode, pkg/icons, pkg/idle, pkg/ipc, pkg/ipc/hyprland,
+#     pkg/ipc/mango, pkg/ipc/mock, pkg/ipc/niri, pkg/ipc/wayland/clipboard,
+#     pkg/keymon, pkg/mpris, pkg/notifications, pkg/server, pkg/transport,
+#     pkg/tray   (exit 0)
+go test . -run 'TestSourceCommands|TestDocsCommands' -count=1   → ok
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/opencode/axctl .
+# + chequeo del artefacto desde directorio vacío (embeds docs/source
+#   incluyen pkg/transport, pkg/idle, pkg/brightness, pkg/darkmode nuevos)
+go list: pkg/config -> solo pkg/ipc (axctl) · sin ciclos
+```
+
+Artefacto aislado y tests live de Mango: ver §7.3 (los cambios de
+adaptadores son moves + descriptor/capabilities aditivos cubiertos por
+tests unitarios de cada backend; los live tests siguen siendo opt-in de
+sesión real).
