@@ -530,7 +530,7 @@ func TestMapWatchEnvelopesAndDiffSnapshots(t *testing.T) {
 	if clients.Type != mangoClientsSnapshot {
 		t.Fatalf("client snapshot type = %q", clients.Type)
 	}
-	windows := clients.Payload["windows"].([]ipc.Window)
+	windows := clients.Windows
 	previous, events := snapshotEvents(nil, windows, 1)
 	if len(events) != 1 || events[0].Type != ipc.EventWorkspaceChanged {
 		t.Fatalf("initial snapshot events = %+v", events)
@@ -542,7 +542,7 @@ func TestMapWatchEnvelopesAndDiffSnapshots(t *testing.T) {
 		t.Fatalf("new window events = %+v", events)
 	}
 	_, events = snapshotEvents(next, updated[:1], 3)
-	if len(events) != 1 || events[0].Type != ipc.EventWindowClosed || events[0].Payload["id"] != "2" {
+	if len(events) != 1 || events[0].Type != ipc.EventWindowClosed || events[0].WindowID != "2" {
 		t.Fatalf("closed window events = %+v", events)
 	}
 	monitors := watch.mapLine([]byte(`{"monitors":[{"name":"DP-1","active":true}]}`))

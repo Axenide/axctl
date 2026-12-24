@@ -7,6 +7,82 @@ import (
 	"axctl/pkg/ipc"
 )
 
+// eventWireParams builds the canonical broadcast params for a compositor
+// event from its typed fields. Keys are stable across backends:
+// window_id, title, app_id, workspace_id, workspace_name, monitor_id,
+// floating, fullscreen, urgent, focused, failed, action,
+// active_window_id, monitors, active, workspaces. Nil when no field applies.
+func eventWireParams(e ipc.Event) any {
+	params := map[string]any{}
+	if id := e.ResolvedWindowID(); id != "" {
+		params["window_id"] = id
+	}
+	if title := e.ResolvedTitle(); title != "" {
+		params["title"] = title
+	}
+	appID := e.AppID
+	if appID == "" && e.Window != nil {
+		appID = e.Window.AppID
+	}
+	if appID != "" {
+		params["app_id"] = appID
+	}
+	workspaceID := e.WorkspaceID
+	if workspaceID == "" && e.Window != nil {
+		workspaceID = e.Window.WorkspaceID
+	}
+	if workspaceID != "" {
+		params["workspace_id"] = workspaceID
+	}
+	if e.WorkspaceName != "" {
+		params["workspace_name"] = e.WorkspaceName
+	}
+	monitorID := e.MonitorID
+	if monitorID == "" && e.Window != nil {
+		monitorID = e.Window.MonitorID
+	}
+	if monitorID != "" {
+		params["monitor_id"] = monitorID
+	}
+	if e.Floating != nil {
+		params["floating"] = *e.Floating
+	}
+	if e.Fullscreen != nil {
+		params["fullscreen"] = *e.Fullscreen
+	}
+	if e.Urgent != nil {
+		params["urgent"] = *e.Urgent
+	}
+	if e.Focused != nil {
+		params["focused"] = *e.Focused
+	}
+	if e.Failed != nil {
+		params["failed"] = *e.Failed
+	}
+	if e.Action != "" {
+		params["action"] = e.Action
+	}
+	if e.ActiveWindowID != "" {
+		params["active_window_id"] = e.ActiveWindowID
+	}
+	if e.OverviewOpen != nil {
+		params["is_open"] = *e.OverviewOpen
+	}
+	if len(e.Monitors) > 0 {
+		params["monitors"] = e.Monitors
+	}
+	if e.ActiveMonitor != "" {
+		params["active"] = e.ActiveMonitor
+	}
+	if len(e.Workspaces) > 0 {
+		params["workspaces"] = e.Workspaces
+	}
+	if len(params) == 0 {
+		return nil
+	}
+	return params
+}
+
 func (s *Server) watchEvents() {
 	events, err := s.bundle.Events.Subscribe()
 	if err != nil {
@@ -28,22 +104,17 @@ func (s *Server) watchEvents() {
 		case ipc.EventWindowClosed:
 			if id := e.ResolvedWindowID(); id != "" {
 				s.cache.RemoveWindow(id)
-				s.broadcastEvent("Event.WindowClosed", map[string]string{"ID": id})
+				s.broadcastEvent("Event.WindowClosed", eventWireParams(e))
 			}
 		case ipc.EventWindowFocused:
 			// Mark focus in cache BEFORE broadcasting
 			if addr := e.ResolvedWindowID(); addr != "" {
-				// Only address-style payloads/typed ids mark focus; the
-				// resolved id covers address, typed WindowID and Window.
-				if _, hasAddress := e.Payload["address"]; hasAddress || e.WindowID != "" || e.Window != nil {
-					s.cache.MarkWindowFocused(addr)
-				}
+				s.cache.MarkWindowFocused(addr)
 			}
 			// Track window in cache if not already present (helps Mango accumulate windows)
 			if e.Window != nil && e.Window.ID != "" {
-				existing := s.cache.GetWindows()
 				found := false
-				for _, w := range existing {
+				for _, w := range s.cache.GetWindows() {
 					if w.ID == e.Window.ID {
 						found = true
 						break
@@ -53,7 +124,7 @@ func (s *Server) watchEvents() {
 					s.cache.AddWindow(*e.Window)
 				}
 			}
-			s.broadcastEvent("Event.WindowFocused", e.Payload)
+			s.broadcastEvent("Event.WindowFocused", eventWireParams(e))
 		case ipc.EventWindowTitleChanged:
 			if id := e.ResolvedWindowID(); id != "" {
 				if title := e.ResolvedTitle(); title != "" {
@@ -75,54 +146,50 @@ func (s *Server) watchEvents() {
 					s.cache.AddWindow(*e.Window)
 				}
 			}
-			s.broadcastEvent("Event.WindowTitleChanged", e.Payload)
+			s.broadcastEvent("Event.WindowTitleChanged", eventWireParams(e))
 		case ipc.EventWorkspaceChanged:
 			s.initCache()
-			if name, ok := e.Payload["name"].(string); ok {
-				s.broadcastEvent("Event.WorkspaceChanged", map[string]string{"Name": name})
-			} else {
-				s.broadcastEvent("Event.WorkspaceChanged", e.Payload)
-			}
+			s.broadcastEvent("Event.WorkspaceChanged", eventWireParams(e))
 		case ipc.EventWindowMoved:
 			// Same as window created: the event's workspace value is a
 			// name, not the dump's numeric ID, so patching a single entry
 			// can desync the cache. Refresh instead.
 			s.initCache()
-			s.broadcastEvent("Event.WindowMoved", e.Payload)
+			s.broadcastEvent("Event.WindowMoved", eventWireParams(e))
 		case ipc.EventMonitorChanged:
 			s.initCache()
-			s.broadcastEvent("Event.MonitorChanged", e.Payload)
+			s.broadcastEvent("Event.MonitorChanged", eventWireParams(e))
 		case ipc.EventConfigReloaded:
 			s.initCache()
-			s.broadcastEvent("Event.ConfigReloaded", nil)
+			s.broadcastEvent("Event.ConfigReloaded", eventWireParams(e))
 		case ipc.EventFullscreenChanged:
 			// Fullscreen changes are not limited to the focused window
 			// (clients can request fullscreen on any monitor), so a
 			// targeted cache patch is unreliable. Refresh the whole cache
 			// so subscribers immediately see the real state.
 			s.initCache()
-			s.broadcastEvent("Event.FullscreenChanged", e.Payload)
+			s.broadcastEvent("Event.FullscreenChanged", eventWireParams(e))
 		case ipc.EventFocusedMonitorChanged:
 			s.initCache()
-			s.broadcastEvent("Event.FocusedMonitorChanged", e.Payload)
+			s.broadcastEvent("Event.FocusedMonitorChanged", eventWireParams(e))
 		case ipc.EventOverviewChanged:
 			if open, ok := e.OverviewOpenValue(); ok {
 				s.mu.Lock()
 				s.overviewOpen = &open
 				s.mu.Unlock()
 			}
-			s.broadcastEvent("Event.OverviewChanged", e.Payload)
-		default:
-			// Check if this is a floating mode change (has address + floating in payload)
+			s.broadcastEvent("Event.OverviewChanged", eventWireParams(e))
+		case ipc.EventFloatingChanged:
 			if addr := e.ResolvedWindowID(); addr != "" {
 				if floating, ok := e.FloatingValue(); ok {
-					if _, hasAddress := e.Payload["address"]; hasAddress || e.WindowID != "" || e.Floating != nil {
-						s.cache.UpdateWindowFloating(addr, floating)
-						s.broadcastEvent("Event.FloatingChanged", e.Payload)
-						continue
-					}
+					s.cache.UpdateWindowFloating(addr, floating)
+					s.broadcastEvent("Event.FloatingChanged", eventWireParams(e))
+					continue
 				}
 			}
+			s.initCache()
+			s.broadcastEvent("Event.CacheRefreshed", nil)
+		default:
 			s.initCache()
 			s.broadcastEvent("Event.CacheRefreshed", nil)
 		}

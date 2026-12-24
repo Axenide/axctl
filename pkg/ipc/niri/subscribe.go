@@ -40,13 +40,11 @@ func (n *Niri) Subscribe() (<-chan ipc.Event, error) {
 
 			event := ipc.Event{
 				Timestamp: time.Now().Unix(),
-				Payload:   make(map[string]interface{}),
 			}
 
 			for name, data := range raw {
 				n.handleEvent(name, data, &event)
 			}
-			event.FillTypedFromPayload()
 
 			if event.Type != "" {
 				select {
@@ -80,8 +78,6 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 		_ = json.Unmarshal(data, &d)
 		event.WorkspaceID = fmt.Sprintf("%d", d.ID)
 		event.Urgent = &d.Urgent
-		event.Payload["id"] = fmt.Sprintf("%d", d.ID)
-		event.Payload["urgent"] = d.Urgent
 	case "WorkspaceActivated":
 		event.Type = ipc.EventWorkspaceChanged
 		var d struct {
@@ -91,8 +87,6 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 		_ = json.Unmarshal(data, &d)
 		event.WorkspaceID = fmt.Sprintf("%d", d.ID)
 		event.Focused = &d.Focused
-		event.Payload["id"] = fmt.Sprintf("%d", d.ID)
-		event.Payload["focused"] = d.Focused
 	case "WorkspaceActiveWindowChanged":
 		var d struct {
 			WorkspaceID    uint64  `json:"workspace_id"`
@@ -103,11 +97,8 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 		if d.ActiveWindowID != nil {
 			event.ActiveWindowID = fmt.Sprintf("%d", *d.ActiveWindowID)
 		}
-		event.Payload["workspace_id"] = fmt.Sprintf("%d", d.WorkspaceID)
 		if d.ActiveWindowID != nil {
-			event.Payload["active_window_id"] = fmt.Sprintf("%d", *d.ActiveWindowID)
 		} else {
-			event.Payload["active_window_id"] = nil
 		}
 	case "WindowsChanged":
 		event.Type = ipc.EventWorkspaceChanged
@@ -166,13 +157,10 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 		event.WorkspaceID = wsID
 		event.MonitorID = wsOutput[wsID]
 		if d.Window.IsFocused {
-			event.Payload["address"] = event.Window.ID
 			event.Type = ipc.EventWindowFocused
 		} else {
 			event.Type = ipc.EventWindowTitleChanged
 		}
-		event.Payload["id"] = fmt.Sprintf("%d", d.Window.ID)
-		event.Payload["title"] = title
 	case "WindowClosed":
 		event.Type = ipc.EventWindowClosed
 		var d struct {
@@ -181,7 +169,6 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 		_ = json.Unmarshal(data, &d)
 		n.forgetWindowSize(d.ID)
 		event.WindowID = fmt.Sprintf("%d", d.ID)
-		event.Payload["id"] = fmt.Sprintf("%d", d.ID)
 	case "WindowFocusChanged":
 		event.Type = ipc.EventWindowFocused
 		var d struct {
@@ -190,10 +177,7 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 		_ = json.Unmarshal(data, &d)
 		if d.ID != nil {
 			event.WindowID = fmt.Sprintf("%d", *d.ID)
-			event.Payload["address"] = fmt.Sprintf("%d", *d.ID)
-			event.Payload["id"] = fmt.Sprintf("%d", *d.ID)
 		} else {
-			event.Payload["id"] = nil
 		}
 	case "WindowLayoutsChanged":
 		var d struct {
@@ -214,7 +198,6 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 				event.WindowID = fmt.Sprintf("%d", id)
 				fs := true
 				event.Fullscreen = &fs
-				event.Payload["id"] = fmt.Sprintf("%d", id)
 			}
 		}
 	case "KeyboardLayoutsChanged", "KeyboardLayoutSwitched":
@@ -226,7 +209,6 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 		}
 		_ = json.Unmarshal(data, &d)
 		event.OverviewOpen = &d.IsOpen
-		event.Payload["is_open"] = d.IsOpen
 	case "ConfigLoaded":
 		event.Type = ipc.EventConfigReloaded
 		var d struct {
@@ -234,6 +216,5 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 		}
 		_ = json.Unmarshal(data, &d)
 		event.Failed = &d.Failed
-		event.Payload["failed"] = d.Failed
 	}
 }

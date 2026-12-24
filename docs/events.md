@@ -38,23 +38,27 @@ application, notification, tray, and media events do not include `state`.
 ## Compositor events
 
 The `Event.*` names are notification methods sent by the daemon. `params`
-contains the backend-adapted payload, so some legacy keys use uppercase names.
-Do not rely on fields that are not listed in the table.
+uses one canonical, backend-independent key set built from typed event
+fields: `window_id`, `title`, `app_id`, `workspace_id`, `workspace_name`,
+`monitor_id`, `floating`, `fullscreen`, `urgent`, `focused`, `failed`,
+`action`, `active_window_id`, `is_open`, `monitors`, `active`,
+`workspaces`. Only keys with values are present; events without any listed
+field omit `params`. Do not rely on fields that are not listed in the table.
 
 | Event method | Common parameters | When it is emitted |
 |---|---|---|
 | `Event.WindowCreated` | `Window` object | A new window appears. |
-| `Event.WindowClosed` | `{ "ID": string }` | A window closes. |
-| `Event.WindowFocused` | Backend payload; may include `id`, `address`, `title`, `appid`, or class. | Window focus changes. |
-| `Event.WindowTitleChanged` | Backend payload (usually window ID/address and title). | The title changes. |
-| `Event.WindowMoved` | Backend payload | A window moves to another workspace. |
-| `Event.FloatingChanged` | Payload with `address` and `floating` | Floating state changes in a backend event that reports floating state. |
-| `Event.WorkspaceChanged` | Backend-specific, often `{"Name": string}` or the original payload | Workspace/tag changes. |
-| `Event.MonitorChanged` | Backend payload | A monitor is added, removed, or changed. |
-| `Event.FocusedMonitorChanged` | Backend payload | The focused monitor changes. |
-| `Event.FullscreenChanged` | Backend payload | Fullscreen changes; the cache is queried again. |
-| `Event.OverviewChanged` | Payload with `is_open` when known | Overview state changes. |
-| `Event.ConfigReloaded` | `params` may be omitted | The compositor config is reloaded. |
+| `Event.WindowClosed` | `{ "window_id": string }` | A window closes. |
+| `Event.WindowFocused` | Canonical keys (`window_id`, plus `title`/`app_id`/`workspace_id`/`monitor_id` when known) | Window focus changes. |
+| `Event.WindowTitleChanged` | Canonical keys (`window_id`, `title`) | The title changes. Hyprland title events carry no new title string (only the window ID); the refreshed `state` has it. |
+| `Event.WindowMoved` | Canonical keys (`window_id`, `workspace_id`) | A window moves to another workspace. |
+| `Event.FloatingChanged` | `{ "window_id": string, "floating": bool }` | Floating state changes in a backend event that reports floating state. |
+| `Event.WorkspaceChanged` | Canonical keys (`workspace_name`, `workspace_id`, `active_window_id`, `urgent`, `focused`, and/or `workspaces` on Mango) | Workspace/tag changes. |
+| `Event.MonitorChanged` | Canonical keys (`monitor_id`, `action` (`added`/`removed` on Hyprland), `monitors`, `active` on Mango) | A monitor is added, removed, or changed. |
+| `Event.FocusedMonitorChanged` | Canonical keys (`monitor_id`, `workspace_name`) | The focused monitor changes. |
+| `Event.FullscreenChanged` | Canonical keys (`window_id` when resolvable, `fullscreen`) | Fullscreen changes; the cache is queried again. |
+| `Event.OverviewChanged` | `{ "is_open": bool }` when known | Overview state changes. |
+| `Event.ConfigReloaded` | `{ "failed": bool }` on niri when reported; otherwise omitted | The compositor config is reloaded. |
 | `Event.CacheRefreshed` | `params` may be omitted | Axctl refreshes the cache after an event without a dedicated translation. |
 | `Event.IdleMonitorChanged` | `{ "id": uint, "is_idle": bool }` | An RPC-created idle monitor changes state. |
 | `Event.BrightnessChanged` | `{ "monitor": string, "value": number }` | Brightness is applied; `value` is the absolute normalized value from 0 to 1. |

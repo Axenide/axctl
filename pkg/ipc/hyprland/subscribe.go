@@ -29,7 +29,6 @@ func (h *Hyprland) Subscribe() (<-chan ipc.Event, error) {
 
 			event := ipc.Event{
 				Timestamp: time.Now().Unix(),
-				Payload:   make(map[string]interface{}),
 			}
 
 			switch parts[0] {
@@ -51,35 +50,28 @@ func (h *Hyprland) Subscribe() (<-chan ipc.Event, error) {
 			case "closewindow":
 				event.Type = ipc.EventWindowClosed
 				event.WindowID = "0x" + parts[1]
-				event.Payload["address"] = "0x" + parts[1]
 			case "activewindow":
 				event.Type = ipc.EventWindowFocused
 				data := strings.SplitN(parts[1], ",", 2)
 				if len(data) >= 2 {
 					event.AppID = data[0]
 					event.Title = data[1]
-					event.Payload["class"] = data[0]
-					event.Payload["title"] = data[1]
 				}
 			case "activewindowv2":
 				event.Type = ipc.EventWindowFocused
 				addr := strings.TrimSpace(parts[1])
 				if addr != "" {
 					event.WindowID = "0x" + addr
-					event.Payload["address"] = "0x" + addr
 				}
 			case "workspace":
 				event.Type = ipc.EventWorkspaceChanged
 				event.WorkspaceName = parts[1]
-				event.Payload["name"] = parts[1]
 			case "movewindow":
 				data := strings.SplitN(parts[1], ",", 2)
 				if len(data) >= 2 {
 					event.Type = ipc.EventWindowMoved
 					event.WindowID = "0x" + data[0]
 					event.WorkspaceID = data[1]
-					event.Payload["address"] = "0x" + data[0]
-					event.Payload["workspace"] = data[1]
 				}
 			case "changefloatingmode", "floating":
 				data := strings.SplitN(parts[1], ",", 2)
@@ -88,8 +80,6 @@ func (h *Hyprland) Subscribe() (<-chan ipc.Event, error) {
 					event.WindowID = "0x" + data[0]
 					floating := data[1] == "1"
 					event.Floating = &floating
-					event.Payload["address"] = "0x" + data[0]
-					event.Payload["floating"] = data[1] == "1"
 				}
 			case "activespecial":
 				// Special workspaces are not regular workspace switches
@@ -97,7 +87,6 @@ func (h *Hyprland) Subscribe() (<-chan ipc.Event, error) {
 				// workspace event so the daemon refreshes its cache.
 				event.Type = ipc.EventWorkspaceChanged
 				event.WorkspaceName = parts[1]
-				event.Payload["name"] = parts[1]
 			case "fullscreen":
 				event.Type = ipc.EventFullscreenChanged
 				// Hyprland emits the internal mode (0 = none, 1 = maximize,
@@ -108,26 +97,20 @@ func (h *Hyprland) Subscribe() (<-chan ipc.Event, error) {
 				// refresh that follows apply the stricter rule.
 				fs := parts[1] == "2"
 				event.Fullscreen = &fs
-				event.Payload["fullscreen"] = parts[1] == "2"
 				// The event carries no window address. Resolve the active
 				// window so the daemon can patch the cached state at once
 				// instead of waiting for the next full refresh.
 				if addr, err := h.ActiveWindow(); err == nil && addr != "" {
 					event.WindowID = addr
-					event.Payload["address"] = addr
 				}
 			case "monitoradded":
 				event.Type = ipc.EventMonitorChanged
 				event.MonitorID = parts[1]
 				event.Action = "added"
-				event.Payload["monitor"] = parts[1]
-				event.Payload["action"] = "added"
 			case "monitorremoved":
 				event.Type = ipc.EventMonitorChanged
 				event.MonitorID = parts[1]
 				event.Action = "removed"
-				event.Payload["monitor"] = parts[1]
-				event.Payload["action"] = "removed"
 			case "configreloaded":
 				event.Type = ipc.EventConfigReloaded
 			case "focusedmon":
@@ -136,17 +119,13 @@ func (h *Hyprland) Subscribe() (<-chan ipc.Event, error) {
 				if len(data) >= 2 {
 					event.MonitorID = data[0]
 					event.WorkspaceName = data[1]
-					event.Payload["monitor"] = data[0]
-					event.Payload["workspace"] = data[1]
 				}
 			case "windowtitle":
 				event.Type = ipc.EventWindowTitleChanged
 				event.WindowID = "0x" + parts[1]
-				event.Payload["address"] = "0x" + parts[1]
 			}
 
-			event.FillTypedFromPayload()
-			if event.Type != "" || len(event.Payload) > 0 {
+			if event.Type != "" {
 				ch <- event
 			}
 		}

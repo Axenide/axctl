@@ -180,7 +180,6 @@ func clientsListEvent(clients []mangoClient, now int64) ipc.Event {
 		Type:      mangoClientsSnapshot,
 		Timestamp: now,
 		Windows:   windows,
-		Payload:   map[string]interface{}{"windows": windows},
 	}
 }
 
@@ -198,7 +197,6 @@ func monitorsListEvent(monitors []mangoMonitor, now int64) ipc.Event {
 		Timestamp:     now,
 		Monitors:      names,
 		ActiveMonitor: active,
-		Payload:       map[string]interface{}{"monitors": names, "active": active},
 	}
 }
 
@@ -226,7 +224,6 @@ func tagsListEvent(groups []mangoTagsForMonitor, now int64) ipc.Event {
 		Type:       ipc.EventWorkspaceChanged,
 		Timestamp:  now,
 		Workspaces: tags,
-		Payload:    map[string]interface{}{"workspaces": tags},
 	}
 }
 
@@ -244,13 +241,6 @@ func focusingClientEvent(client *mangoClient, now int64) ipc.Event {
 		Title:     window.Title,
 		AppID:     client.AppID,
 		MonitorID: client.Monitor,
-		Payload: map[string]interface{}{
-			"id":      window.ID,
-			"address": window.ID,
-			"title":   client.Title,
-			"appid":   client.AppID,
-			"monitor": client.Monitor,
-		},
 	}
 }
 
@@ -269,7 +259,6 @@ func snapshotEvents(previous map[string]ipc.Window, windows []ipc.Window, now in
 			w := window
 			events = append(events, ipc.Event{
 				Type: ipc.EventWindowCreated, Timestamp: now, Window: &w, WindowID: id, Title: window.Title,
-				Payload: map[string]interface{}{"id": id},
 			})
 			continue
 		}
@@ -278,7 +267,6 @@ func snapshotEvents(previous map[string]ipc.Window, windows []ipc.Window, now in
 				w := window
 				events = append(events, ipc.Event{
 					Type: ipc.EventWindowTitleChanged, Timestamp: now, Window: &w, WindowID: id, Title: window.Title,
-					Payload: map[string]interface{}{"id": id, "title": window.Title},
 				})
 			}
 			if old.AppID != window.AppID {
@@ -287,13 +275,11 @@ func snapshotEvents(previous map[string]ipc.Window, windows []ipc.Window, now in
 			if old.WorkspaceID != window.WorkspaceID {
 				events = append(events, ipc.Event{
 					Type: ipc.EventWindowMoved, Timestamp: now, WindowID: id, WorkspaceID: window.WorkspaceID,
-					Payload: map[string]interface{}{"id": id, "workspace_id": window.WorkspaceID},
 				})
 			}
 			if old.IsFullscreen != window.IsFullscreen {
 				events = append(events, ipc.Event{
 					Type: ipc.EventFullscreenChanged, Timestamp: now, WindowID: id, Fullscreen: &window.IsFullscreen,
-					Payload: map[string]interface{}{"id": id, "is_fullscreen": window.IsFullscreen},
 				})
 			}
 			if old.IsFocused != window.IsFocused {
@@ -308,7 +294,6 @@ func snapshotEvents(previous map[string]ipc.Window, windows []ipc.Window, now in
 		if _, exists := current[id]; !exists {
 			events = append(events, ipc.Event{
 				Type: ipc.EventWindowClosed, Timestamp: now, WindowID: id,
-				Payload: map[string]interface{}{"id": id},
 			})
 		}
 	}
@@ -356,7 +341,6 @@ func (m *Mango) forwardWatchEvents(ch chan ipc.Event, watch *watchSession) {
 				case ch <- ipc.Event{
 					Type: ipc.EventFocusedMonitorChanged, Timestamp: event.Timestamp,
 					MonitorID: active,
-					Payload:   map[string]interface{}{"monitor": active},
 				}:
 				default:
 				}

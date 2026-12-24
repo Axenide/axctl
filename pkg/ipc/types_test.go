@@ -51,12 +51,12 @@ func TestAppearanceKeyRoundTripForGeneratedConfig(t *testing.T) {
 	}
 }
 
-func TestEventFillTypedFromPayload(t *testing.T) {
+func TestEventTypedAccessors(t *testing.T) {
 	open := true
-	e := Event{Payload: map[string]interface{}{"address": "0x1", "title": "T", "floating": true, "is_open": open}}
-	e.FillTypedFromPayload()
-	if e.ResolvedWindowID() != "0x1" || e.WindowID != "0x1" {
-		t.Fatalf("window id = %q/%q", e.WindowID, e.ResolvedWindowID())
+	floating := true
+	e := Event{WindowID: "0x1", Title: "T", Floating: &floating, OverviewOpen: &open}
+	if e.ResolvedWindowID() != "0x1" {
+		t.Fatalf("window id = %q", e.ResolvedWindowID())
 	}
 	if e.ResolvedTitle() != "T" {
 		t.Fatalf("title = %q", e.ResolvedTitle())
@@ -69,17 +69,16 @@ func TestEventFillTypedFromPayload(t *testing.T) {
 	}
 }
 
-func TestEventResolvedWindowIDFromIntPayloadAndWindow(t *testing.T) {
-	e := Event{Payload: map[string]interface{}{"id": 42}}
-	if got := e.ResolvedWindowID(); got != "42" {
-		t.Fatalf("int id: got %q", got)
-	}
+func TestEventResolvedFromWindow(t *testing.T) {
 	w := Event{Window: &Window{ID: "w1", Title: "Win"}}
 	if got := w.ResolvedWindowID(); got != "w1" {
 		t.Fatalf("window id: got %q", got)
 	}
 	if got := w.ResolvedTitle(); got != "Win" {
 		t.Fatalf("window title: got %q", got)
+	}
+	if got := (Event{}).ResolvedWindowID(); got != "" {
+		t.Fatalf("empty event id: got %q", got)
 	}
 }
 
@@ -96,7 +95,6 @@ func TestWindowTypedFieldsJSON(t *testing.T) {
 			t.Fatalf("missing %s in %s", want, s)
 		}
 	}
-	// Zero values stay out of the wire (omitempty), preserving old dumps.
 	empty, _ := json.Marshal(Window{ID: "2"})
 	if strings.Contains(string(empty), `"pid"`) || strings.Contains(string(empty), `"monitor_id"`) {
 		t.Fatalf("zero typed fields leaked into JSON: %s", empty)

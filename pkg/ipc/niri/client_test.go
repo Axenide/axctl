@@ -709,7 +709,6 @@ func TestWindowOpenedOrChangedEnrichment(t *testing.T) {
 			t.Fatalf("marshal: %v", err)
 		}
 		var ev ipc.Event
-		ev.Payload = make(map[string]interface{})
 		c.handleEvent("WindowOpenedOrChanged", payload, &ev)
 		return ev
 	}
@@ -728,8 +727,8 @@ func TestWindowOpenedOrChangedEnrichment(t *testing.T) {
 	if !w.IsFullscreen {
 		t.Fatal("window matching output size must be flagged fullscreen")
 	}
-	if ev.Payload["address"] != "9" {
-		t.Fatalf("payload address = %v, want 9", ev.Payload["address"])
+	if ev.ResolvedWindowID() != "9" {
+		t.Fatalf("window id = %v, want 9", ev.ResolvedWindowID())
 	}
 
 	ev = windowEvent(10, false, 23, [2]int{800, 600})
@@ -748,13 +747,12 @@ func TestWindowFocusChangedCarriesAddress(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 	var ev ipc.Event
-	ev.Payload = make(map[string]interface{})
 	c.handleEvent("WindowFocusChanged", payload, &ev)
 	if ev.Type != ipc.EventWindowFocused {
 		t.Fatalf("type = %v, want EventWindowFocused", ev.Type)
 	}
-	if ev.Payload["address"] != "5" || ev.Payload["id"] != "5" {
-		t.Fatalf("payload = %v, want address/id 5", ev.Payload)
+	if ev.ResolvedWindowID() != "5" {
+		t.Fatalf("window id = %v, want 5", ev.ResolvedWindowID())
 	}
 }
 
@@ -781,7 +779,6 @@ func TestFullscreenTransitionDetection(t *testing.T) {
 			t.Fatalf("marshal payload: %v", err)
 		}
 		var event ipc.Event
-		event.Payload = make(map[string]interface{})
 		c.handleEvent("WindowLayoutsChanged", payload, &event)
 		return event
 	}
@@ -1044,9 +1041,7 @@ func TestSubscribeStreamBareEvents(t *testing.T) {
 	if got[0].Type != ipc.EventWorkspaceChanged {
 		t.Fatalf("event[0] type = %v, want %v", got[0].Type, ipc.EventWorkspaceChanged)
 	}
-	if got[0].Payload == nil {
-		t.Fatalf("event[0] payload is nil")
-	}
+	// event[0] is a workspace-changed notification without a window payload
 
 	if got[1].Type != ipc.EventWindowFocused {
 		t.Fatalf("event[1] type = %v, want %v", got[1].Type, ipc.EventWindowFocused)
@@ -1058,8 +1053,8 @@ func TestSubscribeStreamBareEvents(t *testing.T) {
 	if got[2].Type != ipc.EventWindowFocused {
 		t.Fatalf("event[2] type = %v, want %v", got[2].Type, ipc.EventWindowFocused)
 	}
-	if v, _ := got[2].Payload["id"].(string); v != "7" {
-		t.Fatalf("event[2] payload id = %v", got[2].Payload["id"])
+	if got[2].ResolvedWindowID() != "7" {
+		t.Fatalf("event[2] window id = %v", got[2].ResolvedWindowID())
 	}
 
 	if got[3].Type != ipc.EventWindowClosed {
