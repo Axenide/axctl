@@ -2,7 +2,8 @@ package ipc
 
 import "fmt"
 
-type Compositor interface {
+// WindowManager covers window placement and state operations.
+type WindowManager interface {
 	ListWindows() ([]Window, error)
 	ActiveWindow() (string, error)
 	FocusWindow(id string) error
@@ -15,13 +16,14 @@ type Compositor interface {
 	SetMaximized(id string, state bool) error
 	SetFakeFullscreen(id string, state bool) error
 	PinWindow(id string, state bool) error
-
 	ToggleGroup(id string) error
 	GroupNav(direction string) error
 	SetLayoutProperty(id string, key, value string) error
-
 	MoveWindowPixel(id string, x, y int) error
+}
 
+// WorkspaceManager covers workspace listing and navigation.
+type WorkspaceManager interface {
 	ListWorkspaces() ([]Workspace, error)
 	ActiveWorkspace() (*Workspace, error)
 	SwitchWorkspace(id string) error
@@ -29,15 +31,24 @@ type Compositor interface {
 	MoveToWorkspaceSilent(windowID, workspaceID string) error
 	ToggleSpecialWorkspace(name string) error
 	ToggleOverview() error
+}
 
+// MonitorManager covers monitor listing and output control.
+type MonitorManager interface {
 	ListMonitors() ([]Monitor, error)
 	FocusMonitor(id string) error
 	MoveToMonitor(windowID, monitorID string) error
 	SetDpms(monitorID string, on bool) error
+}
 
+// LayoutManager covers compositor layout enumeration and selection.
+type LayoutManager interface {
 	SetLayout(name string) error
 	ListLayouts() ([]Layout, error)
+}
 
+// ConfigManager covers live compositor configuration and keybinds.
+type ConfigManager interface {
 	GetConfig(key string) (interface{}, error)
 	SetConfig(key string, value interface{}) error
 	BatchConfig(configs map[string]interface{}) error
@@ -45,19 +56,41 @@ type Compositor interface {
 	RawBatch(command string) error
 	ReloadConfig() error
 	GetAnimations() (interface{}, error)
-	GetCursorPosition() (int, int, error)
-
 	BindKey(mods, key, command string) error
 	UnbindKey(mods, key string) error
+}
 
+// SystemManager covers compositor-level actions outside window management.
+type SystemManager interface {
 	Execute(command string) error
 	Exit() error
-
+	GetCursorPosition() (int, int, error)
 	SwitchKeyboardLayout(action string) error
 	SetKeyboardLayouts(layouts string, variants string) error
+}
 
+// EventSource provides the compositor event stream.
+type EventSource interface {
 	Subscribe() (<-chan Event, error)
+}
+
+// CapabilityProvider reports which optional features a compositor supports.
+type CapabilityProvider interface {
 	GetCapabilities() (Capabilities, error)
+}
+
+// Compositor is the full backend contract. It composes the capability
+// interfaces above so callers that need only one capability can depend on
+// the narrower interface instead of the whole union.
+type Compositor interface {
+	WindowManager
+	WorkspaceManager
+	MonitorManager
+	LayoutManager
+	ConfigManager
+	SystemManager
+	EventSource
+	CapabilityProvider
 }
 
 var (
