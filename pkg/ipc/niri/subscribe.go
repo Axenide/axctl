@@ -184,6 +184,7 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 			Changes [][2]json.RawMessage `json:"changes"`
 		}
 		_ = json.Unmarshal(data, &d)
+		validLayout := false
 		for _, change := range d.Changes {
 			var id uint64
 			if err := json.Unmarshal(change[0], &id); err != nil {
@@ -193,12 +194,16 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 			if err := json.Unmarshal(change[1], &layout); err != nil || layout.WindowSize == nil {
 				continue
 			}
+			validLayout = true
 			if n.detectFullscreenTransition(id, *layout.WindowSize) {
 				event.Type = ipc.EventFullscreenChanged
 				event.WindowID = fmt.Sprintf("%d", id)
 				fs := true
 				event.Fullscreen = &fs
 			}
+		}
+		if event.Type == "" && validLayout {
+			event.Type = ipc.EventCacheRefreshed
 		}
 	case "KeyboardLayoutsChanged", "KeyboardLayoutSwitched":
 		event.Type = ipc.EventConfigReloaded

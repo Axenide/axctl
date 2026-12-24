@@ -783,25 +783,25 @@ func TestFullscreenTransitionDetection(t *testing.T) {
 		return event
 	}
 
-	if ev := layoutEvent([2]int{800, 600}); ev.Type == ipc.EventFullscreenChanged {
-		t.Fatalf("first known size must not report a transition: %+v", ev)
+	if ev := layoutEvent([2]int{800, 600}); ev.Type != ipc.EventCacheRefreshed {
+		t.Fatalf("first known size must report EventCacheRefreshed, got %+v", ev)
 	}
-	if ev := layoutEvent([2]int{800, 601}); ev.Type == ipc.EventFullscreenChanged {
-		t.Fatalf("plain resize must not report a transition: %+v", ev)
+	if ev := layoutEvent([2]int{800, 601}); ev.Type != ipc.EventCacheRefreshed {
+		t.Fatalf("plain resize must report EventCacheRefreshed, got %+v", ev)
 	}
 	if ev := layoutEvent([2]int{1000, 800}); ev.Type != ipc.EventFullscreenChanged {
 		t.Fatalf("entering fullscreen must report EventFullscreenChanged, got %+v", ev)
 	}
-	if ev := layoutEvent([2]int{1000, 800}); ev.Type == ipc.EventFullscreenChanged {
-		t.Fatalf("stable fullscreen size must not report a transition: %+v", ev)
+	if ev := layoutEvent([2]int{1000, 800}); ev.Type != ipc.EventCacheRefreshed {
+		t.Fatalf("stable fullscreen size must report EventCacheRefreshed, got %+v", ev)
 	}
 	if ev := layoutEvent([2]int{900, 700}); ev.Type != ipc.EventFullscreenChanged {
 		t.Fatalf("leaving fullscreen must report EventFullscreenChanged, got %+v", ev)
 	}
 
 	c.forgetWindowSize(7)
-	if ev := layoutEvent([2]int{1000, 800}); ev.Type == ipc.EventFullscreenChanged {
-		t.Fatalf("unknown window must not report a transition: %+v", ev)
+	if ev := layoutEvent([2]int{1000, 800}); ev.Type != ipc.EventCacheRefreshed {
+		t.Fatalf("unknown window must report EventCacheRefreshed, got %+v", ev)
 	}
 }
 
