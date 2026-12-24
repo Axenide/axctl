@@ -20,16 +20,22 @@ import (
 	"axctl/pkg/tray"
 )
 
+// keyMonitorBackend is the narrow port the server needs from keymon.
+type keyMonitorBackend interface {
+	Status() keymon.Status
+	SetBinds(map[string]string)
+}
+
 type Server struct {
 	compositor    ipc.Compositor
 	socketPath    string
 	cache         *ipc.StateCache
 	cfgState      *ConfigState
-	apps          *applications.Catalog
-	iconResolver  *icons.Resolver
-	notifications *notifications.Service
-	tray          *tray.Service
-	keyMon        *keymon.Monitor
+	apps          applicationCatalogBackend
+	iconResolver  iconResolverBackend
+	notifications notificationBackend
+	tray          trayBackend
+	keyMon        keyMonitorBackend
 	clients       map[net.Conn]*eventClient
 	clientsMu     sync.RWMutex
 	idleMgr       *idle.IdleManager

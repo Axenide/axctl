@@ -7,7 +7,24 @@ import (
 	"axctl/pkg/tray"
 )
 
-func (s *Server) trayService() (*tray.Service, error) {
+// trayBackend is the narrow port the server needs from the tray context;
+// the concrete *tray.Service satisfies it.
+type trayBackend interface {
+	Status() string
+	List() []tray.Item
+	Rescan() (int, error)
+	Subscribe() (<-chan tray.Event, func())
+	Start() error
+	Close() error
+	Activate(string, int32, int32) error
+	SecondaryActivate(string, int32, int32) error
+	ContextMenu(string, int32, int32) error
+	Scroll(string, int32, string) error
+	Menu(string) (uint32, []tray.MenuItem, error)
+	MenuEvent(string, int32, string) error
+}
+
+func (s *Server) trayService() (trayBackend, error) {
 	if s.tray == nil {
 		return nil, fmt.Errorf("tray service is unavailable")
 	}

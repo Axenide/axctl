@@ -1,13 +1,33 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 
 	"axctl/pkg/applications"
 )
 
-func (s *Server) appCatalog() (*applications.Catalog, error) {
+// applicationCatalogBackend is the narrow port the server needs from the
+// applications context; *applications.Catalog satisfies it.
+type applicationCatalogBackend interface {
+	List() []applications.Entry
+	Top(limit int) []applications.SearchResult
+	Get(id string) (applications.Entry, bool)
+	Resolve(identity string) (applications.Entry, bool)
+	Search(query string, limit int) []applications.SearchResult
+	Launch(id, actionID string, uris []string) error
+	RecordUsage(id string) error
+	StartWatching(ctx context.Context, onChange func([]applications.Entry)) error
+}
+
+// iconResolverBackend resolves icon names to paths.
+type iconResolverBackend interface {
+	Resolve(name string, size, scale int) string
+	Theme() string
+}
+
+func (s *Server) appCatalog() (applicationCatalogBackend, error) {
 	if s.apps == nil {
 		return nil, fmt.Errorf("application catalog is unavailable")
 	}

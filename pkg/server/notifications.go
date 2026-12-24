@@ -8,7 +8,29 @@ import (
 	"axctl/pkg/notifications"
 )
 
-func (s *Server) notificationService() (*notifications.Service, error) {
+// notificationBackend is the narrow port the server needs from the
+// notifications context; the concrete *notifications.Service satisfies it.
+type notificationBackend interface {
+	Status() string
+	Snapshot() []notifications.Notification
+	Active() []notifications.Notification
+	Subscribe() (<-chan notifications.Event, func())
+	Start() error
+	Close() error
+	NotifyInternal(notifications.Notification) (uint32, error)
+	Dismiss(uint32)
+	CloseUser(uint32)
+	Pause(uint32)
+	Resume(uint32)
+	Delete(uint32)
+	ClearAll() error
+	ClearHistory() error
+	SetDoNotDisturb(bool)
+	DoNotDisturb() bool
+	InvokeAction(uint32, string) error
+}
+
+func (s *Server) notificationService() (notificationBackend, error) {
 	if s.notifications == nil {
 		return nil, fmt.Errorf("notification service is unavailable")
 	}
