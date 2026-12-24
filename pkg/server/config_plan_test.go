@@ -10,7 +10,7 @@ import (
 )
 
 func TestApplyGeneratedConfigFailureLeavesCacheUnchanged(t *testing.T) {
-	srv := NewWithOptions(mock.NewCompositor(), filepath.Join(t.TempDir(), "s.sock"), &Options{DisableIdle: true})
+	srv := NewWithOptions(mock.NewCompositor().Bundle(), filepath.Join(t.TempDir(), "s.sock"), &Options{DisableIdle: true})
 	defer srv.Close()
 	inner := 8
 	srv.cfgState = config.NewConfigState()

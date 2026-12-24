@@ -42,7 +42,7 @@ func TestBrightnessDispatchUnknown(t *testing.T) {
 	// without affecting other tests via t.Setenv restoration.
 	t.Setenv("PATH", "/nonexistent-axctl-test-path")
 	socketPath := filepath.Join(t.TempDir(), "axctl-test.sock")
-	srv := New(mock.NewCompositor(), socketPath)
+	srv := New(mock.NewCompositor().Bundle(), socketPath)
 	go srv.Start()
 	defer func() {
 		// Server doesn't expose Stop; rely on socket cleanup.
@@ -77,7 +77,7 @@ func TestBrightnessDispatchUnknown(t *testing.T) {
 func TestBrightnessGetRequiresMonitor(t *testing.T) {
 	t.Setenv("PATH", "/nonexistent-axctl-test-path")
 	socketPath := filepath.Join(t.TempDir(), "axctl-test.sock")
-	srv := New(mock.NewCompositor(), socketPath)
+	srv := New(mock.NewCompositor().Bundle(), socketPath)
 	go srv.Start()
 	defer os.Remove(socketPath)
 
@@ -101,7 +101,7 @@ func TestBrightnessGetRequiresMonitor(t *testing.T) {
 func TestOverviewToggleDispatch(t *testing.T) {
 	mockComp := mock.NewCompositor()
 	socketPath := filepath.Join(t.TempDir(), "axctl-test.sock")
-	srv := New(mockComp, socketPath)
+	srv := New(mockComp.Bundle(), socketPath)
 	go srv.Start()
 	defer func() {
 		_ = os.Remove(socketPath)
@@ -133,7 +133,7 @@ func TestOverviewToggleDispatch(t *testing.T) {
 func TestSystemGetCompositorDispatch(t *testing.T) {
 	mockComp := mock.NewCompositor()
 	socketPath := filepath.Join(t.TempDir(), "axctl-test.sock")
-	srv := New(mockComp, socketPath)
+	srv := New(mockComp.Bundle(), socketPath)
 	go srv.Start()
 	defer func() {
 		_ = os.Remove(socketPath)

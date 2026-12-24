@@ -1,6 +1,7 @@
 package server
 
 import (
+	"axctl/pkg/ipc"
 	"encoding/json"
 	"net"
 	"os"
@@ -23,7 +24,7 @@ func TestStandaloneApplicationRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	server := New(nil, filepath.Join(root, "axctl.sock"))
+	server := New(ipc.Bundle{}, filepath.Join(root, "axctl.sock"))
 	defer server.Close()
 	listener, err := net.Listen("unix", filepath.Join(root, "rpc.sock"))
 	if err != nil {

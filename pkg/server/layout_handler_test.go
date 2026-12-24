@@ -20,7 +20,7 @@ func TestServerLayoutCurrentHandler(t *testing.T) {
 		{Name: "scroller"},
 	})
 	socketPath := filepath.Join(t.TempDir(), "daemon.sock")
-	srv := New(mockComp, socketPath)
+	srv := New(mockComp.Bundle(), socketPath)
 
 	go func() { _ = srv.Start() }()
 	defer func() { _ = os.Remove(socketPath) }()
@@ -59,7 +59,7 @@ func TestServerLayoutNextAndPrev(t *testing.T) {
 		{Name: "scroller"},
 	})
 	socketPath := filepath.Join(t.TempDir(), "daemon.sock")
-	srv := New(mockComp, socketPath)
+	srv := New(mockComp.Bundle(), socketPath)
 
 	go func() { _ = srv.Start() }()
 	defer func() { _ = os.Remove(socketPath) }()
@@ -157,7 +157,7 @@ func TestServerLayoutSetRejectsUnknownName(t *testing.T) {
 		{Name: "master", Current: true},
 	})
 	socketPath := filepath.Join(t.TempDir(), "daemon.sock")
-	srv := New(mockComp, socketPath)
+	srv := New(mockComp.Bundle(), socketPath)
 
 	go func() { _ = srv.Start() }()
 	defer func() { _ = os.Remove(socketPath) }()
@@ -207,7 +207,7 @@ func TestServerLayoutListHandler(t *testing.T) {
 		{Name: "scroller"},
 	})
 	socketPath := filepath.Join(t.TempDir(), "daemon.sock")
-	srv := New(mockComp, socketPath)
+	srv := New(mockComp.Bundle(), socketPath)
 
 	go func() { _ = srv.Start() }()
 	defer func() { _ = os.Remove(socketPath) }()

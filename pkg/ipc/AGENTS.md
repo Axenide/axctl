@@ -10,12 +10,12 @@ pkg/ipc/
 ├── niri/        # JSON-RPC request/reply implementation
 ├── mango/       # mmsg Unix socket queries, dispatches, and watches
 ├── mock/        # Test utilities and interface mocks
-├── interface.go # The unified Compositor interface
+├── interface.go # Capability interfaces + Bundle assembly
 └── types.go     # Shared domain models (Window, Workspace, Event)
 ```
 
 ## WHERE TO LOOK
-- **Interface Definition**: `interface.go` is the source of truth for all supported actions.
+- **Interface Definition**: `interface.go` is the source of truth for all supported actions: narrow capability interfaces assembled into `Bundle` via `BundleOf`.
 - **Shared Types**: `types.go` defines the cross-compositor schema for windows and workspaces.
 - **Testing**: `mock/compositor.go` provides call tracking, error injection, and event emission for tests.
 - **Cache**: `cache.go` provides memory-backed state for rapid read-only queries.

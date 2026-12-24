@@ -65,7 +65,7 @@ func TestApplyConfigWithRenderersHeadlessHyprland(t *testing.T) {
 		"niri":     &niri.Niri{},
 		"mango":    &mango.Mango{},
 	}
-	if err := ApplyConfigWithRenderers(cfg, comp, dir, renderers); err != nil {
+	if err := ApplyConfigWithRenderers(cfg, ipc.BundleOf(comp), dir, renderers); err != nil {
 		t.Fatalf("ApplyConfigWithRenderers: %v", err)
 	}
 	for _, p := range []string{
@@ -84,7 +84,7 @@ func TestApplyConfigWithRenderersMissingRegistryEntry(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	cfg := &TOMLConfig{Target: &TargetConfig{Mango: filepath.Join(dir, "mango-out.conf")}}
 	comp := &registryStubCompositor{Compositor: mock.NewCompositor()}
-	if err := ApplyConfigWithRenderers(cfg, comp, dir, nil); err == nil {
+	if err := ApplyConfigWithRenderers(cfg, ipc.BundleOf(comp), dir, nil); err == nil {
 		t.Fatal("expected error when mango renderer is not registered")
 	}
 }

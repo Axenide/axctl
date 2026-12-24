@@ -4,12 +4,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"axctl/pkg/ipc"
 	"axctl/pkg/ipc/mock"
 )
 
 func TestNewWithOptionsInjectsDependencies(t *testing.T) {
 	media := &fakeMediaClient{players: []string{"vlc"}}
-	srv := NewWithOptions(mock.NewCompositor(), filepath.Join(t.TempDir(), "s.sock"), &Options{
+	srv := NewWithOptions(mock.NewCompositor().Bundle(), filepath.Join(t.TempDir(), "s.sock"), &Options{
 		DisableIdle: true,
 		Media:       media,
 	})
@@ -26,10 +27,10 @@ func TestNewWithOptionsInjectsDependencies(t *testing.T) {
 }
 
 func TestNewWithOptionsNilEqualsNewDefaults(t *testing.T) {
-	srv := NewWithOptions(nil, filepath.Join(t.TempDir(), "s.sock"), nil)
+	srv := NewWithOptions(ipc.Bundle{}, filepath.Join(t.TempDir(), "s.sock"), nil)
 	defer srv.Close()
-	if srv.compositor != nil {
-		t.Fatal("nil compositor must be preserved")
+	if !srv.bundle.IsZero() {
+		t.Fatal("zero bundle must be preserved")
 	}
 	if srv.cache == nil || srv.cfgState == nil || srv.clients == nil {
 		t.Fatal("default construction must initialize core state")

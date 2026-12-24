@@ -210,7 +210,7 @@ func usage() {
 }
 
 func runDaemon(customConfigPath string) {
-	var comp ipc.Compositor
+	var comp any
 	var detectErr error
 	if mango.SessionDetected() {
 		comp, detectErr = mango.New()
@@ -244,7 +244,8 @@ func runDaemon(customConfigPath string) {
 		"niri":     &niri.Niri{},
 		"mango":    &mango.Mango{},
 	}
-	srv := server.New(comp, socketPath)
+	bundle := ipc.BundleOf(comp)
+	srv := server.New(bundle, socketPath)
 	srv.StartServices()
 
 	fmt.Printf("Starting axctl daemon on %s\n", socketPath)
@@ -268,7 +269,7 @@ func runDaemon(customConfigPath string) {
 			}
 			if comp != nil {
 				configDir := filepath.Dir(configPath)
-				if applyErr := config.ApplyConfigWithRenderers(cfg, comp, configDir, renderers); applyErr != nil {
+				if applyErr := config.ApplyConfigWithRenderers(cfg, bundle, configDir, renderers); applyErr != nil {
 					fmt.Printf("[axctl-config] Error applying config: %v\n", applyErr)
 				} else {
 					srv.SeedConfigState(cfg.ToIPCConfig())
@@ -284,7 +285,7 @@ func runDaemon(customConfigPath string) {
 				configDir := filepath.Dir(configPath)
 				watcher.Start(configPath, func(newCfg *config.TOMLConfig) {
 					fmt.Println("[axctl-config] Config changed, reloading...")
-					if applyErr := config.ApplyConfigWithRenderers(newCfg, comp, configDir, renderers); applyErr != nil {
+					if applyErr := config.ApplyConfigWithRenderers(newCfg, bundle, configDir, renderers); applyErr != nil {
 						fmt.Printf("[axctl-config] Error applying config: %v\n", applyErr)
 					} else {
 						srv.SeedConfigState(newCfg.ToIPCConfig())

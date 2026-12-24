@@ -79,18 +79,64 @@ type CapabilityProvider interface {
 	GetCapabilities() (Capabilities, error)
 }
 
-// Compositor is the full backend contract. It composes the capability
-// interfaces above so callers that need only one capability can depend on
-// the narrower interface instead of the whole union.
-type Compositor interface {
-	WindowManager
-	WorkspaceManager
-	MonitorManager
-	LayoutManager
-	ConfigManager
-	SystemManager
-	EventSource
-	CapabilityProvider
+// Bundle groups the capability interfaces of one backend instance. There
+// is deliberately no single "Compositor" interface: consumers depend on
+// the narrow capability they use, and the composition root assembles a
+// Bundle from a concrete adapter via BundleOf.
+type Bundle struct {
+	Windows      WindowManager
+	Workspaces   WorkspaceManager
+	Monitors     MonitorManager
+	Layouts      LayoutManager
+	Configs      ConfigManager
+	System       SystemManager
+	Events       EventSource
+	Capabilities CapabilityProvider
+	Descriptor   BackendDescriptor
+}
+
+// BundleOf extracts each capability interface implemented by c (a concrete
+// adapter or test double). Missing capabilities stay nil.
+func BundleOf(c interface{}) Bundle {
+	var b Bundle
+	if c == nil {
+		return b
+	}
+	b.Windows, _ = c.(WindowManager)
+	b.Workspaces, _ = c.(WorkspaceManager)
+	b.Monitors, _ = c.(MonitorManager)
+	b.Layouts, _ = c.(LayoutManager)
+	b.Configs, _ = c.(ConfigManager)
+	b.System, _ = c.(SystemManager)
+	b.Events, _ = c.(EventSource)
+	b.Capabilities, _ = c.(CapabilityProvider)
+	b.Descriptor, _ = c.(BackendDescriptor)
+	return b
+}
+
+// IsZero reports whether the bundle carries no capabilities at all.
+func (b Bundle) IsZero() bool {
+	return b.Windows == nil && b.Workspaces == nil && b.Monitors == nil &&
+		b.Layouts == nil && b.Configs == nil && b.System == nil &&
+		b.Events == nil && b.Capabilities == nil
+}
+
+// BackendName implements BackendDescriptor for Bundle values.
+func (b Bundle) BackendName() string {
+	if b.Descriptor != nil {
+		if name := b.Descriptor.BackendName(); name != "" {
+			return name
+		}
+	}
+	return "unknown"
+}
+
+// ConfigGenerators implements BackendDescriptor for Bundle values.
+func (b Bundle) ConfigGenerators() (ConfigGenerator, LuaConfigGenerator) {
+	if b.Descriptor != nil {
+		return b.Descriptor.ConfigGenerators()
+	}
+	return nil, nil
 }
 
 // BackendDescriptor is an optional interface adapters may implement to

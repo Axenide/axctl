@@ -46,6 +46,8 @@ type Compositor struct {
 	eventWg    sync.WaitGroup
 }
 
+func (c *Compositor) Bundle() ipc.Bundle { return ipc.BundleOf(c) }
+
 func NewCompositor() *Compositor {
 	return &Compositor{
 		windows:    []ipc.Window{},

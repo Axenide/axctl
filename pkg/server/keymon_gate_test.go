@@ -22,6 +22,10 @@ type recordingCompositor struct {
 	unbindKeyCalls        []string
 }
 
+// Bundle overrides the promoted mock Bundle so capability extraction sees
+// this recorder's overrides, not the embedded mock's.
+func (c *recordingCompositor) Bundle() ipc.Bundle { return ipc.BundleOf(c) }
+
 func (c *recordingCompositor) BatchKeybinds(jsonPayload string) error {
 	c.batchKeybindsPayloads = append(c.batchKeybindsPayloads, jsonPayload)
 	return nil
@@ -49,9 +53,9 @@ func modifierSelfPayload() ipc.ConfigUniversal {
 
 func TestSyncKeyMonitorOnlyActiveOnNiri(t *testing.T) {
 	srv := &Server{
-		compositor: mock.NewCompositor(),
-		cfgState:   config.NewConfigState(),
-		keyMon:     keymon.NewMonitor(),
+		bundle:   mock.NewCompositor().Bundle(),
+		cfgState: config.NewConfigState(),
+		keyMon:   keymon.NewMonitor(),
 	}
 
 	srv.SeedConfigState(modifierSelfPayload())
@@ -68,7 +72,7 @@ func TestSyncKeyMonitorOnlyActiveOnNiri(t *testing.T) {
 func TestBindKeyModifierSelfRoutesToBatchOnNonNiri(t *testing.T) {
 	rec := &recordingCompositor{Compositor: mock.NewCompositor()}
 	socketPath := filepath.Join(t.TempDir(), "axctl-test.sock")
-	srv := New(rec, socketPath)
+	srv := New(rec.Bundle(), socketPath)
 	go srv.Start()
 	defer func() {
 		_ = os.Remove(socketPath)
@@ -118,7 +122,7 @@ func TestBindKeyModifierSelfRoutesToBatchOnNonNiri(t *testing.T) {
 func TestUnbindKeyModifierSelfRoutesToCompositorOnNonNiri(t *testing.T) {
 	rec := &recordingCompositor{Compositor: mock.NewCompositor()}
 	socketPath := filepath.Join(t.TempDir(), "axctl-test.sock")
-	srv := New(rec, socketPath)
+	srv := New(rec.Bundle(), socketPath)
 	go srv.Start()
 	defer func() {
 		_ = os.Remove(socketPath)

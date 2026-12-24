@@ -38,26 +38,19 @@ type ConfigHandler struct {
 	backendName string
 }
 
-func NewConfigHandler(c ipc.Compositor) *ConfigHandler {
-	return NewConfigHandlerWithOutput(c, "", "")
+func NewConfigHandler(bundle ipc.Bundle) *ConfigHandler {
+	return NewConfigHandlerWithOutput(bundle, "", "")
 }
 
-func NewConfigHandlerWithOutput(c ipc.Compositor, primaryPath, altPath string) *ConfigHandler {
-	var gen ipc.ConfigGenerator
-	var lg ipc.LuaConfigGenerator
-	if d, ok := c.(ipc.BackendDescriptor); ok {
-		gen, lg = d.ConfigGenerators()
-	}
+func NewConfigHandlerWithOutput(bundle ipc.Bundle, primaryPath, altPath string) *ConfigHandler {
+	gen, lg := bundle.ConfigGenerators()
 
-	paths := PathsForCompositor(c)
+	paths := PathsForCompositor(bundle)
 	if primaryPath != "" || altPath != "" {
 		paths = NewConfigPaths(primaryPath, altPath)
 	}
 
-	handler := &ConfigHandler{generator: gen, luaGen: lg, paths: paths, backendName: ipc.BackendNameOf(c)}
-	if c != nil {
-		handler.compositor = c
-	}
+	handler := &ConfigHandler{generator: gen, luaGen: lg, paths: paths, backendName: bundle.BackendName(), compositor: bundle.Configs}
 	return handler
 }
 

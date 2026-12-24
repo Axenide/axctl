@@ -27,18 +27,7 @@ type keyMonitorBackend interface {
 }
 
 type Server struct {
-	// compositor is retained for descriptor/name queries and config handler
-	// construction; day-to-day operations go through the narrow capability
-	// fields below, derived from it at construction.
-	compositor    ipc.Compositor
-	windows       ipc.WindowManager
-	workspaces    ipc.WorkspaceManager
-	monitors      ipc.MonitorManager
-	layouts       ipc.LayoutManager
-	configs       ipc.ConfigManager
-	sysManager    ipc.SystemManager
-	events        ipc.EventSource
-	capabilities  ipc.CapabilityProvider
+	bundle        ipc.Bundle
 	socketPath    string
 	cache         *ipc.StateCache
 	cfgState      *config.ConfigState
@@ -99,14 +88,14 @@ type Options struct {
 	HasMediaErr   bool
 }
 
-func New(c ipc.Compositor, path string) *Server {
-	return NewWithOptions(c, path, nil)
+func New(bundle ipc.Bundle, path string) *Server {
+	return NewWithOptions(bundle, path, nil)
 }
 
 // NewWithOptions constructs a Server, using any pre-built dependencies from
 // opts and constructing the rest as before (degrading with a warning when a
 // service cannot start, matching the historical New behavior).
-func NewWithOptions(c ipc.Compositor, path string, opts *Options) *Server {
+func NewWithOptions(bundle ipc.Bundle, path string, opts *Options) *Server {
 	if opts == nil {
 		opts = &Options{}
 	}
@@ -131,7 +120,7 @@ func NewWithOptions(c ipc.Compositor, path string, opts *Options) *Server {
 		keyMon = keymon.NewMonitor()
 	}
 	s := &Server{
-		compositor:   c,
+		bundle:       bundle,
 		socketPath:   path,
 		cache:        ipc.NewStateCache(),
 		cfgState:     config.NewConfigState(),
@@ -141,16 +130,6 @@ func NewWithOptions(c ipc.Compositor, path string, opts *Options) *Server {
 		idleMgr:      idleMgr,
 		servicesCtx:  servicesCtx,
 		servicesStop: servicesStop,
-	}
-	if c != nil {
-		s.windows = c
-		s.workspaces = c
-		s.monitors = c
-		s.layouts = c
-		s.configs = c
-		s.sysManager = c
-		s.events = c
-		s.capabilities = c
 	}
 	apps := opts.Applications
 	if apps == nil {
@@ -202,7 +181,7 @@ func NewWithOptions(c ipc.Compositor, path string, opts *Options) *Server {
 	if s.isMango() {
 		s.cfgState.Seed(ipc.ConfigUniversal{})
 	}
-	if c != nil {
+	if !bundle.IsZero() {
 		s.initCache()
 		go s.watchEvents()
 	}
@@ -289,21 +268,21 @@ func (s *Server) StartServices() {
 }
 
 func (s *Server) initCache() {
-	w, err := s.windows.ListWindows()
+	w, err := s.bundle.Windows.ListWindows()
 	if err == nil {
 		s.cache.SetWindows(w)
 	}
 
-	if activeID, err := s.windows.ActiveWindow(); err == nil && activeID != "" {
+	if activeID, err := s.bundle.Windows.ActiveWindow(); err == nil && activeID != "" {
 		s.cache.MarkWindowFocused(activeID)
 	}
 
-	ws, err := s.workspaces.ListWorkspaces()
+	ws, err := s.bundle.Workspaces.ListWorkspaces()
 	if err == nil {
 		s.cache.SetWorkspaces(ws)
 	}
 
-	m, err := s.monitors.ListMonitors()
+	m, err := s.bundle.Monitors.ListMonitors()
 	if err == nil {
 		s.cache.SetMonitors(m)
 	}
@@ -337,11 +316,11 @@ func (s *Server) syncKeyMonitor() {
 }
 
 func (s *Server) isNiri() bool {
-	return ipc.BackendNameOf(s.compositor) == "niri"
+	return s.bundle.BackendName() == "niri"
 }
 
 func (s *Server) isMango() bool {
-	return ipc.BackendNameOf(s.compositor) == "mango"
+	return s.bundle.BackendName() == "mango"
 }
 
 func isCachedAppearanceKey(key string) bool {
@@ -374,7 +353,7 @@ func (s *Server) applyGeneratedConfig(mutate func(state *config.ConfigState) (ip
 	if err != nil {
 		return err
 	}
-	if err := config.NewConfigHandler(s.compositor).ApplyConfig(payload); err != nil {
+	if err := config.NewConfigHandler(s.bundle).ApplyConfig(payload); err != nil {
 		return err
 	}
 	s.cfgState.Commit(payload)
@@ -383,7 +362,7 @@ func (s *Server) applyGeneratedConfig(mutate func(state *config.ConfigState) (ip
 }
 
 func (s *Server) listLayouts() (ipc.Layouts, error) {
-	items, err := s.layouts.ListLayouts()
+	items, err := s.bundle.Layouts.ListLayouts()
 	if err != nil {
 		return ipc.Layouts{}, err
 	}
@@ -410,7 +389,7 @@ func (s *Server) listLayouts() (ipc.Layouts, error) {
 }
 
 func (s *Server) currentLayout() (ipc.Layout, error) {
-	items, err := s.layouts.ListLayouts()
+	items, err := s.bundle.Layouts.ListLayouts()
 	if err != nil {
 		return ipc.Layout{}, err
 	}
@@ -426,7 +405,7 @@ func (s *Server) currentLayout() (ipc.Layout, error) {
 }
 
 func (s *Server) cycleLayout(direction int, wrap *bool) (ipc.Layout, error) {
-	items, err := s.layouts.ListLayouts()
+	items, err := s.bundle.Layouts.ListLayouts()
 	if err != nil {
 		return ipc.Layout{}, err
 	}
@@ -460,7 +439,7 @@ func (s *Server) cycleLayout(direction int, wrap *bool) (ipc.Layout, error) {
 		}
 	}
 	target := items[nextIdx]
-	if err := s.layouts.SetLayout(target.Name); err != nil {
+	if err := s.bundle.Layouts.SetLayout(target.Name); err != nil {
 		return ipc.Layout{}, err
 	}
 	for i := range items {
@@ -479,7 +458,7 @@ func layoutExists(items []ipc.Layout, name string) bool {
 }
 
 func (s *Server) compositorName() string {
-	return ipc.BackendNameOf(s.compositor)
+	return s.bundle.BackendName()
 }
 
 func (s *Server) Start() error {
@@ -503,10 +482,10 @@ func (s *Server) resolveID(id string) (string, error) {
 	if id != "" {
 		return id, nil
 	}
-	if s.compositor == nil {
+	if s.bundle.Windows == nil {
 		return "", fmt.Errorf("no supported compositor is available")
 	}
-	return s.windows.ActiveWindow()
+	return s.bundle.Windows.ActiveWindow()
 }
 
 func (s *Server) handleConnection(conn net.Conn) {
@@ -534,7 +513,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 		}
 
 		resp := Response{ID: req.ID}
-		if s.compositor == nil && methodRequiresCompositor(req.Method) {
+		if s.bundle.IsZero() && methodRequiresCompositor(req.Method) {
 			resp.Error = "no supported compositor is available"
 			if err := enc.Encode(resp); err != nil {
 				return

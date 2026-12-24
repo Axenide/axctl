@@ -73,7 +73,7 @@ func TestConfigHandlerWritesNiriAndReloads(t *testing.T) {
 
 	mockComp := mock.NewCompositor()
 	loader := &fakeLoader{Compositor: mockComp}
-	h := NewConfigHandler(&niri.Niri{})
+	h := NewConfigHandler(ipc.BundleOf(&niri.Niri{}))
 
 	h.compositor = loader
 
@@ -177,7 +177,7 @@ func TestConfigHandlerWritesMangoAndReloads(t *testing.T) {
 }
 
 func TestHyprlandClientDoesNotImplementLoadConfig(t *testing.T) {
-	var c ipc.Compositor = &hyprland.Hyprland{}
+	var c any = &hyprland.Hyprland{}
 	type loader interface {
 		LoadConfig(path string) error
 	}
@@ -187,7 +187,7 @@ func TestHyprlandClientDoesNotImplementLoadConfig(t *testing.T) {
 }
 
 func TestNiriClientImplementsLoadConfig(t *testing.T) {
-	var c ipc.Compositor = &niri.Niri{}
+	var c any = &niri.Niri{}
 	type loader interface {
 		LoadConfig(path string) error
 	}
@@ -197,7 +197,7 @@ func TestNiriClientImplementsLoadConfig(t *testing.T) {
 }
 
 func TestMangoClientImplementsLoadConfig(t *testing.T) {
-	var c ipc.Compositor = &mango.Mango{}
+	var c any = &mango.Mango{}
 	type loader interface {
 		LoadConfig(path string) error
 	}

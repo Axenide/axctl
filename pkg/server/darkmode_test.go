@@ -24,7 +24,7 @@ func TestDarkModeDispatchEndToEnd(t *testing.T) {
 	}()
 
 	socketPath := filepath.Join(t.TempDir(), "axctl-test.sock")
-	srv := New(mock.NewCompositor(), socketPath)
+	srv := New(mock.NewCompositor().Bundle(), socketPath)
 	go srv.Start()
 
 	deadline := time.Now().Add(2 * time.Second)

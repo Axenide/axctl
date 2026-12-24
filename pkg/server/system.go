@@ -33,21 +33,21 @@ func (s *Server) handleSystem(action string, raw json.RawMessage) (any, error) {
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
-		return nil, s.sysManager.Execute(p.Command)
+		return nil, s.bundle.System.Execute(p.Command)
 	case "GetCursorPosition":
-		x, y, err := s.sysManager.GetCursorPosition()
+		x, y, err := s.bundle.System.GetCursorPosition()
 		if err != nil {
 			return nil, err
 		}
 		return map[string]int{"x": x, "y": y}, nil
 	case "GetCapabilities":
-		return s.capabilities.GetCapabilities()
+		return s.bundle.Capabilities.GetCapabilities()
 	case "GetCompositor":
 		return s.compositorName(), nil
 	case "KeymonStatus":
 		return s.keyMon.Status(), nil
 	case "Exit":
-		return nil, s.sysManager.Exit()
+		return nil, s.bundle.System.Exit()
 	case "SwitchKeyboardLayout":
 		var p struct {
 			Action string `json:"action"`
@@ -58,7 +58,7 @@ func (s *Server) handleSystem(action string, raw json.RawMessage) (any, error) {
 		if p.Action == "" {
 			p.Action = "next"
 		}
-		return nil, s.sysManager.SwitchKeyboardLayout(p.Action)
+		return nil, s.bundle.System.SwitchKeyboardLayout(p.Action)
 	case "SetKeyboardLayouts":
 		var p struct {
 			Layouts  string `json:"layouts"`
@@ -67,7 +67,7 @@ func (s *Server) handleSystem(action string, raw json.RawMessage) (any, error) {
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
-		return nil, s.sysManager.SetKeyboardLayouts(p.Layouts, p.Variants)
+		return nil, s.bundle.System.SetKeyboardLayouts(p.Layouts, p.Variants)
 	}
 	return nil, fmt.Errorf("method not found")
 }

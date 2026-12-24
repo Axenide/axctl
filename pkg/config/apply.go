@@ -24,15 +24,15 @@ type RendererRegistry map[string]ipc.BackendDescriptor
 // configDir is the directory of the TOML file that declared the
 // configuration. It is used to resolve relative paths declared in the
 // [target] section.
-func ApplyConfig(cfg *TOMLConfig, compositor ipc.Compositor, configDir string) error {
-	return ApplyConfigWithRenderers(cfg, compositor, configDir, nil)
+func ApplyConfig(cfg *TOMLConfig, bundle ipc.Bundle, configDir string) error {
+	return ApplyConfigWithRenderers(cfg, bundle, configDir, nil)
 }
 
 // ApplyConfigWithRenderers is ApplyConfig with an explicit renderer registry
 // for the headless pass. A nil registry (or a missing entry) skips rendering
 // that inactive backend; the active compositor is always written through its
 // live handler.
-func ApplyConfigWithRenderers(cfg *TOMLConfig, compositor ipc.Compositor, configDir string, renderers RendererRegistry) error {
+func ApplyConfigWithRenderers(cfg *TOMLConfig, bundle ipc.Bundle, configDir string, renderers RendererRegistry) error {
 	fmt.Printf("[axctl-config] Generating static config file\n")
 	ipcCfg := cfg.ToIPCConfig()
 
@@ -42,14 +42,14 @@ func ApplyConfigWithRenderers(cfg *TOMLConfig, compositor ipc.Compositor, config
 		niriTarget = cfg.Target.Niri
 		mangoTarget = cfg.Target.Mango
 	}
-	paths := PathsForCompositorWithTarget(compositor, hyprlandTarget, niriTarget, mangoTarget, configDir)
+	paths := PathsForCompositorWithTarget(bundle, hyprlandTarget, niriTarget, mangoTarget, configDir)
 
-	handler := NewConfigHandlerWithOutput(compositor, paths.Primary(), paths.Alt())
+	handler := NewConfigHandlerWithOutput(bundle, paths.Primary(), paths.Alt())
 	if err := handler.ApplyConfig(ipcCfg); err != nil {
 		return fmt.Errorf("failed to apply config: %w", err)
 	}
 	if cfg.Input != nil {
-		if err := applyKeyboardConfig(compositor, cfg.Input.Keyboard); err != nil {
+		if err := applyKeyboardConfig(bundle.System, cfg.Input.Keyboard); err != nil {
 			return fmt.Errorf("failed to apply keyboard config: %w", err)
 		}
 	}
@@ -57,7 +57,7 @@ func ApplyConfigWithRenderers(cfg *TOMLConfig, compositor ipc.Compositor, config
 	// Headless pass: render the inactive compositors whose targets are
 	// declared. Only the file write — no reload, since the compositor
 	// isn't running.
-	activeName := ipc.BackendNameOf(compositor)
+	activeName := bundle.BackendName()
 
 	if activeName != "hyprland" && hyprlandTarget != "" {
 		desc := renderers["hyprland"]
@@ -118,7 +118,7 @@ type keyboardLayoutSetter interface {
 }
 
 func applyKeyboardConfig(compositor keyboardLayoutSetter, keyboard *KeyboardConfig) error {
-	if keyboard == nil || strings.TrimSpace(keyboard.Layouts) == "" {
+	if compositor == nil || keyboard == nil || strings.TrimSpace(keyboard.Layouts) == "" {
 		return nil
 	}
 	return compositor.SetKeyboardLayouts(strings.TrimSpace(keyboard.Layouts), strings.TrimSpace(keyboard.Variants))
