@@ -744,3 +744,53 @@ unitaria de su adaptador.
 > repetido el paquete (`-count=3`) y la suite completa 4 veces seguidas
 > sin fallos. No se modificó código por este motivo (paquete no tocado en
 > la oleada); queda registrado como flakiness bajo carga a vigilar.
+
+---
+
+## 9. Pasada purista (rama `solid-pure`)
+
+Sobre `7365898e` (verificación en vivo Niri+Mango del maintainer
+incluida). Objetivo: cerrar las 4 desviaciones aceptadas de §8.2 en la
+medida posible sin romper el cable con clientes existentes.
+
+| Commit | Cambio | Desviación §8.2 |
+|---|---|---|
+| `cf071861` Promote universal window workspace and monitor fields to typed fields | `Window.{MonitorID,PID,IsUrgent,X,Y,Width,Height}`, `Workspace.ActiveWindowID`, `Monitor.{X,Y,ActiveWorkspaceID}` tipados y rellenados por los 3 adaptadores + caché, con **doble escritura** en `Metadata` (JSON aditivo `omitempty`; dumps antiguos idénticos si todo es cero) + schema actualizado | 2 (etapa 1) |
+| `826f3988` Replace unified Compositor interface with capability Bundle | Desaparece `ipc.Compositor`: `ipc.Bundle` + `BundleOf` (única aserción por capacidad, en `pkg/ipc`); `Server.New(bundle)`, handlers vía `s.bundle.<Capacidad>`, `ConfigHandler`/`ApplyConfig` por bundle; mock con `Bundle()` (los dobles con overrides deben redeclararlo, ver test `keymon_gate`) | 1 |
+| `b8239cfe` Unify TOML and IPC config models via dual-tagged structs | Tags `toml` añadidos a los structs de `pkg/ipc/config.go`; los tipos espejo de `pkg/config` pasan a **alias** (`type AppearanceConfig = ipc.ConfigAppearance`, …); desaparecen `toIPC` campo a campo (`types.go` 345→156 líneas) + test de carga TOML→universal incl. `workspace_style` | 3 |
+| `58638b8b` Extract event hub and idle backend port from Server | `eventHub` dueño de clientes/broadcasts; puerto `idleBackend` para `idleMgr` | 4 |
+| `258ea62d` Extract server lifecycle and layouts into own files | `Close`/`StartServices` → `lifecycle.go`; layouts → `layouts.go`; `server.go` 550→370 líneas | 4 |
+
+### 9.1 Estado por desviación tras la pasada
+
+1. **Unión de 45 métodos:** eliminada como interfaz. Los métodos stub
+   `ErrNotSupported` permanecen en los tipos concretos de adaptador porque
+   el soporte es condicional (versión/clave/layout, §8.2.1): ningún
+   reparto estático puede expresarlo, y `BundleOf` extrae solo las
+   capacidades que el tipo realmente implementa.
+2. **`Metadata`/`Payload`:** etapa 1 de migración completa (tipado
+   universal con doble escritura). Retirar las claves espejo de
+   `metadata.*` es la etapa 2 y **rompe a subscriptores actuales** (p. ej.
+   QML que lee `metadata.monitor_id`): requiere migración coordinada del
+   cliente, no se hizo en esta rama a propósito.
+3. **TOML↔IPC:** unificado. Un solo modelo (`pkg/ipc/config.go`) con tags
+   `json`+`toml`; `pkg/config` conserva `General`/`Target`/`Input`/
+   `Clipboard`/`include` (secciones solo-TOML) y el merge de includes.
+4. **`Server`:** descompuesto en `bundle` + `eventHub` + puertos de
+   servicio; ciclo de vida y layouts en ficheros propios. `clipboard`
+   sigue como servicio interno del paquete `server` (su constructor
+   `StartClipboard` compone lock+historial+selección Wayland; es el
+   único consumidor).
+
+### 9.2 Verificación de la rama purista
+
+```
+dbus-run-session -- go test -count=1 ./...   → 20 paquetes ok (exit 0)
+go vet ./...                                 → limpio
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/opencode/axctl .
+# artefacto desde dir vacío: --version ok; `source list` incluye
+# interface.go/lifecycle.go/subscription.go nuevos
+# La verificación en vivo de Niri/Mango (§8.4) es anterior a esta rama:
+# los cambios P1–P4 son aditivos/internos y están cubiertos por la suite,
+# pero se recomienda re-verificar en sesión real tras la rama purista.
+```
