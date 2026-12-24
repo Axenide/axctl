@@ -1074,9 +1074,13 @@ func (im *IdleManager) MediaInhibitorCheck() (map[string]interface{}, error) {
 	return result, nil
 }
 
+// runPactlListSinkInputs is the seam for tests; production runs pactl.
+var runPactlListSinkInputs = func() ([]byte, error) {
+	return exec.Command("pactl", "list", "sink-inputs").Output()
+}
+
 func checkMediaApps() (int, []string) {
-	cmd := exec.Command("pactl", "list", "sink-inputs")
-	out, err := cmd.Output()
+	out, err := runPactlListSinkInputs()
 	if err != nil {
 		return 0, nil
 	}
