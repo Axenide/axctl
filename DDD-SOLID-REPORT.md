@@ -858,3 +858,7 @@ dbus-run-session -- go test -count=1 ./...        → 20 paquetes ok
 Sin hallazgos abiertos nuevos tras esta pasada: dependencia y bounds
 verificados por la fitness function; invariante de config verificado por
 tests de rechazo; ownership de caché verificado por test de copias.
+
+> Cierre (maintainer): Ambxst ajustado a la etapa 2 y funcionando.
+> Verificación en vivo completa: niri, Mango y el cliente Ambxst real
+> sobre la rama `solid-pure`. Sesión dada por exitosa por el maintainer.
