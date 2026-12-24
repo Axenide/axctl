@@ -345,3 +345,150 @@ Regla de dependencias objetivo:
 Ningún adaptador importa `server`; `pkg/config` nunca importa `server`
 (ya cumplido); el dominio no importa `os/exec`, Wayland ni tags JSON.
 
+
+---
+
+## 4. Hallazgos SOLID (base `3ac970d7`, con estado tras §6)
+
+### 4.1 SRP — responsabilidad única
+
+| Hallazgo | Evidencia (base) | Estado |
+|---|---|---|
+| `Server` + `handleConnection`: transporte, dispatch, validación, dominio y cableado en un objeto/función | `server.go:24-52,83-142,592-2062` | ✅ Dispatch troceado (§6); cableadoDI pendiente (R4) |
+| `watchEvents`: traducción de eventos + mutación de caché + broadcast en un switch | `server.go:423-552` (hoy `events.go`, misma lógica) | 🟡 Movido a `events.go`/`subscription.go`; traductor puro pendiente (R6) |
+| `idle.go`: Wayland + layer-shell/SHM + `systemd-inhibit` + `pactl` + detección de apps por CLI/`/proc` | `idle.go:22-45,113-255,806-1010,1008-1362` | ⏳ R3; sin tests, no se tocó |
+| Adaptadores `client.go` mezclan transporte, parseo, mapeo y heurísticas con caché | niri 1.410 líneas (cachés `fsSizes/fsOutputs/wsOutputs` TTL, `client.go:18-32,472-649`); hyprland 1.137 (probing de versión cacheado); mango 982 | ⏳ Separar parseo/mapeo puros de transporte por fichero, como ya hace mango con `watches.go`/`mmsg.go` |
+| `tray.Service`: watcher D-Bus + registro + persistencia + menús proxy + iconos en 1.269 líneas/60 funcs | `pkg/tray/service.go:94-130` | ⏳ Cohesivo como contexto; trocear por ficheros internos es seguro (mismo paquete) |
+| `notifications.Service`: servicio D-Bus + persistencia + timers/DND/pausa + listeners en 751 líneas | `pkg/notifications/service.go:65-82` | ⏳ La lógica de expiración/pausa debería ser testeable sin bus |
+| `main.go:runDaemon` + `handleRPC` (424 líneas, switch de 63 casos, `Sscanf` con errores ignorados) | `main.go:269-370,404-826` | ⏳ R6 |
+
+**Patrón bueno ya presente:** media/clipboard separan handler
+(`pkg/server/media.go`, `clipboard.go`) de servicio hoja con interfaz
+estrecha — es exactamente el troceado aplicado al resto en §6.
+
+### 4.2 OCP — abierto a extensión, cerrado a modificación
+
+- **Dispatch RPC (base):** añadir un método exigía tocar switch central +
+  `requiresCompositor` (`server.go:61-73`, lista de prefijos + excepciones
+  `System.*`) + categorías CLI (`main.go:66`) + `handleRPC` + `usage()`.
+  ✅ Mitigado: `dispatchRequest` enruta por prefijo de categoría a handlers
+  («abierto» por categoría); `requiresCompositor` sigue duplicando el
+  catálogo (R6: metadato por ruta).
+- **Nuevo compositor (base):** ≥5 ficheros con type-switches. 🟡 Mitigado
+  con `BackendDescriptor` (§6): nombre/generadores/rutas por nombre;
+  quedan detección en `main.go:272-278` y el pase headless de
+  `pkg/config/apply.go` importando los tres adaptadores (R2).
+- **Eventos:** `watchEvents` crece por switch; cada `EventType` nuevo toca
+  traducción + caché + payload. ⏳ Registro por tipo de evento (R6).
+
+### 4.3 LSP — sustituibilidad
+
+El puerto único promete semánticas que los backends no cumplen
+uniformemente; el llamador debe conocer el backend (de ahí `isNiri()`):
+
+- **Hyprland:** 3 sitios `ErrNotSupported` — `SetFakeFullscreen` gated por
+  versión ≥0.55 (`client.go:420-422`), `SetLayoutProperty` (`:458-459`),
+  `ToggleOverview` (`:823-824`). Sustitución casi perfecta.
+- **Niri:** 16 sitios, mayoritariamente *stubs* incondicionales
+  (`PinWindow/ToggleGroup/GroupNav/SetLayoutProperty` `:717-730`;
+  `GetConfig/BatchKeybinds/RawBatch/GetAnimations/GetCursorPosition/
+  BindKey/UnbindKey/SetLayout/SetKeyboardLayouts` `:1013-1051,1336`) y
+  toggles ciegos en maximise/fake-fullscreen (`docs/compositors.md:15`);
+  `ListLayouts` devuelve lista estática `scrolling` marcada current
+  mientras `SetLayout` no está soportado (`client.go:1054-1065` en base
+  aprox.) — el llamador no puede distinguir «sin layouts» de «no-op».
+- **Mango:** 14 sitios mixtos — incondicionales (`ToggleGroup`,
+  `BatchKeybinds/RawBatch/BindKey/UnbindKey/GetAnimations` `:340,838-866`)
+  y condicionales por clave/layout (`SetLayoutProperty :355-392`,
+  `GetConfig :756-757` incondicional mientras `SetConfig` mapea un
+  subconjunto `:760-806`, `SwitchKeyboardLayout("prev")` no soportado
+  `:884`).
+
+**Conclusión LSP:** no es un problema de «backends malos» sino de puerto:
+una única interfaz no puede prometer 45 operaciones heterogéneas.
+Mitigación aplicada: segregación ISP (§4.4). Mitigación futura:
+capacidades conductuales consultables (*feature flags* en
+`GetCapabilities` extendido) para que el routing pregunte, no asuma (R1).
+
+### 4.4 ISP — segregación de interfaces
+
+- **Base:** `Compositor` de 45 métodos (`pkg/ipc/interface.go:5-61`);
+  `pkg/ipc/mock/compositor.go` (680 líneas) existe en gran parte para
+  *stubear* el puerto entero; quien solo necesita recargar config aceptaba
+  el contrato completo y `ConfigHandler` re-aseguraba
+  `interface{ ReloadConfig() error }` pese a estar en el puerto.
+- ✅ **Aplicado:** 8 interfaces de capacidad — `WindowManager`,
+  `WorkspaceManager`, `MonitorManager`, `LayoutManager`, `ConfigManager`,
+  `SystemManager`, `EventSource`, `CapabilityProvider` — compuestas por
+  `Compositor` (compatibilidad total: backends y mock sin cambios de API).
+- ⏳ **Pendiente:** que los *consumidores* dependan de la interfaz estrecha
+  (p. ej. `ConfigHandler` → `ConfigManager`+descriptor;
+  `applyKeyboardConfig` ya usa puerto estrecho propio). Requiere tocar
+  firmas públicas internas y tests; se deja como R2 con la red de tests
+  actual como caracterización.
+
+### 4.5 DIP — inversión de dependencias
+
+- **`Server.New` construye concretos** (`NewIdleManager`,
+  `applications.NewCatalog`, `notifications.New`, `tray.New`,
+  `mpris.Connect`…) y traga errores con `Printf`
+  (`server.go:83-142` en base). Testear `Server` exige entorno real.
+  ⏳ R4: `Deps`/`Options` construido en `main` (composition root), con
+  degradación idéntica.
+- **Servicios acoplan bus/proceso:** `tray`/`notifications` guardan
+  `*dbus.Conn` concreto y conectan en `New()`; `applications` ejecuta
+  `exec.Command` al lanzar (`catalog.go:277`) y habla D-Bus directo
+  (`:713-733`); `icons` ejecuta `gsettings` (`resolver.go:257`);
+  `keymon.runShell` hace `exec.Command("sh","-c",cmd)`
+  (`monitor.go:285-286`) — aceptable como adaptador, pero sin puerto no es
+  sustituible en tests. Por eso la suite exige `dbus-run-session`
+  (documentado en `AGENTS.md`).
+- **Adaptadores leen entorno en constructores** (`HYPRLAND_INSTANCE_SIGNATURE`,
+  `NIRI_SOCKET` + glob XDG, `resolveSocketPath` mango) y `net.Dial("unix",…)`
+  directo en cada operación (p. ej. `hyprland.dispatch`). Cambiar a
+  *dialer*/ruta inyectables es R2; los tests actuales construyen structs
+  literales y sockets falsos por backend.
+- **Buenos ejemplos a replicar:** `mpris` (cliente fino + `endpoint`,
+  `ErrUnsupported` tipado, consumido vía `mediaPlayerClient`);
+  `keymon.Machine` puro separado de `Monitor` (IO); `clipboard.History`
+  con `os.OpenRoot` y keyring en fichero propio; generadores sin IO.
+
+### 4.6 Resumen por principio
+
+| Principio | Base | Tras §6 | Resta |
+|---|---|---|---|
+| SRP | 2 | 5 | `idle.go`, adaptadores grandes, `tray` interno |
+| OCP | 2 | 5 | `requiresCompositor`, detección en `main`, eventos |
+| LSP | 3 | 4 | Stubs/toggles ciegos tras puerto único (ver §7 R1) |
+| ISP | 2 | 6 | Consumidores aún piden `Compositor` entero |
+| DIP | 3 | 4 | `Server.New`, D-Bus/exec en servicios, dials directos |
+
+---
+
+## 5. Invariantes que ningún refactor futuro debe romper
+
+1. **Contrato de cable:** JSON-RPC `Category.Action`, shapes de
+   `Request/Response` (`id/result/error`), resultado `"ok"` por defecto,
+   `"subscribed"` + `State.Dump` inicial, payloads de eventos documentados
+   en `docs/events.md` y `docs/wayland_schema.json`.
+2. **Textos de error** con clientes que los comparan:
+   `"no supported compositor is available"`, `"method not found"`,
+   `"invalid params: …"`, `"Idle management not supported on this session"`,
+   `"layout name is required"`, `ipc.ErrNotSupported`
+   (`"feature not supported on this compositor"`).
+3. **Degradación sin compositor:** el daemon arranca y sirve
+   clipboard/media/notifications/etc. con `compositor == nil`; el guard
+   `requiresCompositor` es contrato (tests `*_dispatch_test.go`).
+4. **Orden de suscripción:** cola serializada por cliente
+   (`eventClient.writeLoop`); nunca escribir directo desde goroutines
+   efímeras (reintroduce dumps stale tras fresh).
+5. **Locks Wayland en idle:** fijar handlers con `wlMu` antes de soltarlo
+   (`pkg/ipc/AGENTS.md`); no reordenar `mu`/`wlMu` al trocear `idle.go`.
+6. **Formato de ficheros generados** byte a byte (banners `#`, `//`, `--`
+   según lenguaje; split `.conf`/`.lua` de Hyprland; rutas XDG y fallback
+   legacy). Cambios de formato = cambio de producto, no de refactor.
+7. **Embeds de `docs`/`source`:** directorios nuevos bajo `pkg/…` deben
+   añadirse a la whitelist de `source_commands.go:16-19` o quedarán fuera
+   de `axctl source` en silencio.
+8. **Sin código generado a mano:** ficheros `Generated by
+   go-wayland-scanner` se regeneran desde XML, nunca se editan.
