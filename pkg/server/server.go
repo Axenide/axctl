@@ -623,76 +623,8 @@ func (s *Server) handleConnection(conn net.Conn) {
 			continue
 		}
 
-		var err error
-		var result interface{}
-		startSubscription := false
-
-		switch req.Method {
-		case "Clipboard.Copy", "Clipboard.Paste", "Clipboard.Clear", "Clipboard.Types",
-			"Clipboard.History", "Clipboard.HistoryClear", "Clipboard.HistoryDelete", "Clipboard.HistoryMove",
-			"Clipboard.Restore", "Clipboard.Status":
-			result, err = s.handleClipboard(strings.TrimPrefix(req.Method, "Clipboard."), req.Params)
-		case "Media.List", "Media.Info", "Media.Metadata", "Media.Status", "Media.Play", "Media.Pause",
-			"Media.PlayPause", "Media.Stop", "Media.Next", "Media.Previous", "Media.Position",
-			"Media.Volume", "Media.Loop", "Media.Shuffle", "Media.Open":
-			result, err = s.handleMedia(strings.TrimPrefix(req.Method, "Media."), req.Params)
-		case "Window.List", "Window.Active", "Window.Focus", "Window.FocusDir", "Window.Close",
-			"Window.Move", "Window.Resize", "Window.ToggleFloating", "Window.Fullscreen", "Window.Maximize",
-			"Window.FakeFullscreen", "Window.Pin", "Window.ToggleGroup", "Window.GroupNav", "Window.LayoutProp",
-			"Window.MovePixel", "Window.MoveToWorkspaceSilent":
-			result, err = s.handleWindows(strings.TrimPrefix(req.Method, "Window."), req.Params)
-		case "Workspace.List", "Workspace.Active", "Workspace.Switch", "Workspace.MoveTo", "Workspace.ToggleSpecial":
-			result, err = s.handleWorkspaces(strings.TrimPrefix(req.Method, "Workspace."), req.Params)
-		case "Monitor.List", "Monitor.Focus", "Monitor.MoveTo", "Monitor.SetDpms":
-			result, err = s.handleMonitors(strings.TrimPrefix(req.Method, "Monitor."), req.Params)
-		case "Overview.Toggle":
-			err = s.compositor.ToggleOverview()
-		case "Layout.List", "Layout.Set", "Layout.Current", "Layout.Next", "Layout.Prev":
-			result, err = s.handleLayouts(strings.TrimPrefix(req.Method, "Layout."), req.Params)
-		case "Config.Get", "Config.Set", "Config.Apply", "Config.Batch", "Config.KeybindsBatch",
-			"Config.RawBatch", "Config.Reload", "Config.GetAnimations", "Config.BindKey", "Config.UnbindKey":
-			result, err = s.handleConfig(strings.TrimPrefix(req.Method, "Config."), req.Params)
-		case "System.Execute", "System.GetCursorPosition", "System.GetCapabilities", "System.GetCompositor",
-			"System.KeymonStatus", "System.Exit", "System.SwitchKeyboardLayout", "System.SetKeyboardLayouts":
-			result, err = s.handleSystem(strings.TrimPrefix(req.Method, "System."), req.Params)
-		case "System.IdleInhibit", "System.IdleWait", "System.ResumeWait", "System.InputIdleWait", "System.InputResumeWait",
-			"System.IsIdle", "System.IsInhibited", "System.IsInputIdle", "System.IdleMonitorCreate", "System.IdleMonitorUpdate",
-			"System.IdleMonitorGet", "System.IdleMonitorDestroy", "System.IdleInhibitorCreate", "System.IdleInhibitorSet",
-			"System.IdleInhibitorGet", "System.IdleInhibitorDestroy", "System.InhibitSystem", "System.IsSystemInhibited",
-			"System.AppInhibitCheck", "System.MediaInhibitCheck":
-			result, err = s.handleIdle(strings.TrimPrefix(req.Method, "System."), req.Params)
-		case "Darkmode.On", "Darkmode.Off", "Darkmode.Toggle", "Darkmode.Status":
-			result, err = s.handleDarkmode(strings.TrimPrefix(req.Method, "Darkmode."), req.Params)
-		case "Brightness.List", "Brightness.Get", "Brightness.Set", "Brightness.Adjust", "Brightness.Save", "Brightness.Restore":
-			result, err = s.handleBrightness(strings.TrimPrefix(req.Method, "Brightness."), req.Params)
-		case "System.Subscribe":
-			startSubscription = true
-			result = "subscribed"
-		case "Application.List", "Application.Top", "Application.Get", "Application.Resolve",
-			"Application.Search", "Application.Launch", "Application.RecordUsage", "Application.Revision":
-			result, err = s.handleApplications(strings.TrimPrefix(req.Method, "Application."), req.Params)
-		case "Icon.Resolve", "Icon.ResolveMany", "Icon.Theme":
-			result, err = s.handleIcons(strings.TrimPrefix(req.Method, "Icon."), req.Params)
-		case "Service.Status":
-			result = map[string]interface{}{
-				"apiVersion":    1,
-				"compositor":    s.compositorName(),
-				"applications":  s.apps != nil,
-				"icons":         s.iconResolver != nil,
-				"media":         s.media != nil,
-				"notifications": s.notifications != nil && s.notifications.Status() == "available",
-				"tray":          s.tray != nil && s.tray.Status() == "available",
-			}
-		case "Notification.List", "Notification.History", "Notification.Active", "Notification.Status",
-			"Notification.Send", "Notification.Close", "Notification.Dismiss", "Notification.Delete",
-			"Notification.Action", "Notification.Pause", "Notification.Resume", "Notification.ClearHistory",
-			"Notification.Clear", "Notification.SetDND", "Notification.DND":
-			result, err = s.handleNotifications(strings.TrimPrefix(req.Method, "Notification."), req.Params)
-		case "Tray.List", "Tray.Rescan", "Tray.Status", "Tray.Activate", "Tray.SecondaryActivate",
-			"Tray.ContextMenu", "Tray.Scroll", "Tray.Menu", "Tray.MenuEvent":
-			result, err = s.handleTray(strings.TrimPrefix(req.Method, "Tray."), req.Params)
-
-		default:
+		result, err, handled, startSubscription := s.dispatchRequest(req)
+		if !handled {
 			resp.Error = "method not found"
 		}
 
