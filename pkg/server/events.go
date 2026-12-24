@@ -189,6 +189,18 @@ func (s *Server) watchEvents() {
 			}
 			s.initCache()
 			s.broadcastEvent("Event.CacheRefreshed", nil)
+		case ipc.EventWindowGeometryChanged:
+			if id := e.ResolvedWindowID(); id != "" && e.Window != nil {
+				if s.cache.UpdateWindowGeometry(id, e.Window.X, e.Window.Y, e.Window.Width, e.Window.Height) {
+					s.broadcastEvent("Event.CacheRefreshed", nil)
+					continue
+				}
+			}
+			s.initCache()
+			s.broadcastEvent("Event.CacheRefreshed", nil)
+		case ipc.EventCacheRefreshed:
+			s.initCache()
+			s.broadcastEvent("Event.CacheRefreshed", nil)
 		default:
 			s.initCache()
 			s.broadcastEvent("Event.CacheRefreshed", nil)
