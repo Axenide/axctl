@@ -105,8 +105,10 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 			})
 		}
 		err := s.bundle.Configs.BatchKeybinds(p.Payload)
-		if serr := s.mergeKeybindsPayload(p.Payload); serr == nil {
-			s.syncKeyMonitor()
+		if err == nil {
+			if serr := s.mergeKeybindsPayload(p.Payload); serr == nil {
+				s.syncKeyMonitor()
+			}
 		}
 		return nil, err
 	case "RawBatch":
@@ -147,16 +149,23 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 				Dispatcher: "exec",
 				Argument:   p.Command,
 			}
-			if _, aerr := s.cfgState.ApplyKeybinds(ipc.BatchKeybindsPayload{
+			planned, perr := s.cfgState.PlanApplyKeybinds(ipc.BatchKeybindsPayload{
 				Binds: []ipc.Keybind{bind},
-			}); aerr == nil {
-				s.syncKeyMonitor()
-			}
+			})
 			var err error
 			if !s.isNiri() {
 				if b, merr := json.Marshal(ipc.BatchKeybindsPayload{Binds: []ipc.Keybind{bind}}); merr == nil {
 					err = s.bundle.Configs.BatchKeybinds(string(b))
+				} else {
+					err = merr
 				}
+			}
+			if err != nil {
+				return nil, err
+			}
+			if perr == nil {
+				s.cfgState.Commit(planned)
+				s.syncKeyMonitor()
 			}
 			return nil, err
 		}
@@ -177,14 +186,19 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 			})
 		}
 		if ipc.ModifierSelfGroupFromParts(strings.Fields(p.Mods), p.Key) != "" {
-			if _, aerr := s.cfgState.ApplyKeybinds(ipc.BatchKeybindsPayload{
+			planned, perr := s.cfgState.PlanApplyKeybinds(ipc.BatchKeybindsPayload{
 				Unbinds: []ipc.KeybindTarget{{Modifiers: strings.Fields(p.Mods), Key: p.Key}},
-			}); aerr == nil {
-				s.syncKeyMonitor()
-			}
+			})
 			var err error
 			if !s.isNiri() {
 				err = s.bundle.Configs.UnbindKey(p.Mods, p.Key)
+			}
+			if err != nil {
+				return nil, err
+			}
+			if perr == nil {
+				s.cfgState.Commit(planned)
+				s.syncKeyMonitor()
 			}
 			return nil, err
 		}

@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,8 @@ type recordingCompositor struct {
 	batchKeybindsPayloads []string
 	bindKeyCalls          []string
 	unbindKeyCalls        []string
+	batchErr              error
+	unbindErr             error
 }
 
 // Bundle overrides the promoted mock Bundle so capability extraction sees
@@ -28,7 +31,7 @@ func (c *recordingCompositor) Bundle() ipc.Bundle { return ipc.BundleOf(c) }
 
 func (c *recordingCompositor) BatchKeybinds(jsonPayload string) error {
 	c.batchKeybindsPayloads = append(c.batchKeybindsPayloads, jsonPayload)
-	return nil
+	return c.batchErr
 }
 
 func (c *recordingCompositor) BindKey(mods, key, command string) error {
@@ -38,7 +41,7 @@ func (c *recordingCompositor) BindKey(mods, key, command string) error {
 
 func (c *recordingCompositor) UnbindKey(mods, key string) error {
 	c.unbindKeyCalls = append(c.unbindKeyCalls, mods+","+key)
-	return nil
+	return c.unbindErr
 }
 
 func modifierSelfPayload() ipc.ConfigUniversal {
@@ -160,5 +163,64 @@ func TestUnbindKeyModifierSelfRoutesToCompositorOnNonNiri(t *testing.T) {
 	status := srv.keyMon.Status()
 	if status.Open || len(status.Binds) != 0 {
 		t.Fatalf("keymon must stay inactive on non-niri compositors, got %+v", status)
+	}
+}
+
+// Invariant (ax-quitecture audit): the cached config and keymon projection
+// must reflect only mutations the compositor accepted. A rejected
+// modifier-self bind/unbind or keybinds batch must not change the cache.
+
+func customBindCount(t *testing.T, srv *Server) int {
+	t.Helper()
+	cur, ok := srv.cfgState.Current()
+	if !ok {
+		t.Fatal("expected seeded config state")
+	}
+	return len(cur.Keybinds.Custom)
+}
+
+func TestBindKeyModifierSelfFailureLeavesCacheUnchanged(t *testing.T) {
+	rec := &recordingCompositor{Compositor: mock.NewCompositor(), batchErr: errors.New("boom")}
+	srv := NewWithOptions(rec.Bundle(), filepath.Join(t.TempDir(), "s.sock"), &Options{DisableIdle: true})
+	defer srv.Close()
+	srv.SeedConfigState(ipc.ConfigUniversal{})
+	_, err := srv.handleConfig("BindKey", json.RawMessage(`{"mods":"SUPER","key":"Super_L","command":"x"}`))
+	if err == nil {
+		t.Fatal("expected BatchKeybinds error to propagate")
+	}
+	if got := customBindCount(t, srv); got != 0 {
+		t.Fatalf("failed bind leaked into cache: %d custom binds", got)
+	}
+}
+
+func TestUnbindKeyModifierSelfFailureLeavesCacheUnchanged(t *testing.T) {
+	rec := &recordingCompositor{Compositor: mock.NewCompositor(), unbindErr: errors.New("boom")}
+	srv := NewWithOptions(rec.Bundle(), filepath.Join(t.TempDir(), "s.sock"), &Options{DisableIdle: true})
+	defer srv.Close()
+	srv.SeedConfigState(modifierSelfPayload())
+	_, err := srv.handleConfig("UnbindKey", json.RawMessage(`{"mods":"SUPER","key":"Super_L"}`))
+	if err == nil {
+		t.Fatal("expected UnbindKey error to propagate")
+	}
+	if got := customBindCount(t, srv); got != 1 {
+		t.Fatalf("failed unbind removed bind from cache: %d custom binds", got)
+	}
+}
+
+func TestKeybindsBatchFailureLeavesCacheUnchanged(t *testing.T) {
+	rec := &recordingCompositor{Compositor: mock.NewCompositor(), batchErr: errors.New("boom")}
+	srv := NewWithOptions(rec.Bundle(), filepath.Join(t.TempDir(), "s.sock"), &Options{DisableIdle: true})
+	defer srv.Close()
+	srv.SeedConfigState(ipc.ConfigUniversal{})
+	payload, _ := json.Marshal(ipc.BatchKeybindsPayload{Binds: []ipc.Keybind{{
+		Modifiers: []string{"SUPER"}, Key: "T", Dispatcher: "exec", Argument: "foot", Enabled: true,
+	}}})
+	raw, _ := json.Marshal(map[string]string{"payload": string(payload)})
+	_, err := srv.handleConfig("KeybindsBatch", raw)
+	if err == nil {
+		t.Fatal("expected BatchKeybinds error to propagate")
+	}
+	if got := customBindCount(t, srv); got != 0 {
+		t.Fatalf("failed batch leaked into cache: %d custom binds", got)
 	}
 }
