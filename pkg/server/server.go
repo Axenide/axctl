@@ -16,6 +16,7 @@ import (
 	"axctl/pkg/keymon"
 	"axctl/pkg/mpris"
 	"axctl/pkg/notifications"
+	"axctl/pkg/transport"
 	"axctl/pkg/tray"
 )
 
@@ -435,7 +436,7 @@ func (s *Server) resolveID(id string) (string, error) {
 
 func (s *Server) handleConnection(conn net.Conn) {
 	defer conn.Close()
-	if err := VerifyPeerUID(conn); err != nil {
+	if err := transport.VerifyPeerUID(conn); err != nil {
 		fmt.Printf("[axctl] rejected connection: %v\n", err)
 		return
 	}

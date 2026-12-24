@@ -1,6 +1,7 @@
 package main
 
 import (
+	"axctl/pkg/transport"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -37,7 +38,7 @@ func runMediaCLI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "axctl media: %v (see axctl media --help)\n", err)
 		return 2
 	}
-	conn, err := net.Dial("unix", defaultSocketPath())
+	conn, err := net.Dial("unix", transport.DefaultSocketPath())
 	if err != nil {
 		fmt.Fprintf(stderr, "axctl media: connecting to daemon: %v\n", err)
 		return 1

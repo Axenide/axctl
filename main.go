@@ -17,6 +17,7 @@ import (
 	"axctl/pkg/ipc/mango"
 	"axctl/pkg/ipc/niri"
 	"axctl/pkg/server"
+	"axctl/pkg/transport"
 )
 
 var Version = "dev"
@@ -206,66 +207,6 @@ func usage() {
 	fmt.Println("    restore [monitor]       Restore previously saved brightness")
 }
 
-func socketExists(path string) bool {
-	if stat, err := os.Stat(path); err == nil && !stat.IsDir() {
-		return true
-	}
-	return false
-}
-
-// defaultSocketPath returns the conventional per-user socket path.
-// XDG_RUNTIME_DIR (/run/user/<uid>, mode 0700) keeps the socket out of the
-// shared /tmp namespace, where a second local account could squat the path
-// and either block the daemon or impersonate it. Tests and operators can
-// override the location with AXCTL_SOCKET.
-func defaultSocketPath() string {
-	if p := os.Getenv("AXCTL_SOCKET"); p != "" {
-		return p
-	}
-	if runtime := os.Getenv("XDG_RUNTIME_DIR"); runtime != "" {
-		return filepath.Join(runtime, "axctl.sock")
-	}
-	return fmt.Sprintf("/tmp/axctl-%d.sock", os.Getuid())
-}
-
-func findLatestSocket(pattern string) string {
-	matches, err := filepath.Glob(pattern)
-	if err != nil || len(matches) == 0 {
-		return ""
-	}
-
-	// Filter out lock files
-	var filtered []string
-	for _, m := range matches {
-		if !strings.HasSuffix(m, ".lock") {
-			filtered = append(filtered, m)
-		}
-	}
-	matches = filtered
-	if len(matches) == 0 {
-		return ""
-	}
-
-	if len(matches) == 1 {
-		return matches[0]
-	}
-
-	var latest string
-	var latestTime int64
-	for _, m := range matches {
-		if fi, err := os.Stat(m); err == nil {
-			if fi.ModTime().UnixNano() > latestTime {
-				latestTime = fi.ModTime().UnixNano()
-				latest = m
-			}
-		}
-	}
-	if latest == "" {
-		return matches[0]
-	}
-	return latest
-}
-
 func runDaemon(customConfigPath string) {
 	var comp ipc.Compositor
 	var detectErr error
@@ -284,7 +225,7 @@ func runDaemon(customConfigPath string) {
 	}
 	fmt.Println("Creating server...")
 
-	socketPath := defaultSocketPath()
+	socketPath := transport.DefaultSocketPath()
 
 	// Single instance check
 	if conn, err := net.Dial("unix", socketPath); err == nil {
@@ -370,7 +311,7 @@ func runDaemon(customConfigPath string) {
 }
 
 func runSubscribe() {
-	socketPath := defaultSocketPath()
+	socketPath := transport.DefaultSocketPath()
 	conn, err := net.Dial("unix", socketPath)
 	if err != nil {
 		fmt.Printf("Error connecting to daemon: %v\n", err)
@@ -785,7 +726,7 @@ func handleRPC(category string, args []string) {
 		}
 	}
 
-	socketPath := defaultSocketPath()
+	socketPath := transport.DefaultSocketPath()
 	conn, err := net.Dial("unix", socketPath)
 	if err != nil {
 		fmt.Printf("Error connecting to daemon: %v\n", err)
