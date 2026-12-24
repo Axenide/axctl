@@ -130,6 +130,10 @@ const (
 	EventOverviewChanged EventType = "overview_changed"
 	// EventFloatingChanged is fired when a window's floating state changes.
 	EventFloatingChanged EventType = "floating_changed"
+	// EventWindowGeometryChanged is internal: adapter-observed geometry change, Event.Window carries current window.
+	EventWindowGeometryChanged EventType = "window_geometry_changed"
+	// EventCacheRefreshed is internal: adapter asks server to fully refresh cache + broadcast Event.CacheRefreshed.
+	EventCacheRefreshed EventType = "cache_refreshed"
 )
 
 // Event represents a compositor event.

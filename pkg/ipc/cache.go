@@ -131,3 +131,18 @@ func (c *StateCache) UpdateWindowFloating(id string, floating bool) {
 		}
 	}
 }
+
+func (c *StateCache) UpdateWindowGeometry(id string, x, y, width, height int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i, w := range c.windows {
+		if w.ID == id {
+			c.windows[i].X = x
+			c.windows[i].Y = y
+			c.windows[i].Width = width
+			c.windows[i].Height = height
+			return true
+		}
+	}
+	return false
+}
