@@ -103,8 +103,21 @@ func parseVCPGet(out string) (current, max float64, ok bool) {
 	return cur / mx, mx, true
 }
 
+// Command seams for tests: production runs the real tools. The brightness
+// context is an adapter over brightnessctl/ddcutil, so process execution is
+// confined behind these replaceable functions.
+var (
+	commandOutput = func(name string, args ...string) ([]byte, error) {
+		return exec.Command(name, args...).Output()
+	}
+	commandRun = func(name string, args ...string) error {
+		return exec.Command(name, args...).Run()
+	}
+	lookPath = exec.LookPath
+)
+
 func readBacklightCurrent() (*float64, error) {
-	out, err := exec.Command("sh", "-c", "brightnessctl g; brightnessctl m").Output()
+	out, err := commandOutput("sh", "-c", "brightnessctl g; brightnessctl m")
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +135,7 @@ func readBacklightCurrent() (*float64, error) {
 }
 
 func readDDCCurrent(bus string) (*float64, error) {
-	out, err := exec.Command("ddcutil", "-b", bus, "getvcp", "10").Output()
+	out, err := commandOutput("ddcutil", "-b", bus, "getvcp", "10")
 	if err != nil {
 		return nil, err
 	}
@@ -134,10 +147,10 @@ func readDDCCurrent(bus string) (*float64, error) {
 }
 
 func lookupInternal() []Device {
-	if _, err := exec.LookPath("brightnessctl"); err != nil {
+	if _, err := lookPath("brightnessctl"); err != nil {
 		return nil
 	}
-	out, err := exec.Command("sh", "-c", "ls /sys/class/backlight/ 2>/dev/null").Output()
+	out, err := commandOutput("sh", "-c", "ls /sys/class/backlight/ 2>/dev/null")
 	if err != nil {
 		return nil
 	}
@@ -145,10 +158,10 @@ func lookupInternal() []Device {
 }
 
 func lookupDDC() []Device {
-	if _, err := exec.LookPath("ddcutil"); err != nil {
+	if _, err := lookPath("ddcutil"); err != nil {
 		return nil
 	}
-	out, err := exec.Command("ddcutil", "detect", "--brief").Output()
+	out, err := commandOutput("ddcutil", "detect", "--brief")
 	if err != nil {
 		return nil
 	}
@@ -163,7 +176,7 @@ func applyBacklight(value float64) error {
 	if pct > 100 {
 		pct = 100
 	}
-	return exec.Command("brightnessctl", "--class", "backlight", "s", fmt.Sprintf("%d%%", pct), "--quiet").Run()
+	return commandRun("brightnessctl", "--class", "backlight", "s", fmt.Sprintf("%d%%", pct), "--quiet")
 }
 
 func applyDDC(bus string, value float64) error {
@@ -174,7 +187,7 @@ func applyDDC(bus string, value float64) error {
 	if pct > 100 {
 		pct = 100
 	}
-	return exec.Command("ddcutil", "-b", bus, "setvcp", "10", strconv.Itoa(pct)).Run()
+	return commandRun("ddcutil", "-b", bus, "setvcp", "10", strconv.Itoa(pct))
 }
 
 func ResolveTargets(name string) ([]Device, error) {

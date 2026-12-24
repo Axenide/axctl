@@ -3,7 +3,6 @@ package idle
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"strings"
 )
 
@@ -46,8 +45,7 @@ func (im *IdleManager) AppInhibitorCheck(patterns []string) (map[string]bool, er
 }
 
 func checkHyprlandApps(patterns []string) (int, []string) {
-	cmd := exec.Command("hyprctl", "clients", "-j")
-	out, err := cmd.Output()
+	out, err := commandOutput("hyprctl", "clients", "-j")
 	if err != nil {
 		return 0, nil
 	}
@@ -82,8 +80,7 @@ func checkHyprlandApps(patterns []string) (int, []string) {
 
 // checkNiriApps checks app patterns against Niri windows using niri msg
 func checkNiriApps(patterns []string) (int, []string) {
-	cmd := exec.Command("niri", "msg", "windows")
-	out, err := cmd.Output()
+	out, err := commandOutput("niri", "msg", "windows")
 	if err != nil {
 		return 0, nil
 	}

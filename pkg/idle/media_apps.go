@@ -5,9 +5,14 @@ import (
 	"strings"
 )
 
+// commandOutput is the seam for tests; production runs real commands.
+var commandOutput = func(name string, args ...string) ([]byte, error) {
+	return exec.Command(name, args...).Output()
+}
+
 // runPactlListSinkInputs is the seam for tests; production runs pactl.
 var runPactlListSinkInputs = func() ([]byte, error) {
-	return exec.Command("pactl", "list", "sink-inputs").Output()
+	return commandOutput("pactl", "list", "sink-inputs")
 }
 
 func checkMediaApps() (int, []string) {

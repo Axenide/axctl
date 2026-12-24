@@ -247,6 +247,11 @@ func iconBaseDirs() []string {
 	return result
 }
 
+// commandOutput is the seam for tests; production runs gsettings.
+var commandOutput = func(name string, args ...string) ([]byte, error) {
+	return exec.Command(name, args...).Output()
+}
+
 func selectedTheme() string {
 	if value := strings.TrimSpace(os.Getenv("QS_ICON_THEME")); value != "" {
 		return value
@@ -254,7 +259,7 @@ func selectedTheme() string {
 	if value := strings.TrimSpace(os.Getenv("ICON_THEME")); value != "" {
 		return value
 	}
-	if output, err := exec.Command("gsettings", "get", "org.gnome.desktop.interface", "icon-theme").Output(); err == nil {
+	if output, err := commandOutput("gsettings", "get", "org.gnome.desktop.interface", "icon-theme"); err == nil {
 		value := strings.Trim(strings.TrimSpace(string(output)), "'\"")
 		if value != "" {
 			return value

@@ -267,3 +267,22 @@ func TestDeviceListStableOrder(t *testing.T) {
 		t.Logf("names = %v", names)
 	}
 }
+
+func TestReadBacklightCurrentViaCommandSeam(t *testing.T) {
+	origOut, origLook := commandOutput, lookPath
+	defer func() { commandOutput, lookPath = origOut, origLook }()
+	lookPath = func(string) (string, error) { return "/usr/bin/brightnessctl", nil }
+	commandOutput = func(name string, args ...string) ([]byte, error) {
+		if name != "sh" {
+			t.Fatalf("unexpected command %q %v", name, args)
+		}
+		return []byte("128\n256\n"), nil
+	}
+	v, err := readBacklightCurrent()
+	if err != nil {
+		t.Fatalf("readBacklightCurrent: %v", err)
+	}
+	if *v != 0.5 {
+		t.Fatalf("got %v want 0.5", *v)
+	}
+}

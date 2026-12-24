@@ -6,8 +6,18 @@ import (
 	"strings"
 )
 
+// Command seams for tests; production runs gsettings.
+var (
+	commandOutput = func(name string, args ...string) ([]byte, error) {
+		return exec.Command(name, args...).Output()
+	}
+	commandRun = func(name string, args ...string) error {
+		return exec.Command(name, args...).Run()
+	}
+)
+
 func preferredColorScheme() (string, error) {
-	out, err := exec.Command("gsettings", "get", "org.gnome.desktop.interface", "color-scheme").Output()
+	out, err := commandOutput("gsettings", "get", "org.gnome.desktop.interface", "color-scheme")
 	if err != nil {
 		return "", fmt.Errorf("gsettings get failed: %v", err)
 	}
@@ -27,7 +37,7 @@ func SetDarkMode(on bool) error {
 	if on {
 		scheme = "prefer-dark"
 	}
-	if err := exec.Command("gsettings", "set", "org.gnome.desktop.interface", "color-scheme", scheme).Run(); err != nil {
+	if err := commandRun("gsettings", "set", "org.gnome.desktop.interface", "color-scheme", scheme); err != nil {
 		return fmt.Errorf("gsettings set failed: %v", err)
 	}
 	return nil
