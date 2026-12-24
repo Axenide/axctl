@@ -78,6 +78,8 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 			Urgent bool   `json:"urgent"`
 		}
 		_ = json.Unmarshal(data, &d)
+		event.WorkspaceID = fmt.Sprintf("%d", d.ID)
+		event.Urgent = &d.Urgent
 		event.Payload["id"] = fmt.Sprintf("%d", d.ID)
 		event.Payload["urgent"] = d.Urgent
 	case "WorkspaceActivated":
@@ -87,6 +89,8 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 			Focused bool   `json:"focused"`
 		}
 		_ = json.Unmarshal(data, &d)
+		event.WorkspaceID = fmt.Sprintf("%d", d.ID)
+		event.Focused = &d.Focused
 		event.Payload["id"] = fmt.Sprintf("%d", d.ID)
 		event.Payload["focused"] = d.Focused
 	case "WorkspaceActiveWindowChanged":
@@ -95,6 +99,10 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 			ActiveWindowID *uint64 `json:"active_window_id"`
 		}
 		_ = json.Unmarshal(data, &d)
+		event.WorkspaceID = fmt.Sprintf("%d", d.WorkspaceID)
+		if d.ActiveWindowID != nil {
+			event.ActiveWindowID = fmt.Sprintf("%d", *d.ActiveWindowID)
+		}
 		event.Payload["workspace_id"] = fmt.Sprintf("%d", d.WorkspaceID)
 		if d.ActiveWindowID != nil {
 			event.Payload["active_window_id"] = fmt.Sprintf("%d", *d.ActiveWindowID)
@@ -152,6 +160,11 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 			IsFullscreen: niriWindowIsFullscreen(d.Window, wsOutput, n.eventOutputSizes()),
 			IsHidden:     false,
 		}
+		event.WindowID = event.Window.ID
+		event.Title = title
+		event.AppID = appID
+		event.WorkspaceID = wsID
+		event.MonitorID = wsOutput[wsID]
 		if d.Window.IsFocused {
 			event.Payload["address"] = event.Window.ID
 			event.Type = ipc.EventWindowFocused
@@ -167,6 +180,7 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 		}
 		_ = json.Unmarshal(data, &d)
 		n.forgetWindowSize(d.ID)
+		event.WindowID = fmt.Sprintf("%d", d.ID)
 		event.Payload["id"] = fmt.Sprintf("%d", d.ID)
 	case "WindowFocusChanged":
 		event.Type = ipc.EventWindowFocused
@@ -175,8 +189,7 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 		}
 		_ = json.Unmarshal(data, &d)
 		if d.ID != nil {
-			// The server marks cache focus via the "address" payload;
-			// niri only provides the numeric id.
+			event.WindowID = fmt.Sprintf("%d", *d.ID)
 			event.Payload["address"] = fmt.Sprintf("%d", *d.ID)
 			event.Payload["id"] = fmt.Sprintf("%d", *d.ID)
 		} else {
@@ -198,6 +211,9 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 			}
 			if n.detectFullscreenTransition(id, *layout.WindowSize) {
 				event.Type = ipc.EventFullscreenChanged
+				event.WindowID = fmt.Sprintf("%d", id)
+				fs := true
+				event.Fullscreen = &fs
 				event.Payload["id"] = fmt.Sprintf("%d", id)
 			}
 		}
@@ -209,6 +225,7 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 			IsOpen bool `json:"is_open"`
 		}
 		_ = json.Unmarshal(data, &d)
+		event.OverviewOpen = &d.IsOpen
 		event.Payload["is_open"] = d.IsOpen
 	case "ConfigLoaded":
 		event.Type = ipc.EventConfigReloaded
@@ -216,6 +233,7 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 			Failed bool `json:"failed"`
 		}
 		_ = json.Unmarshal(data, &d)
+		event.Failed = &d.Failed
 		event.Payload["failed"] = d.Failed
 	}
 }
