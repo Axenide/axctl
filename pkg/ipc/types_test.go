@@ -1,6 +1,10 @@
 package ipc
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
 
 func TestLogicalSizeFromPhysical(t *testing.T) {
 	tests := []struct {
@@ -76,5 +80,25 @@ func TestEventResolvedWindowIDFromIntPayloadAndWindow(t *testing.T) {
 	}
 	if got := w.ResolvedTitle(); got != "Win" {
 		t.Fatalf("window title: got %q", got)
+	}
+}
+
+func TestWindowTypedFieldsJSON(t *testing.T) {
+	w := Window{ID: "1", MonitorID: "DP-1", PID: 42, IsUrgent: true, X: 10, Y: 20, Width: 800, Height: 600,
+		Metadata: map[string]interface{}{"monitor_id": "DP-1"}}
+	b, err := json.Marshal(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{`"monitor_id":"DP-1"`, `"pid":42`, `"is_urgent":true`, `"width":800`, `"metadata":{"monitor_id":"DP-1"}`} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("missing %s in %s", want, s)
+		}
+	}
+	// Zero values stay out of the wire (omitempty), preserving old dumps.
+	empty, _ := json.Marshal(Window{ID: "2"})
+	if strings.Contains(string(empty), `"pid"`) || strings.Contains(string(empty), `"monitor_id"`) {
+		t.Fatalf("zero typed fields leaked into JSON: %s", empty)
 	}
 }

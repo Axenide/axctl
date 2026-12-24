@@ -6,38 +6,52 @@ import (
 )
 
 type Window struct {
-	ID           string                 `json:"id"`
-	Title        string                 `json:"title"`
-	AppID        string                 `json:"app_id"`
-	WorkspaceID  string                 `json:"workspace_id"`
-	IsFocused    bool                   `json:"is_focused"`
-	IsFloating   bool                   `json:"is_floating"`
-	IsFullscreen bool                   `json:"is_fullscreen"`
-	IsHidden     bool                   `json:"is_hidden"`
-	Metadata     map[string]interface{} `json:"metadata,omitempty"`
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	AppID        string `json:"app_id"`
+	WorkspaceID  string `json:"workspace_id"`
+	MonitorID    string `json:"monitor_id,omitempty"`
+	PID          int    `json:"pid,omitempty"`
+	IsUrgent     bool   `json:"is_urgent,omitempty"`
+	X            int    `json:"x,omitempty"`
+	Y            int    `json:"y,omitempty"`
+	Width        int    `json:"width,omitempty"`
+	Height       int    `json:"height,omitempty"`
+	IsFocused    bool   `json:"is_focused"`
+	IsFloating   bool   `json:"is_floating"`
+	IsFullscreen bool   `json:"is_fullscreen"`
+	IsHidden     bool   `json:"is_hidden"`
+	// Metadata is the backend-specific extension bag. Universal fields
+	// above are also mirrored here during the migration for existing
+	// subscribers that read metadata.*
+	Metadata map[string]interface{} `json:"metadata,omitempty"`
 }
 
 type Workspace struct {
-	ID        string                 `json:"id"`
-	Name      string                 `json:"name"`
-	MonitorID string                 `json:"monitor_id"`
-	IsActive  bool                   `json:"is_active"`
-	IsEmpty   bool                   `json:"is_empty"`
-	Metadata  map[string]interface{} `json:"metadata,omitempty"`
+	ID             string                 `json:"id"`
+	Name           string                 `json:"name"`
+	MonitorID      string                 `json:"monitor_id"`
+	ActiveWindowID string                 `json:"active_window_id,omitempty"`
+	IsActive       bool                   `json:"is_active"`
+	IsEmpty        bool                   `json:"is_empty"`
+	Metadata       map[string]interface{} `json:"metadata,omitempty"`
 }
 
 type Monitor struct {
-	ID            string                 `json:"id"`
-	Name          string                 `json:"name"`
-	Description   string                 `json:"description,omitempty"`
-	Width         int                    `json:"width"`
-	Height        int                    `json:"height"`
-	LogicalWidth  int                    `json:"logical_width,omitempty"`
-	LogicalHeight int                    `json:"logical_height,omitempty"`
-	RefreshRate   float64                `json:"refresh_rate,omitempty"`
-	Scale         float64                `json:"scale,omitempty"`
-	IsFocused     bool                   `json:"is_focused"`
-	Metadata      map[string]interface{} `json:"metadata,omitempty"`
+	ID                string                 `json:"id"`
+	Name              string                 `json:"name"`
+	Description       string                 `json:"description,omitempty"`
+	Width             int                    `json:"width"`
+	Height            int                    `json:"height"`
+	LogicalWidth      int                    `json:"logical_width,omitempty"`
+	LogicalHeight     int                    `json:"logical_height,omitempty"`
+	RefreshRate       float64                `json:"refresh_rate,omitempty"`
+	Scale             float64                `json:"scale,omitempty"`
+	X                 int                    `json:"x,omitempty"`
+	Y                 int                    `json:"y,omitempty"`
+	ActiveWorkspaceID string                 `json:"active_workspace,omitempty"`
+	IsFocused         bool                   `json:"is_focused"`
+	Metadata          map[string]interface{} `json:"metadata,omitempty"`
 }
 
 // LogicalSizeFromPhysical derives logical dimensions from physical mode

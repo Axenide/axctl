@@ -46,6 +46,7 @@ func (h *Hyprland) ListWindows() ([]ipc.Window, error) {
 			Title:       c.Title,
 			AppID:       c.Class,
 			WorkspaceID: h.workspaceIdentity(c.Workspace.Address, c.Workspace.ID),
+			MonitorID:   fmt.Sprintf("%d", c.Monitor),
 			IsFocused:   false, // Will be updated if active
 			IsFloating:  c.Floating,
 			// Only true fullscreen counts as fullscreen: the internal
@@ -56,6 +57,10 @@ func (h *Hyprland) ListWindows() ([]ipc.Window, error) {
 			// fullscreen — shells use this flag to hide the UI.
 			IsFullscreen: c.Fullscreen == 2 && c.FullscreenClient == 2,
 			IsHidden:     false,
+			X:            c.At[0],
+			Y:            c.At[1],
+			Width:        c.Size[0],
+			Height:       c.Size[1],
 			Metadata: map[string]interface{}{
 				"monitor_id": fmt.Sprintf("%d", c.Monitor),
 				"pinned":     c.Pinned,

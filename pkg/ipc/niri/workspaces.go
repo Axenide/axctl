@@ -34,11 +34,12 @@ func (n *Niri) ListWorkspaces() ([]ipc.Workspace, error) {
 			activeWindowID = fmt.Sprintf("%d", *w.ActiveWindowID)
 		}
 		res[i] = ipc.Workspace{
-			ID:        fmt.Sprintf("%d", w.ID),
-			Name:      name,
-			MonitorID: output,
-			IsActive:  w.IsActive,
-			IsEmpty:   false,
+			ID:             fmt.Sprintf("%d", w.ID),
+			Name:           name,
+			MonitorID:      output,
+			ActiveWindowID: activeWindowID,
+			IsActive:       w.IsActive,
+			IsEmpty:        false,
 			Metadata: map[string]interface{}{
 				"focused":          w.IsFocused,
 				"index":            w.Idx,

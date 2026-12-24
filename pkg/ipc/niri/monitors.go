@@ -58,6 +58,7 @@ func (n *Niri) ListMonitors() ([]ipc.Monitor, error) {
 			Metadata:    make(map[string]interface{}),
 		}
 		if id, ok := activeWorkspaceByOutput[name]; ok {
+			m.ActiveWorkspaceID = id
 			m.Metadata["active_workspace"] = id
 		}
 		m.Metadata["make"] = o.Make
@@ -79,6 +80,8 @@ func (n *Niri) ListMonitors() ([]ipc.Monitor, error) {
 			m.LogicalWidth = m.Width
 			m.LogicalHeight = m.Height
 			m.Scale = o.Logical.Scale
+			m.X = int(o.Logical.X)
+			m.Y = int(o.Logical.Y)
 			m.Metadata["x"] = o.Logical.X
 			m.Metadata["y"] = o.Logical.Y
 			m.Metadata["transform"] = niriTransformToInt(o.Logical.Transform)

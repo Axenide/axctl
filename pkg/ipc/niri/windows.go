@@ -60,11 +60,24 @@ func (n *Niri) ListWindows() ([]ipc.Window, error) {
 			metadata["height"] = w.Layout.WindowSize[1]
 		}
 
+		pid := 0
+		if w.PID != nil {
+			pid = int(*w.PID)
+		}
+		winW, winH := 0, 0
+		if w.Layout != nil && w.Layout.WindowSize != nil {
+			winW, winH = w.Layout.WindowSize[0], w.Layout.WindowSize[1]
+		}
 		windows = append(windows, ipc.Window{
 			ID:           fmt.Sprintf("%d", w.ID),
 			Title:        title,
 			AppID:        appID,
 			WorkspaceID:  wsID,
+			MonitorID:    monitorID,
+			PID:          pid,
+			IsUrgent:     w.IsUrgent,
+			Width:        winW,
+			Height:       winH,
 			IsFocused:    w.IsFocused,
 			IsFloating:   w.IsFloating,
 			IsFullscreen: niriWindowIsFullscreen(w, wsOutputMap, sizes),

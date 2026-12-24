@@ -49,6 +49,15 @@
         "metadata": {
           "type": "object",
           "description": "Compositor-specific metadata (e.g., 'hyprland_address', 'niri_id')."
+        },
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "active_workspace": {
+          "type": "string"
         }
       },
       "required": [
@@ -87,6 +96,9 @@
         "metadata": {
           "type": "object",
           "description": "Compositor-specific metadata."
+        },
+        "active_window_id": {
+          "type": "string"
         }
       },
       "required": [
@@ -137,6 +149,27 @@
         "metadata": {
           "type": "object",
           "description": "Compositor-specific metadata (e.g., 'hyprland_address')."
+        },
+        "monitor_id": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "is_urgent": {
+          "type": "boolean"
+        },
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
         }
       },
       "required": [

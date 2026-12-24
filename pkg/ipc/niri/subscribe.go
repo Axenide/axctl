@@ -138,11 +138,24 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 			metadata["width"] = d.Window.Layout.WindowSize[0]
 			metadata["height"] = d.Window.Layout.WindowSize[1]
 		}
+		pid := 0
+		if d.Window.PID != nil {
+			pid = int(*d.Window.PID)
+		}
+		winW, winH := 0, 0
+		if d.Window.Layout != nil && d.Window.Layout.WindowSize != nil {
+			winW, winH = d.Window.Layout.WindowSize[0], d.Window.Layout.WindowSize[1]
+		}
 		event.Window = &ipc.Window{
 			ID:           fmt.Sprintf("%d", d.Window.ID),
 			Title:        title,
 			AppID:        appID,
 			WorkspaceID:  wsID,
+			MonitorID:    wsOutput[wsID],
+			PID:          pid,
+			IsUrgent:     d.Window.IsUrgent,
+			Width:        winW,
+			Height:       winH,
 			IsFocused:    d.Window.IsFocused,
 			IsFloating:   d.Window.IsFloating,
 			IsFullscreen: niriWindowIsFullscreen(d.Window, wsOutput, n.eventOutputSizes()),

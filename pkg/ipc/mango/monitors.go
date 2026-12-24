@@ -28,6 +28,8 @@ func (m *Mango) ListMonitors() ([]ipc.Monitor, error) {
 			LogicalWidth:  mm.Width,
 			LogicalHeight: mm.Height,
 			Scale:         scale,
+			X:             mm.X,
+			Y:             mm.Y,
 			IsFocused:     mm.Active.value(),
 			Metadata: map[string]interface{}{
 				"x":             mm.X,

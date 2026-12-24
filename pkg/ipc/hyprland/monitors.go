@@ -55,14 +55,17 @@ func (h *Hyprland) ListMonitors() ([]ipc.Monitor, error) {
 			visibleID = h.workspaceIdentity(m.SpecialWorkspace.Address, m.SpecialWorkspace.ID)
 		}
 		res[i] = ipc.Monitor{
-			ID:          fmt.Sprintf("%d", m.ID),
-			Name:        m.Name,
-			Description: "",
-			Width:       m.Width,
-			Height:      m.Height,
-			RefreshRate: m.RefreshRate,
-			Scale:       m.Scale,
-			IsFocused:   m.Focused,
+			ID:                fmt.Sprintf("%d", m.ID),
+			Name:              m.Name,
+			Description:       "",
+			Width:             m.Width,
+			Height:            m.Height,
+			RefreshRate:       m.RefreshRate,
+			Scale:             m.Scale,
+			X:                 m.X,
+			Y:                 m.Y,
+			ActiveWorkspaceID: activeID,
+			IsFocused:         m.Focused,
 			Metadata: map[string]interface{}{
 				"active_workspace":  activeID,
 				"visible_workspace": visibleID,
