@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"strings"
 	"sync"
 
 	"axctl/pkg/applications"
@@ -57,20 +56,6 @@ type eventClient struct {
 }
 
 const eventClientQueueSize = 256
-
-func requiresCompositor(method string) bool {
-	for _, prefix := range []string{"Window.", "Workspace.", "Monitor.", "Layout.", "Config.", "Overview."} {
-		if strings.HasPrefix(method, prefix) {
-			return true
-		}
-	}
-	switch method {
-	case "System.Execute", "System.GetCursorPosition", "System.GetCapabilities", "System.GetCompositor", "System.Exit", "System.SwitchKeyboardLayout", "System.SetKeyboardLayouts":
-		return true
-	default:
-		return false
-	}
-}
 
 func (ec *eventClient) writeLoop() {
 	for data := range ec.out {
@@ -522,7 +507,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 		}
 
 		resp := Response{ID: req.ID}
-		if s.compositor == nil && requiresCompositor(req.Method) {
+		if s.compositor == nil && methodRequiresCompositor(req.Method) {
 			resp.Error = "no supported compositor is available"
 			if err := enc.Encode(resp); err != nil {
 				return
