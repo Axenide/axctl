@@ -23,6 +23,8 @@ type recordingCompositor struct {
 	unbindKeyCalls        []string
 	batchErr              error
 	unbindErr             error
+	batchEntered          chan struct{}
+	batchRelease          chan struct{}
 }
 
 // Bundle overrides the promoted mock Bundle so capability extraction sees
@@ -31,6 +33,10 @@ func (c *recordingCompositor) Bundle() ipc.Bundle { return ipc.BundleOf(c) }
 
 func (c *recordingCompositor) BatchKeybinds(jsonPayload string) error {
 	c.batchKeybindsPayloads = append(c.batchKeybindsPayloads, jsonPayload)
+	if c.batchEntered != nil {
+		c.batchEntered <- struct{}{}
+		<-c.batchRelease
+	}
 	return c.batchErr
 }
 
@@ -222,5 +228,43 @@ func TestKeybindsBatchFailureLeavesCacheUnchanged(t *testing.T) {
 	}
 	if got := customBindCount(t, srv); got != 0 {
 		t.Fatalf("failed batch leaked into cache: %d custom binds", got)
+	}
+}
+
+func TestConcurrentModifierBindsAreSerialized(t *testing.T) {
+	rec := &recordingCompositor{
+		Compositor:   mock.NewCompositor(),
+		batchEntered: make(chan struct{}, 4),
+		batchRelease: make(chan struct{}),
+	}
+	srv := NewWithOptions(rec.Bundle(), filepath.Join(t.TempDir(), "s.sock"), &Options{DisableIdle: true})
+	defer srv.Close()
+	srv.SeedConfigState(ipc.ConfigUniversal{})
+
+	bind := func(key string) {
+		_, _ = srv.handleConfig("BindKey", json.RawMessage(`{"mods":"SUPER","key":"`+key+`","command":"x"}`))
+	}
+	// Super_L/Super_R are modifier-self keys on every backend.
+	done := make(chan struct{}, 2)
+	go func() { bind("Super_L"); done <- struct{}{} }()
+	// First bind must reach the compositor and block there.
+	select {
+	case <-rec.batchEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first bind never reached BatchKeybinds")
+	}
+	go func() { bind("Super_R"); done <- struct{}{} }()
+	// While the first apply is in flight, the second must not enter the
+	// compositor call: plan/commit sections are serialized.
+	select {
+	case <-rec.batchEntered:
+		t.Fatal("second bind entered BatchKeybinds concurrently")
+	case <-time.After(150 * time.Millisecond):
+	}
+	close(rec.batchRelease)
+	<-done
+	<-done
+	if got := customBindCount(t, srv); got != 2 {
+		t.Fatalf("expected both binds committed serially, got %d", got)
 	}
 }

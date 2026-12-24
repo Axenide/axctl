@@ -104,12 +104,14 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 				return st.PlanApplyKeybinds(kbPayload)
 			})
 		}
+		s.applyMu.Lock()
 		err := s.bundle.Configs.BatchKeybinds(p.Payload)
 		if err == nil {
 			if serr := s.mergeKeybindsPayload(p.Payload); serr == nil {
 				s.syncKeyMonitor()
 			}
 		}
+		s.applyMu.Unlock()
 		return nil, err
 	case "RawBatch":
 		var p struct {
@@ -149,25 +151,7 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 				Dispatcher: "exec",
 				Argument:   p.Command,
 			}
-			planned, perr := s.cfgState.PlanApplyKeybinds(ipc.BatchKeybindsPayload{
-				Binds: []ipc.Keybind{bind},
-			})
-			var err error
-			if !s.isNiri() {
-				if b, merr := json.Marshal(ipc.BatchKeybindsPayload{Binds: []ipc.Keybind{bind}}); merr == nil {
-					err = s.bundle.Configs.BatchKeybinds(string(b))
-				} else {
-					err = merr
-				}
-			}
-			if err != nil {
-				return nil, err
-			}
-			if perr == nil {
-				s.cfgState.Commit(planned)
-				s.syncKeyMonitor()
-			}
-			return nil, err
+			return nil, s.applyModifierBind(bind)
 		}
 		return nil, s.bundle.Configs.BindKey(p.Mods, p.Key, p.Command)
 	case "UnbindKey":
@@ -186,23 +170,55 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 			})
 		}
 		if ipc.ModifierSelfGroupFromParts(strings.Fields(p.Mods), p.Key) != "" {
-			planned, perr := s.cfgState.PlanApplyKeybinds(ipc.BatchKeybindsPayload{
-				Unbinds: []ipc.KeybindTarget{{Modifiers: strings.Fields(p.Mods), Key: p.Key}},
-			})
-			var err error
-			if !s.isNiri() {
-				err = s.bundle.Configs.UnbindKey(p.Mods, p.Key)
-			}
-			if err != nil {
-				return nil, err
-			}
-			if perr == nil {
-				s.cfgState.Commit(planned)
-				s.syncKeyMonitor()
-			}
-			return nil, err
+			return nil, s.applyModifierUnbind(p.Mods, p.Key)
 		}
 		return nil, s.bundle.Configs.UnbindKey(p.Mods, p.Key)
 	}
 	return nil, fmt.Errorf("method not found")
+}
+
+// applyModifierBind plans, applies to the compositor (except on niri,
+// where keymon executes modifier-alone binds locally), and commits only
+// on success. Serialized with other config mutations via applyMu.
+func (s *Server) applyModifierBind(bind ipc.Keybind) error {
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
+	planned, perr := s.cfgState.PlanApplyKeybinds(ipc.BatchKeybindsPayload{Binds: []ipc.Keybind{bind}})
+	var err error
+	if !s.isNiri() {
+		if b, merr := json.Marshal(ipc.BatchKeybindsPayload{Binds: []ipc.Keybind{bind}}); merr == nil {
+			err = s.bundle.Configs.BatchKeybinds(string(b))
+		} else {
+			err = merr
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if perr == nil {
+		s.cfgState.Commit(planned)
+		s.syncKeyMonitor()
+	}
+	return nil
+}
+
+// applyModifierUnbind is the unbind counterpart of applyModifierBind.
+func (s *Server) applyModifierUnbind(mods, key string) error {
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
+	planned, perr := s.cfgState.PlanApplyKeybinds(ipc.BatchKeybindsPayload{
+		Unbinds: []ipc.KeybindTarget{{Modifiers: strings.Fields(mods), Key: key}},
+	})
+	var err error
+	if !s.isNiri() {
+		err = s.bundle.Configs.UnbindKey(mods, key)
+	}
+	if err != nil {
+		return err
+	}
+	if perr == nil {
+		s.cfgState.Commit(planned)
+		s.syncKeyMonitor()
+	}
+	return nil
 }

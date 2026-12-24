@@ -27,10 +27,13 @@ type keyMonitorBackend interface {
 }
 
 type Server struct {
-	bundle        ipc.Bundle
-	socketPath    string
-	cache         *ipc.StateCache
-	cfgState      *config.ConfigState
+	bundle     ipc.Bundle
+	socketPath string
+	cache      *ipc.StateCache
+	cfgState   *config.ConfigState
+	// applyMu serializes config mutations (plan -> write/compositor -> commit)
+	// so concurrent requests cannot interleave writes and commits.
+	applyMu       sync.Mutex
 	apps          applicationCatalogBackend
 	iconResolver  iconResolverBackend
 	notifications notificationBackend
@@ -272,6 +275,8 @@ func (s *Server) mergeKeybindsPayload(jsonPayload string) error {
 // the Plan* methods; committing variants remain for cache-only merges
 // (mergeKeybindsPayload, modifier-self binds).
 func (s *Server) applyGeneratedConfig(mutate func(state *config.ConfigState) (ipc.ConfigUniversal, error)) error {
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
 	payload, err := mutate(s.cfgState)
 	if err != nil {
 		return err
