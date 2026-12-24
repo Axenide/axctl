@@ -9,7 +9,8 @@ pkg/ipc/
 ├── hyprland/    # Socket2 + Dispatcher implementation
 ├── niri/        # JSON-RPC request/reply implementation
 ├── mango/       # mmsg Unix socket queries, dispatches, and watches
-├── mock/        # Test utilities and interface mocks
+├── mock/        # Test utilities and interface mocks (Bundle() assembles capabilities)
+├── */          # Adapters split by responsibility (transport/windows/workspaces/monitors/config/subscribe/system)
 ├── interface.go # Capability interfaces + Bundle assembly
 └── types.go     # Shared domain models (Window, Workspace, Event)
 ```
@@ -22,11 +23,11 @@ pkg/ipc/
 
 ## CONVENTIONS
 - **ID Normalization**: Convert all compositor-specific IDs to normalized strings.
-- **Event Mapping**: Compositor-specific events MUST be mapped to the generic `Event` types in `types.go`.
+- **Event Mapping**: Compositor-specific events MUST be mapped to the typed fields of `Event` in `types.go` (`WindowID`, `Title`, `AppID`, `WorkspaceID`, `MonitorID`, `Floating`, `Fullscreen`, `OverviewOpen`, …). There is no raw payload bag.
 - **Active Window**: Use `ActiveWindow()` method to resolve targets when ID is omitted in CLI calls.
 
 ## ANTI-PATTERNS
 - **Package Leaks**: Do not expose compositor-specific types outside of their respective packages.
 - **Blocking Calls**: Ensure event subscriptions do not block the main command execution path.
 - **Direct Net Dial**: Always use the provided abstraction rather than manual socket dialing.
-- **Thread Safety**: In `pkg/server/idle.go`, ALWAYS set handler BEFORE unlocking mutex.
+- **Thread Safety**: In `pkg/idle` (Wayland idle handling), ALWAYS set handlers while holding `wlMu`, BEFORE unlocking.

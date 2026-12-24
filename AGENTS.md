@@ -20,19 +20,19 @@ Axctl is a single Go binary (module `axctl`, Go 1.27.1+) with daemon and CLI rol
 
 - `main.go` dispatches `docs`, `skill`, and `source` before daemon/socket/config handling. `-c` is only parsed before `daemon`.
 - Normal CLI categories become JSON-RPC `Category.Action` requests to axctl's own Unix socket. Do not make the CLI talk directly to a compositor socket; adapters own native transports.
-- Daemon compositor detection: a Mango session (`MANGO_INSTANCE_SIGNATURE` set or `XDG_CURRENT_DESKTOP` contains `mango`) tries Mango only. Otherwise detection order is Hyprland, then niri, then Mango. If none is found, the daemon still starts independent services with `compositor == nil`.
-- Axctl socket precedence: `$AXCTL_SOCKET`, then `$XDG_RUNTIME_DIR/axctl.sock`, then `/tmp/axctl-<uid>.sock`. Daemon and CLI must resolve the same path; use `AXCTL_SOCKET` to isolate test daemons. On Linux the server verifies `SO_PEERCRED` and accepts only the daemon UID.
-- `pkg/ipc.Compositor` (`pkg/ipc/interface.go`) is the backend contract. Keep compositor-specific types inside their adapter packages, normalize IDs to opaque strings, and map native events to generic `pkg/ipc` event types.
+- Daemon compositor detection: a Mango session (`MANGO_INSTANCE_SIGNATURE` set or `XDG_CURRENT_DESKTOP` contains `mango`) tries Mango only. Otherwise detection order is Hyprland, then niri, then Mango. If none is found, the daemon still starts independent services with a zero `ipc.Bundle`.
+- Axctl socket precedence: `$AXCTL_SOCKET`, then `$XDG_RUNTIME_DIR/axctl.sock`, then `/tmp/axctl-<uid>.sock`. Daemon and CLI resolve it via `pkg/transport.DefaultSocketPath`; use `AXCTL_SOCKET` to isolate test daemons. On Linux the server verifies `SO_PEERCRED` (via `pkg/transport.VerifyPeerUID`) and accepts only the daemon UID.
+- Backend contracts are the narrow capability interfaces in `pkg/ipc/interface.go` (`WindowManager`, `WorkspaceManager`, `MonitorManager`, `LayoutManager`, `ConfigManager`, `SystemManager`, `EventSource`, `CapabilityProvider`), assembled per instance into `ipc.Bundle` via `ipc.BundleOf`; there is no unified `Compositor` interface. Adapters may also implement `ipc.BackendDescriptor` (`BackendName`/`ConfigGenerators`). Keep compositor-specific types inside their adapter packages, normalize IDs to opaque strings, and map native events to the typed fields of `ipc.Event` — there is no raw payload bag; the server builds canonical wire params from typed fields.
 - Unsupported backend operations must return `ipc.ErrNotSupported` (`feature not supported on this compositor`); do not fake success or invent equivalent semantics. Check `docs/compositors.md` for blind toggles, static introspection, and other non-equivalences.
 - `Window.List`, `Workspace.List`, and `Monitor.List` are cache-backed; `Window.Active`/`Workspace.Active` query the backend live. Broadcast state is a cache snapshot, not an atomic compositor snapshot, and can be stale after failed queries—re-query lists for current state.
-- `System.Subscribe` owns its connection after sending `State.Dump`. Preserve the per-client serialized outbound queue in `pkg/server/server.go`; direct concurrent writes can reorder fresh and stale state.
-- `pkg/server.Server` also owns applications, icons, notifications, tray, keymon, and idle services. Compositor-independent methods can work when no compositor was detected; compositor-dependent prefixes are gated in `requiresCompositor`.
+- `System.Subscribe` owns its connection after sending `State.Dump`. Preserve the per-client serialized outbound queue in `pkg/server/subscription.go` (`eventHub`); direct concurrent writes can reorder fresh and stale state.
+- `pkg/server.Server` coordinates services in their own packages (`applications`, `icons`, `notifications`, `tray`, `keymon`, `idle`, `brightness`, `darkmode`) through narrow backend interfaces, plus the compositor `ipc.Bundle`. Compositor-independent methods can work when no compositor was detected (zero bundle); compositor-dependent methods are gated by `methodRequiresCompositor` in `pkg/server/dispatch.go`, which shares its route catalog with the dispatcher. Request dispatch lives in per-category handlers (`pkg/server/<category>.go`) behind `dispatchRequest`.
 
 ## Config and generated output
 
 - Default TOML path: `$XDG_CONFIG_HOME/axctl/config.toml` or `~/.config/axctl/config.toml` if present, otherwise `~/.local/share/ambxst/axctl.toml`.
 - Config `include` patterns resolve relative to the importing file; the main file overrides includes, while array fields such as keybinds/rules append during merge. The watcher watches the main file and its existing imports.
-- Generated compositor config defaults live under the XDG config dir via `pkg/server/paths.go`. `[target]` values expand `~`, pass absolute paths through, and resolve relative paths against the TOML directory. Hyprland targets intentionally split into sibling `.conf` and `.lua` outputs.
+- Generated compositor config defaults live under the XDG config dir via `pkg/config/paths.go` (render/write/reload orchestration in `pkg/config/handler.go`, cached-state aggregate in `pkg/config/state.go`). `[target]` values expand `~`, pass absolute paths through, and resolve relative paths against the TOML directory. Hyprland targets intentionally split into sibling `.conf` and `.lua` outputs.
 - A missing TOML file is valid: startup skips initial generation/application rather than creating one.
 
 ## Embedded docs and source
@@ -46,7 +46,7 @@ Axctl is a single Go binary (module `axctl`, Go 1.27.1+) with daemon and CLI rol
 
 - Do not hand-edit files beginning `Generated by go-wayland-scanner`: `pkg/ipc/wayland/client/client.go`, `pkg/ipc/wayland/ext_idle_notify_v1`, `pkg/ipc/wayland/idle_inhibit_v1`, `pkg/ipc/wayland/layershell`, and `pkg/ipc/mango/dwlipc/dwl_ipc.go`.
 - The only in-repo `//go:generate` directive is in `pkg/ipc/wayland/client/doc.go` for the core Wayland client. Other generated bindings have no directive; change their XML/generator source first, then regenerate.
-- In `pkg/server/idle.go`, set Wayland idle/resumed handlers while holding `wlMu`, before unlocking; the background dispatcher can deliver events immediately.
+- In `pkg/idle/monitors.go`, set Wayland idle/resumed handlers while holding `wlMu`, before unlocking; the background dispatcher can deliver events immediately.
 
 ## Documentation expectations
 
