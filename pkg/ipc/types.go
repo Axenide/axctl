@@ -129,6 +129,8 @@ const (
 	EventFocusedMonitorChanged EventType = "focused_monitor_changed"
 	// EventOverviewChanged is fired when the compositor overview opens or closes.
 	EventOverviewChanged EventType = "overview_changed"
+	// EventFloatingChanged is fired when a window's floating state changes.
+	EventFloatingChanged EventType = "floating_changed"
 )
 
 // Event represents a compositor event.
@@ -149,12 +151,27 @@ type Event struct {
 	// Payload contains additional event-specific data.
 	Payload map[string]interface{}
 
-	WindowID      string
-	Title         string
-	Floating      *bool
-	Fullscreen    *bool
-	OverviewOpen  *bool
-	WorkspaceName string
+	WindowID       string
+	Title          string
+	AppID          string
+	WorkspaceID    string
+	WorkspaceName  string
+	MonitorID      string
+	ActiveWindowID string
+	Floating       *bool
+	Fullscreen     *bool
+	OverviewOpen   *bool
+	Urgent         *bool
+	Focused        *bool
+	Failed         *bool
+	Action         string
+	// Snapshot fields used by adapters that report whole lists at once
+	// (Mango watches): current monitor names/active monitor, workspaces,
+	// and windows.
+	Monitors      []string
+	ActiveMonitor string
+	Workspaces    []Workspace
+	Windows       []Window
 }
 
 // FillTypedFromPayload derives the typed fields from Window and the
