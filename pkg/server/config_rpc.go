@@ -31,7 +31,7 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		if s.isNiri() || (s.isMango() && isCachedAppearanceKey(p.Key)) {
-			return nil, s.applyGeneratedConfig(func(st *ConfigState) (ipc.ConfigUniversal, error) {
+			return nil, s.applyGeneratedConfig(func(st *config.ConfigState) (ipc.ConfigUniversal, error) {
 				return st.PlanSetKey(p.Key, p.Value)
 			})
 		}
@@ -62,7 +62,7 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		if s.isNiri() {
-			return nil, s.applyGeneratedConfig(func(st *ConfigState) (ipc.ConfigUniversal, error) {
+			return nil, s.applyGeneratedConfig(func(st *config.ConfigState) (ipc.ConfigUniversal, error) {
 				return st.PlanSetKeys(p.Configs)
 			})
 		}
@@ -78,7 +78,7 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 			}
 			var err error
 			if len(stateConfigs) > 0 {
-				err = s.applyGeneratedConfig(func(st *ConfigState) (ipc.ConfigUniversal, error) {
+				err = s.applyGeneratedConfig(func(st *config.ConfigState) (ipc.ConfigUniversal, error) {
 					return st.PlanSetKeys(stateConfigs)
 				})
 			}
@@ -100,7 +100,7 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 			if uerr := json.Unmarshal([]byte(p.Payload), &kbPayload); uerr != nil {
 				return nil, fmt.Errorf("invalid keybinds payload: %v", uerr)
 			}
-			return nil, s.applyGeneratedConfig(func(st *ConfigState) (ipc.ConfigUniversal, error) {
+			return nil, s.applyGeneratedConfig(func(st *config.ConfigState) (ipc.ConfigUniversal, error) {
 				return st.PlanApplyKeybinds(kbPayload)
 			})
 		}
@@ -135,7 +135,7 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 				Enabled: true, Modifiers: strings.Fields(p.Mods), Key: p.Key,
 				Dispatcher: "exec", Argument: p.Command,
 			}
-			return nil, s.applyGeneratedConfig(func(st *ConfigState) (ipc.ConfigUniversal, error) {
+			return nil, s.applyGeneratedConfig(func(st *config.ConfigState) (ipc.ConfigUniversal, error) {
 				return st.PlanApplyKeybinds(ipc.BatchKeybindsPayload{Binds: []ipc.Keybind{bind}})
 			})
 		}
@@ -170,7 +170,7 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		if s.isMango() {
-			return nil, s.applyGeneratedConfig(func(st *ConfigState) (ipc.ConfigUniversal, error) {
+			return nil, s.applyGeneratedConfig(func(st *config.ConfigState) (ipc.ConfigUniversal, error) {
 				return st.PlanApplyKeybinds(ipc.BatchKeybindsPayload{
 					Unbinds: []ipc.KeybindTarget{{Modifiers: strings.Fields(p.Mods), Key: p.Key}},
 				})

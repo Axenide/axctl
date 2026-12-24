@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"axctl/pkg/config"
 	"axctl/pkg/ipc"
 	"axctl/pkg/ipc/mock"
 	"axctl/pkg/keymon"
@@ -49,7 +50,7 @@ func modifierSelfPayload() ipc.ConfigUniversal {
 func TestSyncKeyMonitorOnlyActiveOnNiri(t *testing.T) {
 	srv := &Server{
 		compositor: mock.NewCompositor(),
-		cfgState:   NewConfigState(),
+		cfgState:   config.NewConfigState(),
 		keyMon:     keymon.NewMonitor(),
 	}
 

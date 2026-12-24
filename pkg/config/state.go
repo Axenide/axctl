@@ -1,4 +1,4 @@
-package server
+package config
 
 import (
 	"encoding/json"
@@ -163,11 +163,11 @@ func keybindComboMatches(kb ipc.Keybind, mods, key string) bool {
 	return kb.Key == key && strings.Join(kb.Modifiers, " ") == mods
 }
 
-// keymonBindsFromPayload collects modifier-alone commands (e.g. Super_L
+// KeymonBindsFromPayload collects modifier-alone commands (e.g. Super_L
 // with [SUPER]) from a config payload. The keymon evdev monitor is only
 // used on niri (see Server.syncKeyMonitor); it fires these commands when
 // the modifier is released alone.
-func keymonBindsFromPayload(payload ipc.ConfigUniversal) map[string]string {
+func KeymonBindsFromPayload(payload ipc.ConfigUniversal) map[string]string {
 	binds := map[string]string{}
 	add := func(kb ipc.Keybind) {
 		if group := ipc.ModifierSelfGroup(kb); group != "" {

@@ -1,4 +1,4 @@
-package server
+package config
 
 import (
 	"testing"
@@ -166,7 +166,7 @@ func TestKeymonBindsFromPayload(t *testing.T) {
 	})
 
 	payload, _ := s.Current()
-	binds := keymonBindsFromPayload(payload)
+	binds := KeymonBindsFromPayload(payload)
 	if binds["SUPER"] != "other" {
 		t.Fatalf("SUPER = %q, want other (last enabled modifier-self bind wins)", binds["SUPER"])
 	}

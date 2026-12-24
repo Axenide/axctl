@@ -41,7 +41,7 @@ type Server struct {
 	capabilities  ipc.CapabilityProvider
 	socketPath    string
 	cache         *ipc.StateCache
-	cfgState      *ConfigState
+	cfgState      *config.ConfigState
 	apps          applicationCatalogBackend
 	iconResolver  iconResolverBackend
 	notifications notificationBackend
@@ -134,7 +134,7 @@ func NewWithOptions(c ipc.Compositor, path string, opts *Options) *Server {
 		compositor:   c,
 		socketPath:   path,
 		cache:        ipc.NewStateCache(),
-		cfgState:     NewConfigState(),
+		cfgState:     config.NewConfigState(),
 		iconResolver: iconResolver,
 		keyMon:       keyMon,
 		clients:      make(map[net.Conn]*eventClient),
@@ -333,7 +333,7 @@ func (s *Server) syncKeyMonitor() {
 		s.keyMon.SetBinds(map[string]string{})
 		return
 	}
-	s.keyMon.SetBinds(keymonBindsFromPayload(payload))
+	s.keyMon.SetBinds(config.KeymonBindsFromPayload(payload))
 }
 
 func (s *Server) isNiri() bool {
@@ -369,7 +369,7 @@ func (s *Server) mergeKeybindsPayload(jsonPayload string) error {
 // the cached state matching the last good config. Mutate closures must use
 // the Plan* methods; committing variants remain for cache-only merges
 // (mergeKeybindsPayload, modifier-self binds).
-func (s *Server) applyGeneratedConfig(mutate func(state *ConfigState) (ipc.ConfigUniversal, error)) error {
+func (s *Server) applyGeneratedConfig(mutate func(state *config.ConfigState) (ipc.ConfigUniversal, error)) error {
 	payload, err := mutate(s.cfgState)
 	if err != nil {
 		return err
