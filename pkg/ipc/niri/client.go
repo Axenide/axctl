@@ -32,6 +32,14 @@ type Niri struct {
 
 const outputSizeCacheTTL = 5 * time.Second
 
+func (n *Niri) BackendName() string { return "niri" }
+
+func (n *Niri) ConfigGenerators() (ipc.ConfigGenerator, ipc.LuaConfigGenerator) {
+	return NewGenerator(), nil
+}
+
+var _ ipc.BackendDescriptor = (*Niri)(nil)
+
 func New() (*Niri, error) {
 	path := os.Getenv("NIRI_SOCKET")
 	if path == "" {

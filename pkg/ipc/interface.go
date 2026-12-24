@@ -93,6 +93,25 @@ type Compositor interface {
 	CapabilityProvider
 }
 
+// BackendDescriptor is an optional interface adapters may implement to
+// describe themselves without application code type-switching on concrete
+// adapter types. Backends that do not implement it report name "unknown".
+type BackendDescriptor interface {
+	BackendName() string
+	ConfigGenerators() (ConfigGenerator, LuaConfigGenerator)
+}
+
+// BackendNameOf returns the descriptor name of c, or "unknown" when c is
+// nil or does not implement BackendDescriptor.
+func BackendNameOf(c interface{}) string {
+	if d, ok := c.(BackendDescriptor); ok {
+		if name := d.BackendName(); name != "" {
+			return name
+		}
+	}
+	return "unknown"
+}
+
 var (
 	ErrNotSupported = fmt.Errorf("feature not supported on this compositor")
 )

@@ -22,6 +22,14 @@ type Mango struct {
 	watch      *watchSession
 }
 
+func (m *Mango) BackendName() string { return "mango" }
+
+func (m *Mango) ConfigGenerators() (ipc.ConfigGenerator, ipc.LuaConfigGenerator) {
+	return NewGenerator(), nil
+}
+
+var _ ipc.BackendDescriptor = (*Mango)(nil)
+
 func New() (*Mango, error) {
 	return NewWithSocket("")
 }

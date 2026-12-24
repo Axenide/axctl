@@ -13,9 +13,6 @@ import (
 	"axctl/pkg/config"
 	"axctl/pkg/icons"
 	"axctl/pkg/ipc"
-	"axctl/pkg/ipc/hyprland"
-	"axctl/pkg/ipc/mango"
-	"axctl/pkg/ipc/niri"
 	"axctl/pkg/keymon"
 	"axctl/pkg/mpris"
 	"axctl/pkg/notifications"
@@ -270,13 +267,11 @@ func (s *Server) syncKeyMonitor() {
 }
 
 func (s *Server) isNiri() bool {
-	_, ok := s.compositor.(*niri.Niri)
-	return ok
+	return ipc.BackendNameOf(s.compositor) == "niri"
 }
 
 func (s *Server) isMango() bool {
-	_, ok := s.compositor.(*mango.Mango)
-	return ok
+	return ipc.BackendNameOf(s.compositor) == "mango"
 }
 
 func isCachedAppearanceKey(key string) bool {
@@ -408,16 +403,7 @@ func layoutExists(items []ipc.Layout, name string) bool {
 }
 
 func (s *Server) compositorName() string {
-	switch s.compositor.(type) {
-	case *hyprland.Hyprland:
-		return "hyprland"
-	case *niri.Niri:
-		return "niri"
-	case *mango.Mango:
-		return "mango"
-	default:
-		return "unknown"
-	}
+	return ipc.BackendNameOf(s.compositor)
 }
 
 func (s *Server) Start() error {

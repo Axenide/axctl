@@ -46,9 +46,10 @@ func ApplyConfig(cfg *TOMLConfig, compositor ipc.Compositor, configDir string) e
 	// Headless pass: render the inactive compositors whose targets are
 	// declared. Only the file write — no reload, since the compositor
 	// isn't running.
-	_, isHypr := compositor.(*hyprland.Hyprland)
-	_, isNiri := compositor.(*niri.Niri)
-	_, isMango := compositor.(*mango.Mango)
+	activeName := ipc.BackendNameOf(compositor)
+	isHypr := activeName == "hyprland"
+	isNiri := activeName == "niri"
+	isMango := activeName == "mango"
 
 	if !isHypr && hyprlandTarget != "" {
 		resolved := ResolveTargetPath(hyprlandTarget, configDir)

@@ -2,9 +2,6 @@ package config
 
 import (
 	"axctl/pkg/ipc"
-	"axctl/pkg/ipc/hyprland"
-	"axctl/pkg/ipc/mango"
-	"axctl/pkg/ipc/niri"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,20 +16,19 @@ const kdlBanner = "// ▄    ▄▄▄  ▄▄ ▄▄  ▄▄▄▄ ▄▄▄▄
 
 // bannerFor returns the ASCII banner in the comment syntax of the target
 // config language: hyprlang and mango use '#', KDL only accepts '//'.
-func bannerFor(gen ipc.ConfigGenerator) string {
-	switch gen.(type) {
-	case *niri.Generator:
+func bannerFor(gen ipc.ConfigGenerator, backendName string) string {
+	if backendName == "niri" {
 		return kdlBanner
-	default:
-		return confBanner
 	}
+	return confBanner
 }
 
 type ConfigHandler struct {
-	compositor ipc.Compositor
-	generator  ipc.ConfigGenerator
-	luaGen     ipc.LuaConfigGenerator
-	paths      ConfigPaths
+	compositor  ipc.Compositor
+	generator   ipc.ConfigGenerator
+	luaGen      ipc.LuaConfigGenerator
+	paths       ConfigPaths
+	backendName string
 }
 
 func NewConfigHandler(c ipc.Compositor) *ConfigHandler {
@@ -42,16 +38,8 @@ func NewConfigHandler(c ipc.Compositor) *ConfigHandler {
 func NewConfigHandlerWithOutput(c ipc.Compositor, primaryPath, altPath string) *ConfigHandler {
 	var gen ipc.ConfigGenerator
 	var lg ipc.LuaConfigGenerator
-	switch c.(type) {
-	case *hyprland.Hyprland:
-		gen = &hyprland.Generator{}
-		lg = &hyprland.LuaGenerator{}
-	case *niri.Niri:
-		gen = &niri.Generator{}
-	case *mango.Mango:
-		gen = &mango.Generator{}
-	default:
-		gen = nil
+	if d, ok := c.(ipc.BackendDescriptor); ok {
+		gen, lg = d.ConfigGenerators()
 	}
 
 	paths := PathsForCompositor(c)
@@ -59,7 +47,7 @@ func NewConfigHandlerWithOutput(c ipc.Compositor, primaryPath, altPath string) *
 		paths = NewConfigPaths(primaryPath, altPath)
 	}
 
-	return &ConfigHandler{compositor: c, generator: gen, luaGen: lg, paths: paths}
+	return &ConfigHandler{compositor: c, generator: gen, luaGen: lg, paths: paths, backendName: ipc.BackendNameOf(c)}
 }
 
 func (h *ConfigHandler) OutputPath() string { return h.paths.Primary() }
@@ -75,7 +63,7 @@ func (h *ConfigHandler) ApplyConfig(payload ipc.ConfigUniversal) error {
 	layerStr := h.generator.GenerateLayerRules(payload.LayerRules)
 
 	var fullConfig strings.Builder
-	fullConfig.WriteString(bannerFor(h.generator))
+	fullConfig.WriteString(bannerFor(h.generator, h.backendName))
 	fullConfig.WriteString(startupStr)
 	if startupStr != "" {
 		fullConfig.WriteString("\n")

@@ -5,9 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"axctl/pkg/ipc/hyprland"
-	"axctl/pkg/ipc/mango"
-	"axctl/pkg/ipc/niri"
+	"axctl/pkg/ipc"
 )
 
 type ConfigPaths struct {
@@ -51,17 +49,17 @@ func DefaultOutputPath() string {
 
 func PathsForCompositor(c interface{}) ConfigPaths {
 	dir := xdgConfigDir()
-	switch c.(type) {
-	case *hyprland.Hyprland:
+	switch ipc.BackendNameOf(c) {
+	case "hyprland":
 		return ConfigPaths{
 			primary: filepath.Join(dir, "hypr", "axctl.generated.conf"),
 			alt:     filepath.Join(dir, "hypr", "axctl.generated.lua"),
 		}
-	case *niri.Niri:
+	case "niri":
 		return ConfigPaths{
 			primary: filepath.Join(dir, "niri", "axctl.generated.kdl"),
 		}
-	case *mango.Mango:
+	case "mango":
 		return ConfigPaths{
 			primary: filepath.Join(dir, "mango", "axctl.generated.conf"),
 		}
@@ -102,19 +100,20 @@ func ResolveTargetPath(target, configDir string) string {
 // only supply the targets they declared.
 func PathsForCompositorWithTarget(c interface{}, hyprlandTarget, niriTarget, mangoTarget, configDir string) ConfigPaths {
 	var override string
-	switch c.(type) {
-	case *hyprland.Hyprland:
+	name := ipc.BackendNameOf(c)
+	switch name {
+	case "hyprland":
 		override = hyprlandTarget
-	case *niri.Niri:
+	case "niri":
 		override = niriTarget
-	case *mango.Mango:
+	case "mango":
 		override = mangoTarget
 	}
 	if override == "" {
 		return PathsForCompositor(c)
 	}
 	resolved := ResolveTargetPath(override, configDir)
-	if _, ok := c.(*hyprland.Hyprland); ok {
+	if name == "hyprland" {
 		return splitHyprlandPath(resolved)
 	}
 	return ConfigPaths{primary: resolved}
