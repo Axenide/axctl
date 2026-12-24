@@ -1,7 +1,10 @@
 # Backends and differences
 
-All methods are routed through `pkg/ipc.Compositor`, but compositors do not
-have identical capabilities. The error `feature not supported on this
+All methods are routed through the capability interfaces in `pkg/ipc`
+(assembled per backend into an `ipc.Bundle`), but compositors do not
+have identical capabilities. `System.GetCapabilities` reports the
+behavioral differences (`layout_introspection`, `layout_set_supported`,
+`blind_state_toggles`, `live_config_get`). The error `feature not supported on this
 compositor` is an expected response for an operation without a native
 equivalent.
 
