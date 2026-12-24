@@ -811,3 +811,12 @@ compatibilidad con clientes concretos. Guía de migración para clientes
 Verificación: suite completa en verde y `go vet` limpio en cada commit;
 artefacto aislado correcto. La verificación en vivo de esta etapa queda
 pendiente de sesión real (niri/Mango/Hyprland) por el maintainer.
+
+> Nota de verificación (etapa 2): una pasada completa lanzada con
+> `dbus-run-session -- go test ./...` quedó en segundo plano por timeout
+> de la herramienta y concluyó en timeout de 600 s en `pkg/ipc/mock`
+> mientras otras verificaciones seguían en primer plano. Reproducido en
+> aislado (`pkg/ipc/mock` ok en 0,003 s) y en suite completa en primer
+> plano (20 paquetes ok, exit 0): artefacto de la ejecución en segundo
+> plano bajo contención, no un fallo del código. No repetir pasadas de
+> suite en segundo plano mientras se trabaja en paralelo.
