@@ -734,10 +734,10 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/opencode/axctl .
 go list: pkg/config -> solo pkg/ipc (axctl) · sin ciclos
 ```
 
-Artefacto aislado y tests live de Mango: ver §7.3 (los cambios de
-adaptadores son moves + descriptor/capabilities aditivos cubiertos por
-tests unitarios de cada backend; los live tests siguen siendo opt-in de
-sesión real).
+Artefacto aislado: ver §7.3. Tests live: el maintainer verificó en
+sesión real **Niri y Mango funcionando** tras el refactor (compatibilidad
+confirmada en ambos backends); Hyprland queda cubierto por la suite
+unitaria de su adaptador.
 
 > Nota de verificación (cierre): al encadenar dos suites completas
 > consecutivas se observó un fallo único de `pkg/ipc/wayland/clipboard`;
