@@ -412,8 +412,8 @@ func TestListMonitors057SpecialWorkspaceVisible(t *testing.T) {
 	if got := monitors[0].Metadata["visible_workspace"]; got != "special:magic" {
 		t.Fatalf("visible_workspace = %v, want special:magic", got)
 	}
-	if got := monitors[0].Metadata["active_workspace"]; got != "3" {
-		t.Fatalf("active_workspace = %v, want 3", got)
+	if got := monitors[0].ActiveWorkspaceID; got != "3" {
+		t.Fatalf("ActiveWorkspaceID = %v, want 3", got)
 	}
 }
 

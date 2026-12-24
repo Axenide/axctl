@@ -56,10 +56,6 @@ func (c *StateCache) UpdateWindowWorkspace(id, workspaceID, monitorID string) {
 			c.windows[i].WorkspaceID = workspaceID
 			if monitorID != "" {
 				c.windows[i].MonitorID = monitorID
-				if c.windows[i].Metadata == nil {
-					c.windows[i].Metadata = make(map[string]interface{})
-				}
-				c.windows[i].Metadata["monitor_id"] = monitorID
 			}
 			break
 		}

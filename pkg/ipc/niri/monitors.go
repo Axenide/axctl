@@ -59,7 +59,6 @@ func (n *Niri) ListMonitors() ([]ipc.Monitor, error) {
 		}
 		if id, ok := activeWorkspaceByOutput[name]; ok {
 			m.ActiveWorkspaceID = id
-			m.Metadata["active_workspace"] = id
 		}
 		m.Metadata["make"] = o.Make
 		m.Metadata["model"] = o.Model
@@ -82,8 +81,6 @@ func (n *Niri) ListMonitors() ([]ipc.Monitor, error) {
 			m.Scale = o.Logical.Scale
 			m.X = int(o.Logical.X)
 			m.Y = int(o.Logical.Y)
-			m.Metadata["x"] = o.Logical.X
-			m.Metadata["y"] = o.Logical.Y
 			m.Metadata["transform"] = niriTransformToInt(o.Logical.Transform)
 		}
 		if o.CurrentMode != nil && int(*o.CurrentMode) < len(o.Modes) {

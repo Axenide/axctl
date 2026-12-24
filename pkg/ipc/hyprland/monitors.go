@@ -67,10 +67,7 @@ func (h *Hyprland) ListMonitors() ([]ipc.Monitor, error) {
 			ActiveWorkspaceID: activeID,
 			IsFocused:         m.Focused,
 			Metadata: map[string]interface{}{
-				"active_workspace":  activeID,
 				"visible_workspace": visibleID,
-				"x":                 m.X,
-				"y":                 m.Y,
 				"transform":         m.Transform,
 			},
 		}

@@ -85,13 +85,13 @@ func TestEventResolvedWindowIDFromIntPayloadAndWindow(t *testing.T) {
 
 func TestWindowTypedFieldsJSON(t *testing.T) {
 	w := Window{ID: "1", MonitorID: "DP-1", PID: 42, IsUrgent: true, X: 10, Y: 20, Width: 800, Height: 600,
-		Metadata: map[string]interface{}{"monitor_id": "DP-1"}}
+		Metadata: map[string]interface{}{"pinned": true}}
 	b, err := json.Marshal(w)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(b)
-	for _, want := range []string{`"monitor_id":"DP-1"`, `"pid":42`, `"is_urgent":true`, `"width":800`, `"metadata":{"monitor_id":"DP-1"}`} {
+	for _, want := range []string{`"monitor_id":"DP-1"`, `"pid":42`, `"is_urgent":true`, `"width":800`, `"metadata":{"pinned":true}`} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing %s in %s", want, s)
 		}

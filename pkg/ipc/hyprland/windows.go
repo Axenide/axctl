@@ -62,12 +62,7 @@ func (h *Hyprland) ListWindows() ([]ipc.Window, error) {
 			Width:        c.Size[0],
 			Height:       c.Size[1],
 			Metadata: map[string]interface{}{
-				"monitor_id": fmt.Sprintf("%d", c.Monitor),
-				"pinned":     c.Pinned,
-				"x":          c.At[0],
-				"y":          c.At[1],
-				"width":      c.Size[0],
-				"height":     c.Size[1],
+				"pinned": c.Pinned,
 			},
 		}
 	}

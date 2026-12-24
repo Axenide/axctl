@@ -126,8 +126,8 @@ func TestListWindowsMapsMangoClientFields(t *testing.T) {
 	if w.ID != "7" || w.WorkspaceID != "DP-1:1" || !w.IsFloating || !w.IsFullscreen || !w.IsFocused {
 		t.Fatalf("window normalization = %+v", w)
 	}
-	if w.Metadata["monitor_id"] != "DP-1" || w.Metadata["pid"] != 72 {
-		t.Fatalf("metadata = %+v", w.Metadata)
+	if w.MonitorID != "DP-1" || w.PID != 72 {
+		t.Fatalf("typed fields = monitor=%q pid=%d metadata=%+v", w.MonitorID, w.PID, w.Metadata)
 	}
 	if tags, ok := w.Metadata["tags"].([]int); !ok || len(tags) != 2 || tags[1] != 3 {
 		t.Fatalf("tags metadata = %#v", w.Metadata["tags"])

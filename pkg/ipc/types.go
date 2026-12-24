@@ -21,9 +21,9 @@ type Window struct {
 	IsFloating   bool   `json:"is_floating"`
 	IsFullscreen bool   `json:"is_fullscreen"`
 	IsHidden     bool   `json:"is_hidden"`
-	// Metadata is the backend-specific extension bag. Universal fields
-	// above are also mirrored here during the migration for existing
-	// subscribers that read metadata.*
+	// Metadata is the backend-specific extension bag for data with no
+	// universal typed field. Universal fields above are canonical and are
+	// not duplicated here.
 	Metadata map[string]interface{} `json:"metadata,omitempty"`
 }
 

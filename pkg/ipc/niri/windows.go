@@ -48,18 +48,6 @@ func (n *Niri) ListWindows() ([]ipc.Window, error) {
 			monitorID = wsOutputMap[wsID]
 		}
 
-		metadata := map[string]interface{}{
-			"monitor_id": monitorID,
-			"is_urgent":  w.IsUrgent,
-			"pid":        w.PID,
-		}
-		// niri reports window size via layout.window_size [w, h] in logical
-		// pixels. There is no absolute position, so x/y stay unset.
-		if w.Layout != nil && w.Layout.WindowSize != nil {
-			metadata["width"] = w.Layout.WindowSize[0]
-			metadata["height"] = w.Layout.WindowSize[1]
-		}
-
 		pid := 0
 		if w.PID != nil {
 			pid = int(*w.PID)
@@ -82,7 +70,6 @@ func (n *Niri) ListWindows() ([]ipc.Window, error) {
 			IsFloating:   w.IsFloating,
 			IsFullscreen: niriWindowIsFullscreen(w, wsOutputMap, sizes),
 			IsHidden:     false,
-			Metadata:     metadata,
 		})
 	}
 	return windows, nil

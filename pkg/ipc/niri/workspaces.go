@@ -41,10 +41,9 @@ func (n *Niri) ListWorkspaces() ([]ipc.Workspace, error) {
 			IsActive:       w.IsActive,
 			IsEmpty:        false,
 			Metadata: map[string]interface{}{
-				"focused":          w.IsFocused,
-				"index":            w.Idx,
-				"active_window_id": activeWindowID,
-				"is_urgent":        w.IsUrgent,
+				"focused":   w.IsFocused,
+				"index":     w.Idx,
+				"is_urgent": w.IsUrgent,
 			},
 		}
 	}

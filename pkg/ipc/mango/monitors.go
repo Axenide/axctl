@@ -32,8 +32,6 @@ func (m *Mango) ListMonitors() ([]ipc.Monitor, error) {
 			Y:             mm.Y,
 			IsFocused:     mm.Active.value(),
 			Metadata: map[string]interface{}{
-				"x":             mm.X,
-				"y":             mm.Y,
 				"index":         mm.Index,
 				"active":        mm.Active.value(),
 				"layout_index":  mm.LayoutIndex,

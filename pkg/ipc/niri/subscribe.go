@@ -129,15 +129,6 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 		// would have. Without the workspace id the QML side filters
 		// the window out until the next full refresh.
 		wsOutput := n.eventWorkspaceOutputMap()
-		metadata := map[string]interface{}{
-			"monitor_id": wsOutput[wsID],
-			"is_urgent":  d.Window.IsUrgent,
-			"pid":        d.Window.PID,
-		}
-		if d.Window.Layout != nil && d.Window.Layout.WindowSize != nil {
-			metadata["width"] = d.Window.Layout.WindowSize[0]
-			metadata["height"] = d.Window.Layout.WindowSize[1]
-		}
 		pid := 0
 		if d.Window.PID != nil {
 			pid = int(*d.Window.PID)
@@ -160,7 +151,6 @@ func (n *Niri) handleEvent(name string, data json.RawMessage, event *ipc.Event) 
 			IsFloating:   d.Window.IsFloating,
 			IsFullscreen: niriWindowIsFullscreen(d.Window, wsOutput, n.eventOutputSizes()),
 			IsHidden:     false,
-			Metadata:     metadata,
 		}
 		if d.Window.IsFocused {
 			event.Payload["address"] = event.Window.ID

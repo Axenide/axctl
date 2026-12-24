@@ -231,8 +231,8 @@ func TestListWindowsParsing(t *testing.T) {
 	if !w.IsFocused || w.IsFloating || w.IsFullscreen {
 		t.Fatalf("flags wrong: focused=%v floating=%v fullscreen=%v", w.IsFocused, w.IsFloating, w.IsFullscreen)
 	}
-	if w.Metadata["monitor_id"] != "DP-1" {
-		t.Fatalf("monitor_id = %v, want DP-1", w.Metadata["monitor_id"])
+	if w.MonitorID != "DP-1" {
+		t.Fatalf("MonitorID = %v, want DP-1", w.MonitorID)
 	}
 }
 
@@ -295,8 +295,8 @@ func TestListWorkspacesParsing(t *testing.T) {
 	if ws.ID != "5" || ws.Name != "code" || ws.MonitorID != "DP-1" {
 		t.Fatalf("workspace identity wrong: %+v", ws)
 	}
-	if v, _ := ws.Metadata["active_window_id"].(string); v != "42" {
-		t.Fatalf("active_window_id = %v, want 42", ws.Metadata["active_window_id"])
+	if ws.ActiveWindowID != "42" {
+		t.Fatalf("ActiveWindowID = %v, want 42", ws.ActiveWindowID)
 	}
 }
 
@@ -722,8 +722,8 @@ func TestWindowOpenedOrChangedEnrichment(t *testing.T) {
 	if w == nil || w.ID != "9" || w.WorkspaceID != "23" {
 		t.Fatalf("window = %+v, want id=9 workspace=23", w)
 	}
-	if w.Metadata["monitor_id"] != "DP-1" {
-		t.Fatalf("monitor_id = %v, want DP-1", w.Metadata["monitor_id"])
+	if w.MonitorID != "DP-1" {
+		t.Fatalf("MonitorID = %v, want DP-1", w.MonitorID)
 	}
 	if !w.IsFullscreen {
 		t.Fatal("window matching output size must be flagged fullscreen")
@@ -1192,12 +1192,11 @@ func TestListWindowsSizeMetadata(t *testing.T) {
 	if len(windows) != 1 {
 		t.Fatalf("windows = %d, want 1", len(windows))
 	}
-	md := windows[0].Metadata
-	if md["width"] != 1280 || md["height"] != 720 {
-		t.Fatalf("size metadata = %v/%v, want 1280/720", md["width"], md["height"])
+	if windows[0].Width != 1280 || windows[0].Height != 720 {
+		t.Fatalf("size = %v/%v, want 1280/720", windows[0].Width, windows[0].Height)
 	}
-	if md["monitor_id"] != "" {
-		t.Fatalf("monitor_id = %v, want empty (no workspaces)", md["monitor_id"])
+	if windows[0].MonitorID != "" {
+		t.Fatalf("MonitorID = %v, want empty (no workspaces)", windows[0].MonitorID)
 	}
 }
 
@@ -1259,15 +1258,15 @@ func TestListMonitorsFocusAndActiveWorkspace(t *testing.T) {
 	if !dp.IsFocused {
 		t.Fatal("DP-1 should be focused (derived from focused workspace)")
 	}
-	if dp.Metadata["active_workspace"] != "1" {
-		t.Fatalf("DP-1 active_workspace = %v, want 1", dp.Metadata["active_workspace"])
+	if dp.ActiveWorkspaceID != "1" {
+		t.Fatalf("DP-1 ActiveWorkspaceID = %v, want 1", dp.ActiveWorkspaceID)
 	}
 	hdmi := byName["HDMI-A-1"]
 	if hdmi.IsFocused {
 		t.Fatal("HDMI-A-1 should not be focused")
 	}
-	if hdmi.Metadata["active_workspace"] != "5" {
-		t.Fatalf("HDMI-A-1 active_workspace = %v, want 5", hdmi.Metadata["active_workspace"])
+	if hdmi.ActiveWorkspaceID != "5" {
+		t.Fatalf("HDMI-A-1 ActiveWorkspaceID = %v, want 5", hdmi.ActiveWorkspaceID)
 	}
 }
 

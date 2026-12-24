@@ -12,6 +12,13 @@ all backends.
   "title": "Editor",
   "app_id": "org.example.Editor",
   "workspace_id": "2",
+  "monitor_id": "DP-1",
+  "pid": 1234,
+  "is_urgent": false,
+  "x": 0,
+  "y": 0,
+  "width": 1280,
+  "height": 720,
   "is_focused": true,
   "is_floating": false,
   "is_fullscreen": false,
@@ -26,11 +33,15 @@ all backends.
 | `title` | Current title, which may be empty. |
 | `app_id` | Wayland app ID, X11 class, or another backend-specific identifier. |
 | `workspace_id` | Workspace ID axctl treats as the window's primary workspace. |
+| `monitor_id` | Monitor/output the window is on, when the backend can derive it. Omitempty: absent when unknown. |
+| `pid` | Owning process ID when reported. Omitempty. |
+| `is_urgent` | Urgency flag when reported. Omitempty. |
+| `x`/`y`/`width`/`height` | Geometry when reported (niri has no absolute window position, so `x`/`y` stay absent there). Omitempty. |
 | `is_focused` | Whether the window has keyboard focus. |
 | `is_floating` | Whether the window is outside the tiling layout. |
 | `is_fullscreen` | Real fullscreen state as interpreted by the backend; it is not necessarily the same as maximized or fake-fullscreen. |
 | `is_hidden` | A hidden state the backend can identify, such as minimized/scratchpad in Mango. |
-| `metadata` | Compositor-specific extensions, dimensions, monitor, flags, and other data. May be omitted. |
+| `metadata` | Compositor-specific extensions with no universal typed field. Universal data (monitor, pid, urgency, geometry) lives in the typed fields above and is **not** duplicated here. May be omitted. |
 
 Do not convert generic IDs to integers or assume `workspace_id` is globally
 unique across all backends. Preserve the strings as received.
@@ -42,6 +53,7 @@ unique across all backends. Preserve the strings as received.
   "id": "2",
   "name": "2",
   "monitor_id": "DP-1",
+  "active_window_id": "42",
   "is_active": true,
   "is_empty": false,
   "metadata": {}
@@ -71,6 +83,9 @@ monitor.
   "logical_height": 960,
   "refresh_rate": 144,
   "scale": 1.5,
+  "x": 0,
+  "y": 0,
+  "active_workspace": "2",
   "is_focused": true,
   "metadata": {}
 }
@@ -109,34 +124,33 @@ requirements of the common model.
 
 ### Hyprland
 
-- Window: `monitor_id`, `pinned`, `x`, `y`, `width`, `height`.
+- Window: `pinned`. (Monitor, geometry now typed fields.)
 - Workspace: `focused`.
-- Monitor: `active_workspace`, `visible_workspace`, `x`, `y`, `transform`.
+- Monitor: `visible_workspace`, `transform`.
 - In Hyprland 0.57 or later, a workspace ID may be the string address exposed
   by the compositor; in earlier versions it is the numeric ID converted to a
   string.
 
 ### niri
 
-- Window: `monitor_id`, `is_urgent`, `pid`; includes `width`/`height` if niri
-  communicates the layout size.
-- Workspace: `focused`, `index`, `active_window_id`, `is_urgent`.
-- Monitor: `active_workspace`, `make`, `model`, `serial`, `is_custom_mode`,
-  `vrr_supported`, `vrr_enabled`, `max_bpc`, `physical_size`, `x`, `y`,
+- Window: no remaining metadata keys (monitor, urgency, pid and layout size
+  are typed fields).
+- Workspace: `focused`, `index`, `is_urgent`.
+- Monitor: `make`, `model`, `serial`, `is_custom_mode`,
+  `vrr_supported`, `vrr_enabled`, `max_bpc`, `physical_size`,
   `transform`.
 - niri does not provide absolute window coordinates through this interface, so
   axctl does not synthesize window `x` and `y` values.
 
 ### Mango
 
-- Window: `monitor`, `monitor_id`, `is_visible`, `pid`,
-  `foreign_toplevel_id`, `tags`, `maximized`, `global`, `overlay`,
-  `fake_fullscreen`, `urgent`, `is_group`, `is_group_focus`, `scratchpad`,
-  `named_scratchpad`, `xwayland`, `x`, `y`, `width`, `height`, and
-  `scroller_proportion`.
+- Window: `is_visible`, `foreign_toplevel_id`, `tags`, `maximized`, `global`,
+  `overlay`, `fake_fullscreen`, `is_group`, `is_group_focus`, `scratchpad`,
+  `named_scratchpad`, `xwayland`, and `scroller_proportion`. (Monitor, pid,
+  urgency and geometry are typed fields now.)
 - Workspace: `index`, `urgent`, `focused`, `layout`, `layout_symbol`; tag 0
   has `special: true`.
-- Monitor: `x`, `y`, `index`, `active`, `layout_index`, `layout_symbol`,
+- Monitor: `index`, `active`, `layout_index`, `layout_symbol`,
   `overview_open`, `active_tags`, `is_hdr`, `is_vrr`.
 - A window may belong to multiple tags. The common `workspace_id` corresponds
   to the primary tag selected by axctl; `metadata.tags` preserves the complete
