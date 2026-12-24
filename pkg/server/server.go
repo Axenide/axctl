@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"axctl/pkg/applications"
+	"axctl/pkg/config"
 	"axctl/pkg/icons"
 	"axctl/pkg/ipc"
 	"axctl/pkg/ipc/hyprland"
@@ -303,7 +304,7 @@ func (s *Server) applyGeneratedConfig(mutate func(state *ConfigState) (ipc.Confi
 	if err != nil {
 		return err
 	}
-	if err := NewConfigHandler(s.compositor).ApplyConfig(payload); err != nil {
+	if err := config.NewConfigHandler(s.compositor).ApplyConfig(payload); err != nil {
 		return err
 	}
 	s.syncKeyMonitor()
@@ -965,7 +966,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 			// Config.Apply is invoked via JSON-RPC and does not carry a
 			// [target] section, so fall back to the compositor's default
 			// output paths.
-			handler := NewConfigHandler(s.compositor)
+			handler := config.NewConfigHandler(s.compositor)
 			err = handler.ApplyConfig(payload)
 			if err == nil {
 				s.cfgState.Seed(payload)

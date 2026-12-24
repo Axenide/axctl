@@ -10,7 +10,6 @@ import (
 	"axctl/pkg/ipc/hyprland"
 	"axctl/pkg/ipc/mango"
 	"axctl/pkg/ipc/niri"
-	"axctl/pkg/server"
 )
 
 // ApplyConfig generates the static configuration files for every compositor
@@ -32,9 +31,9 @@ func ApplyConfig(cfg *TOMLConfig, compositor ipc.Compositor, configDir string) e
 		niriTarget = cfg.Target.Niri
 		mangoTarget = cfg.Target.Mango
 	}
-	paths := server.PathsForCompositorWithTarget(compositor, hyprlandTarget, niriTarget, mangoTarget, configDir)
+	paths := PathsForCompositorWithTarget(compositor, hyprlandTarget, niriTarget, mangoTarget, configDir)
 
-	handler := server.NewConfigHandlerWithOutput(compositor, paths.Primary(), paths.Alt())
+	handler := NewConfigHandlerWithOutput(compositor, paths.Primary(), paths.Alt())
 	if err := handler.ApplyConfig(ipcCfg); err != nil {
 		return fmt.Errorf("failed to apply config: %w", err)
 	}
@@ -52,8 +51,9 @@ func ApplyConfig(cfg *TOMLConfig, compositor ipc.Compositor, configDir string) e
 	_, isMango := compositor.(*mango.Mango)
 
 	if !isHypr && hyprlandTarget != "" {
-		resolved := server.ResolveTargetPath(hyprlandTarget, configDir)
-		primary, alt := splitHyprlandTarget(resolved)
+		resolved := ResolveTargetPath(hyprlandTarget, configDir)
+		split := splitHyprlandPath(resolved)
+		primary, alt := split.Primary(), split.Alt()
 		hyprGen := hyprland.NewGenerator()
 		if err := writeConfig(hyprGen, primary, ipcCfg); err != nil {
 			return err
@@ -80,12 +80,12 @@ func ApplyConfig(cfg *TOMLConfig, compositor ipc.Compositor, configDir string) e
 		fmt.Printf("Lua config written to: %s\n", alt)
 	}
 	if !isNiri && niriTarget != "" {
-		if err := writeConfig(niri.NewGenerator(), server.ResolveTargetPath(niriTarget, configDir), ipcCfg); err != nil {
+		if err := writeConfig(niri.NewGenerator(), ResolveTargetPath(niriTarget, configDir), ipcCfg); err != nil {
 			return err
 		}
 	}
 	if !isMango && mangoTarget != "" {
-		if err := writeConfig(mango.NewGenerator(), server.ResolveTargetPath(mangoTarget, configDir), ipcCfg); err != nil {
+		if err := writeConfig(mango.NewGenerator(), ResolveTargetPath(mangoTarget, configDir), ipcCfg); err != nil {
 			return err
 		}
 	}
@@ -129,17 +129,4 @@ func writeConfig(gen ipc.ConfigGenerator, path string, payload ipc.ConfigUnivers
 	}
 	fmt.Printf("Config written to: %s\n", path)
 	return nil
-}
-
-// splitHyprlandTarget mirrors server.splitHyprlandPath's rules so the
-// headless pass infers .conf and .lua siblings from a single user target.
-func splitHyprlandTarget(resolved string) (string, string) {
-	switch {
-	case strings.HasSuffix(resolved, ".lua"):
-		return strings.TrimSuffix(resolved, ".lua") + ".conf", resolved
-	case strings.HasSuffix(resolved, ".conf"):
-		return resolved, strings.TrimSuffix(resolved, ".conf") + ".lua"
-	default:
-		return resolved + ".conf", resolved + ".lua"
-	}
 }

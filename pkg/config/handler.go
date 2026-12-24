@@ -1,4 +1,4 @@
-package server
+package config
 
 import (
 	"axctl/pkg/ipc"
@@ -32,7 +32,7 @@ type ConfigHandler struct {
 	compositor ipc.Compositor
 	generator  ipc.ConfigGenerator
 	luaGen     ipc.LuaConfigGenerator
-	paths      configPaths
+	paths      ConfigPaths
 }
 
 func NewConfigHandler(c ipc.Compositor) *ConfigHandler {
@@ -56,13 +56,13 @@ func NewConfigHandlerWithOutput(c ipc.Compositor, primaryPath, altPath string) *
 
 	paths := PathsForCompositor(c)
 	if primaryPath != "" || altPath != "" {
-		paths = configPaths{primary: primaryPath, alt: altPath}
+		paths = NewConfigPaths(primaryPath, altPath)
 	}
 
 	return &ConfigHandler{compositor: c, generator: gen, luaGen: lg, paths: paths}
 }
 
-func (h *ConfigHandler) OutputPath() string { return h.paths.primary }
+func (h *ConfigHandler) OutputPath() string { return h.paths.Primary() }
 
 func (h *ConfigHandler) ApplyConfig(payload ipc.ConfigUniversal) error {
 	if h.generator == nil {
@@ -88,7 +88,7 @@ func (h *ConfigHandler) ApplyConfig(payload ipc.ConfigUniversal) error {
 	fullConfig.WriteString("\n")
 	fullConfig.WriteString(layerStr)
 
-	configPath := h.paths.primary
+	configPath := h.paths.Primary()
 	if configPath == "" {
 		configPath = DefaultOutputPath()
 	}
@@ -103,7 +103,7 @@ func (h *ConfigHandler) ApplyConfig(payload ipc.ConfigUniversal) error {
 	}
 	fmt.Printf("Config written to: %s\n", configPath)
 
-	if h.luaGen != nil && h.paths.alt != "" {
+	if h.luaGen != nil && h.paths.Alt() != "" {
 		luaStartup := h.luaGen.GenerateStartupLua(payload.Exec, payload.ExecOnce)
 		luaApp := h.luaGen.GenerateAppearanceLua(payload.Appearance)
 		luaBinds := h.luaGen.GenerateKeybindsLua(payload.Keybinds)
@@ -125,7 +125,7 @@ func (h *ConfigHandler) ApplyConfig(payload ipc.ConfigUniversal) error {
 		luaConfig.WriteString("\n")
 		luaConfig.WriteString(luaLayers)
 
-		luaPath := h.paths.alt
+		luaPath := h.paths.Alt()
 		if err := os.WriteFile(luaPath, []byte(luaConfig.String()), 0644); err != nil {
 			return fmt.Errorf("failed to write Lua config to %s: %w", luaPath, err)
 		}

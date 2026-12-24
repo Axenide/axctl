@@ -1,4 +1,4 @@
-package server
+package config
 
 import (
 	"os"
@@ -10,13 +10,13 @@ import (
 	"axctl/pkg/ipc/niri"
 )
 
-type configPaths struct {
+type ConfigPaths struct {
 	primary string
 	alt     string
 }
 
-func (p configPaths) Primary() string { return p.primary }
-func (p configPaths) Alt() string     { return p.alt }
+func (p ConfigPaths) Primary() string { return p.primary }
+func (p ConfigPaths) Alt() string     { return p.alt }
 
 func xdgConfigDir() string {
 	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
@@ -36,28 +36,33 @@ func legacyHyprlandPath() string {
 	return filepath.Join(home, ".local", "share", "ambxst", "hyprland.conf")
 }
 
-func pathsFor(primary string) configPaths {
-	return configPaths{primary: primary}
+func pathsFor(primary string) ConfigPaths {
+	return ConfigPaths{primary: primary}
+}
+
+// NewConfigPaths builds ConfigPaths from explicit output locations.
+func NewConfigPaths(primary, alt string) ConfigPaths {
+	return ConfigPaths{primary: primary, alt: alt}
 }
 
 func DefaultOutputPath() string {
 	return legacyHyprlandPath()
 }
 
-func PathsForCompositor(c interface{}) configPaths {
+func PathsForCompositor(c interface{}) ConfigPaths {
 	dir := xdgConfigDir()
 	switch c.(type) {
 	case *hyprland.Hyprland:
-		return configPaths{
+		return ConfigPaths{
 			primary: filepath.Join(dir, "hypr", "axctl.generated.conf"),
 			alt:     filepath.Join(dir, "hypr", "axctl.generated.lua"),
 		}
 	case *niri.Niri:
-		return configPaths{
+		return ConfigPaths{
 			primary: filepath.Join(dir, "niri", "axctl.generated.kdl"),
 		}
 	case *mango.Mango:
-		return configPaths{
+		return ConfigPaths{
 			primary: filepath.Join(dir, "mango", "axctl.generated.conf"),
 		}
 	default:
@@ -93,9 +98,9 @@ func ResolveTargetPath(target, configDir string) string {
 // configDir is the directory of the TOML file that declared the [target]
 // section, used to resolve relative target paths.
 //
-// The three target strings are passed as separate arguments to avoid an
-// import cycle with the config package, which already imports server.
-func PathsForCompositorWithTarget(c interface{}, hyprlandTarget, niriTarget, mangoTarget, configDir string) configPaths {
+// The three target strings are passed as separate arguments so callers
+// only supply the targets they declared.
+func PathsForCompositorWithTarget(c interface{}, hyprlandTarget, niriTarget, mangoTarget, configDir string) ConfigPaths {
 	var override string
 	switch c.(type) {
 	case *hyprland.Hyprland:
@@ -112,27 +117,27 @@ func PathsForCompositorWithTarget(c interface{}, hyprlandTarget, niriTarget, man
 	if _, ok := c.(*hyprland.Hyprland); ok {
 		return splitHyprlandPath(resolved)
 	}
-	return configPaths{primary: resolved}
+	return ConfigPaths{primary: resolved}
 }
 
 // splitHyprlandPath maps a single user-supplied hyprland target to both
 // the .conf and .lua output paths. The format is inferred from the
 // extension; if the user gave no extension, ".conf" and ".lua" are
 // appended to produce sibling files.
-func splitHyprlandPath(resolved string) configPaths {
+func splitHyprlandPath(resolved string) ConfigPaths {
 	switch {
 	case strings.HasSuffix(resolved, ".lua"):
-		return configPaths{
+		return ConfigPaths{
 			primary: strings.TrimSuffix(resolved, ".lua") + ".conf",
 			alt:     resolved,
 		}
 	case strings.HasSuffix(resolved, ".conf"):
-		return configPaths{
+		return ConfigPaths{
 			primary: resolved,
 			alt:     strings.TrimSuffix(resolved, ".conf") + ".lua",
 		}
 	default:
-		return configPaths{
+		return ConfigPaths{
 			primary: resolved + ".conf",
 			alt:     resolved + ".lua",
 		}
