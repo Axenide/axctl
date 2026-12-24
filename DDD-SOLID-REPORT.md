@@ -820,3 +820,41 @@ pendiente de sesión real (niri/Mango/Hyprland) por el maintainer.
 > plano (20 paquetes ok, exit 0): artefacto de la ejecución en segundo
 > plano bajo contención, no un fallo del código. No repetir pasadas de
 > suite en segundo plano mientras se trabaja en paralelo.
+
+---
+
+## 11. Revisión con la skill `ax-quitecture` (sobre `solid-pure`)
+
+Método de la skill: trazar comportamientos completos (éxito, rechazo y
+segundo camino que contradice), buscar bypasses del invariante y dejar
+fitness functions ejecutables. Invariante trazado:
+
+> **La caché de config (y la proyección keymon) solo refleja mutaciones
+> que el compositor/fichero aceptó; una mutación rechazada no cambia
+> nada observable.**
+
+Hallazgos y correcciones (cada uno con test rojo→verde donde aplica):
+
+| # | Hallazgo | Corrección |
+|---|---|---|
+| 1 | `Config.KeybindsBatch` (Hyprland) fusionaba la caché y resincronizaba keymon **aunque** `BatchKeybinds` fallara | Fusionar solo tras éxito (`b7e8dc1`) + test de invariante |
+| 2 | `Config.BindKey`/`UnbindKey` modifier-self confirmaban la caché **antes** de la llamada al compositor | Plan → llamada → commit solo si éxito (`b7e8dc1`) + tests |
+| 3 | Dos mutaciones de config concurrentes podían entrelazar plan→write→commit (fichero y caché divergen) | `applyMu` serializa toda la aplicación de config; test determinista con `BatchKeybinds` bloqueante (`a21aed7`) |
+| 4 | `StateCache.Get*` devolvía el slice interno (aliasing: el llamador podía mutar la caché y los lectores asíncronos competían con escritores) | Copias en `Get*`/`Set*` + test de ownership (`eda23f6`). Los mapas `Metadata` siguen compartidos por construcción (los adaptadores crean mapas nuevos por respuesta) |
+| 5 | Sin red de seguridad arquitectónica: nada impedía reintroducir imports prohibidos | Fitness function `arch_test.go`: reglas de dependencia sobre el grafo real + grafo sintético violante que el checker sí caza + ejemplos de contrato «ErrNotSupported honesto» por backend (`a21aed7`) |
+
+Rutas directas al `Commit` que quedan, deliberadas: `mergeKeybindsPayload`
+(solo tras éxito, camino 1) y `Seed` (aplicación completa externa
+[TOML/RPC `Config.Apply`], que es la fuente autoritativa, no un bypass).
+
+Verificación de la revisión:
+
+```
+go test -race ./pkg/ipc/ ./pkg/server/ -count=1   → ok (sin carreras)
+go test . -run 'TestArchitecture|TestArchViolations|TestAdaptersReport' → ok
+dbus-run-session -- go test -count=1 ./...        → 20 paquetes ok
+```
+
+Sin hallazgos abiertos nuevos tras esta pasada: dependencia y bounds
+verificados por la fitness function; invariante de config verificado por
+tests de rechazo; ownership de caché verificado por test de copias.
