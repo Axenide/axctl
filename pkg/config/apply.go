@@ -7,10 +7,13 @@ import (
 	"strings"
 
 	"axctl/pkg/ipc"
-	"axctl/pkg/ipc/hyprland"
-	"axctl/pkg/ipc/mango"
-	"axctl/pkg/ipc/niri"
 )
+
+// RendererRegistry maps backend names ("hyprland", "niri", "mango") to
+// descriptors used for the headless rendering pass. The composition root
+// builds it from adapter instances; pkg/config itself never imports a
+// concrete adapter.
+type RendererRegistry map[string]ipc.BackendDescriptor
 
 // ApplyConfig generates the static configuration files for every compositor
 // whose [target] is declared in the TOML. The active compositor is written
@@ -22,6 +25,14 @@ import (
 // configuration. It is used to resolve relative paths declared in the
 // [target] section.
 func ApplyConfig(cfg *TOMLConfig, compositor ipc.Compositor, configDir string) error {
+	return ApplyConfigWithRenderers(cfg, compositor, configDir, nil)
+}
+
+// ApplyConfigWithRenderers is ApplyConfig with an explicit renderer registry
+// for the headless pass. A nil registry (or a missing entry) skips rendering
+// that inactive backend; the active compositor is always written through its
+// live handler.
+func ApplyConfigWithRenderers(cfg *TOMLConfig, compositor ipc.Compositor, configDir string, renderers RendererRegistry) error {
 	fmt.Printf("[axctl-config] Generating static config file\n")
 	ipcCfg := cfg.ToIPCConfig()
 
@@ -47,46 +58,54 @@ func ApplyConfig(cfg *TOMLConfig, compositor ipc.Compositor, configDir string) e
 	// declared. Only the file write — no reload, since the compositor
 	// isn't running.
 	activeName := ipc.BackendNameOf(compositor)
-	isHypr := activeName == "hyprland"
-	isNiri := activeName == "niri"
-	isMango := activeName == "mango"
 
-	if !isHypr && hyprlandTarget != "" {
+	if activeName != "hyprland" && hyprlandTarget != "" {
+		desc := renderers["hyprland"]
+		if desc == nil {
+			return fmt.Errorf("no renderer registered for hyprland")
+		}
 		resolved := ResolveTargetPath(hyprlandTarget, configDir)
 		split := splitHyprlandPath(resolved)
 		primary, alt := split.Primary(), split.Alt()
-		hyprGen := hyprland.NewGenerator()
+		hyprGen, luaGen := desc.ConfigGenerators()
 		if err := writeConfig(hyprGen, primary, ipcCfg); err != nil {
 			return err
 		}
 		// Hyprland has a Lua side too — render it with the Lua generator.
 		// Doing it headlessly keeps the .lua ready without touching Hyprland.
 		var luaB strings.Builder
-		luaGen := hyprland.NewLuaGenerator()
-		luaStartup := luaGen.GenerateStartupLua(ipcCfg.Exec, ipcCfg.ExecOnce)
-		if luaStartup != "" {
-			luaB.WriteString(luaStartup)
+		if luaGen != nil {
+			luaStartup := luaGen.GenerateStartupLua(ipcCfg.Exec, ipcCfg.ExecOnce)
+			if luaStartup != "" {
+				luaB.WriteString(luaStartup)
+				luaB.WriteString("\n")
+			}
+			luaB.WriteString(luaGen.GenerateAppearanceLua(ipcCfg.Appearance))
 			luaB.WriteString("\n")
-		}
-		luaB.WriteString(luaGen.GenerateAppearanceLua(ipcCfg.Appearance))
-		luaB.WriteString("\n")
-		luaB.WriteString(luaGen.GenerateKeybindsLua(ipcCfg.Keybinds))
-		luaB.WriteString("\n")
-		luaB.WriteString(luaGen.GenerateWindowRulesLua(ipcCfg.WindowRules))
-		luaB.WriteString("\n")
-		luaB.WriteString(luaGen.GenerateLayerRulesLua(ipcCfg.LayerRules))
-		if err := os.WriteFile(alt, []byte(luaB.String()), 0644); err != nil {
-			return fmt.Errorf("failed to write Lua config to %s: %w", alt, err)
-		}
-		fmt.Printf("Lua config written to: %s\n", alt)
-	}
-	if !isNiri && niriTarget != "" {
-		if err := writeConfig(niri.NewGenerator(), ResolveTargetPath(niriTarget, configDir), ipcCfg); err != nil {
-			return err
+			luaB.WriteString(luaGen.GenerateKeybindsLua(ipcCfg.Keybinds))
+			luaB.WriteString("\n")
+			luaB.WriteString(luaGen.GenerateWindowRulesLua(ipcCfg.WindowRules))
+			luaB.WriteString("\n")
+			luaB.WriteString(luaGen.GenerateLayerRulesLua(ipcCfg.LayerRules))
+			if err := os.WriteFile(alt, []byte(luaB.String()), 0644); err != nil {
+				return fmt.Errorf("failed to write Lua config to %s: %w", alt, err)
+			}
+			fmt.Printf("Lua config written to: %s\n", alt)
 		}
 	}
-	if !isMango && mangoTarget != "" {
-		if err := writeConfig(mango.NewGenerator(), ResolveTargetPath(mangoTarget, configDir), ipcCfg); err != nil {
+	for _, inactive := range []struct {
+		name   string
+		target string
+	}{{"niri", niriTarget}, {"mango", mangoTarget}} {
+		if activeName == inactive.name || inactive.target == "" {
+			continue
+		}
+		desc := renderers[inactive.name]
+		if desc == nil {
+			return fmt.Errorf("no renderer registered for %s", inactive.name)
+		}
+		gen, _ := desc.ConfigGenerators()
+		if err := writeConfig(gen, ResolveTargetPath(inactive.target, configDir), ipcCfg); err != nil {
 			return err
 		}
 	}

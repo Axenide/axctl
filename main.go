@@ -239,6 +239,11 @@ func runDaemon(customConfigPath string) {
 		fmt.Printf("Warning: could not remove stale socket %s: %v\n", socketPath, err)
 	}
 
+	renderers := config.RendererRegistry{
+		"hyprland": &hyprland.Hyprland{},
+		"niri":     &niri.Niri{},
+		"mango":    &mango.Mango{},
+	}
 	srv := server.New(comp, socketPath)
 	srv.StartServices()
 
@@ -263,7 +268,7 @@ func runDaemon(customConfigPath string) {
 			}
 			if comp != nil {
 				configDir := filepath.Dir(configPath)
-				if applyErr := config.ApplyConfig(cfg, comp, configDir); applyErr != nil {
+				if applyErr := config.ApplyConfigWithRenderers(cfg, comp, configDir, renderers); applyErr != nil {
 					fmt.Printf("[axctl-config] Error applying config: %v\n", applyErr)
 				} else {
 					srv.SeedConfigState(cfg.ToIPCConfig())
@@ -279,7 +284,7 @@ func runDaemon(customConfigPath string) {
 				configDir := filepath.Dir(configPath)
 				watcher.Start(configPath, func(newCfg *config.TOMLConfig) {
 					fmt.Println("[axctl-config] Config changed, reloading...")
-					if applyErr := config.ApplyConfig(newCfg, comp, configDir); applyErr != nil {
+					if applyErr := config.ApplyConfigWithRenderers(newCfg, comp, configDir, renderers); applyErr != nil {
 						fmt.Printf("[axctl-config] Error applying config: %v\n", applyErr)
 					} else {
 						srv.SeedConfigState(newCfg.ToIPCConfig())
