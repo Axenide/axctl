@@ -91,7 +91,7 @@ o un backend:
    config por backend, merge de monitores idle, fallback Mango de
    app-inhibit…). **Corregido en esta oleada** (§6): handlers por categoría
    + despachador por prefijo; `handleConnection` quedó en ~60 líneas de
-   transporte y `server.go` pasó de 2.174 a ~510 líneas.
+   transporte y `server.go` pasó de 2.174 a 495 líneas.
 2. **Inversión config → servidor.** `pkg/config` importaba `pkg/server`
    (y a los tres adaptadores concretos), con un *workaround* de firma en
    tres strings para evitar el ciclo (`pkg/server/paths.go:89-91` en base)
@@ -354,7 +354,7 @@ Ningún adaptador importa `server`; `pkg/config` nunca importa `server`
 
 | Hallazgo | Evidencia (base) | Estado |
 |---|---|---|
-| `Server` + `handleConnection`: transporte, dispatch, validación, dominio y cableado en un objeto/función | `server.go:24-52,83-142,592-2062` | ✅ Dispatch troceado (§6); cableadoDI pendiente (R4) |
+| `Server` + `handleConnection`: transporte, dispatch, validación, dominio y cableado en un objeto/función | `server.go:24-52,83-142,592-2062` | ✅ Dispatch troceado (§6); cableado e inyección de dependencias pendiente (R4) |
 | `watchEvents`: traducción de eventos + mutación de caché + broadcast en un switch | `server.go:423-552` (hoy `events.go`, misma lógica) | 🟡 Movido a `events.go`/`subscription.go`; traductor puro pendiente (R6) |
 | `idle.go`: Wayland + layer-shell/SHM + `systemd-inhibit` + `pactl` + detección de apps por CLI/`/proc` | `idle.go:22-45,113-255,806-1010,1008-1362` | ⏳ R3; sin tests, no se tocó |
 | Adaptadores `client.go` mezclan transporte, parseo, mapeo y heurísticas con caché | niri 1.410 líneas (cachés `fsSizes/fsOutputs/wsOutputs` TTL, `client.go:18-32,472-649`); hyprland 1.137 (probing de versión cacheado); mango 982 | ⏳ Separar parseo/mapeo puros de transporte por fichero, como ya hace mango con `watches.go`/`mmsg.go` |
@@ -517,7 +517,7 @@ de §6.1). Base: `3ac970d7` → HEAD de la oleada.
 | 11 | `59d6958` Extract event watching and subscription broadcast | `watchEvents`→`events.go`; suscripción/broadcast/`StateDump`→`subscription.go` (mismo orden y colas) | SRP (§4.1) |
 | 12 | `6bcabf4` Describe backends via descriptor instead of concrete type switches | `ipc.BackendDescriptor` (`BackendName`/`ConfigGenerators`) + `BackendNameOf`; lo usan servidor y `pkg/config` (nombre, generadores, rutas, banner capturado en construcción) | DIP/OCP (A5); servidor y config dejan de importar tipos concretos para esto |
 
-Resultado estructural (HEAD): `pkg/server/server.go` 2.174 → ~510 líneas;
+Resultado estructural (HEAD): `pkg/server/server.go` 2.174 → ~495 líneas;
 `handleConnection` ~1.470 → ~60; `pkg/config` sin dependencia de
 `pkg/server`; puerto segregado en 8 capacidades.
 
