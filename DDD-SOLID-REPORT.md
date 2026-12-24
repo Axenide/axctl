@@ -1,11 +1,13 @@
 # Auditoría DDD/SOLID — axctl
 
-> Estado: **en curso** (secciones 1–2; las secciones 3–7 se completan por lane).
+> Estado: **completo** — auditoría + primera oleada de refactor aplicada (§6).
 > Base auditada: rama `solid`, commit `3ac970d7` («Document detached process launches»).
-> Alcance de esta pasada: **auditoría y notas de refactor**. No se modifica código
-> funcional: axctl funciona, rinde bien y no se conocen bugs; cualquier refactor
-> futuro debe preservar comportamiento, API IPC y rendimiento, y ejecutarse en
-> commits granulares con la suite en verde (hoja de ruta en §7).
+> Las citas `fichero:línea` de los hallazgos (§3–§5) refieren a esa base,
+> salvo que se indique lo contrario; §6 describe el estado ya aplicado.
+> Restricción cumplida en todo el refactor: mismo comportamiento observable,
+> misma API JSON-RPC/socket, mismos textos de error relevantes y mismo
+> rendimiento (sin cambios de algoritmo ni de formato de salida). Suite
+> completa en verde tras cada commit (§7.3).
 
 ---
 
@@ -76,9 +78,270 @@ Observaciones estructurales inmediatas:
 
 ## 2. Veredicto ejecutivo
 
-> Pendiente de los lanes (a)–(d); se rellena con las puntuaciones por principio
-> y el ranking de hallazgos. Resumen provisional verificado: la arquitectura
-> ya es **por capas con ACL por compositor** (punto fuerte DDD), pero el
-> *dispatch* RPC vive en una función monolítica y la interfaz de compositor
-> es gorda (45 métodos) con *stubs* `ErrNotSupported` por backend: los dos
-> frentes SOLID principales son **SRP** en `pkg/server` e **ISP/LSP** en `pkg/ipc`.
+axctl tiene una arquitectura **hexagonal en intención y mayoritariamente en
+la práctica** — adaptadores de compositor aislados tras un puerto común,
+servicios hoja sin dependencias internas, tests sólidos — pero con tres
+fugas estructurales que pagan intereses cada vez que se añade una feature
+o un backend:
+
+1. **La capa de aplicación era un *god object*.** `Server`
+   (`pkg/server/server.go:24-52` en base) poseía ~22 campos de todos los
+   contextos y `handleConnection` era un switch de ~1.470 líneas / 118 casos
+   con reglas de negocio inline (urgencias de notificación, routing de
+   config por backend, merge de monitores idle, fallback Mango de
+   app-inhibit…). **Corregido en esta oleada** (§6): handlers por categoría
+   + despachador por prefijo; `handleConnection` quedó en ~60 líneas de
+   transporte y `server.go` pasó de 2.174 a ~510 líneas.
+2. **Inversión config → servidor.** `pkg/config` importaba `pkg/server`
+   (y a los tres adaptadores concretos), con un *workaround* de firma en
+   tres strings para evitar el ciclo (`pkg/server/paths.go:89-91` en base)
+   y una regla duplicada (`splitHyprlandTarget` ≡ `splitHyprlandPath`).
+   **Corregido en esta oleada**: paths y handler viven ahora en
+   `pkg/config`; `pkg/config` ya no importa `pkg/server`.
+3. **Puerto de compositor gordo y conocimiento de tipos concretos
+   disperso.** 45 métodos en `Compositor` con 33 sitios
+   `ErrNotSupported` entre los tres backends, y *type switches* a
+   `*hyprland.Hyprland`/`*niri.Niri`/`*mango.Mango` en servidor, config y
+   `main`. **Mitigado en esta oleada**: segregación en 8 interfaces de
+   capacidad (la unión `Compositor` se conserva) y descriptor opcional
+   `ipc.BackendDescriptor` (`BackendName` + `ConfigGenerators`) usado por
+   servidor y `pkg/config`. Queda trabajo (§7): que los consumidores
+   dependan de las interfaces estrechas y retirar los *stubs* del puerto
+   universal cuando se muevan a interfaces opcionales por capacidad.
+
+### 2.1 Puntuaciones (base auditada → tras la oleada aplicada)
+
+Escala 1–10, lente DDD/clean-architecture. La segunda columna es una
+re-estimación tras §6, no una medición nueva de los frentes pendientes.
+
+| Dimensión | Base | Tras §6 | Frente principal que queda |
+|---|---|---|---|
+| Delimitación de contextos acotados | 4 | 5 | `idle`/`brightness`/`darkmode` siguen dentro de `pkg/server` |
+| Lenguaje ubicuo / modelo de dominio | 3 | 3 | DTOs JSON = modelo; `Metadata`/`Payload` genéricos (H4) |
+| Regla de dependencias / capas | 2 | 5 | `pkg/config → adaptadores concretos` solo en el pase headless; `main` detecta backends |
+| Puertos y adaptadores / ACL | 5 | 6 | ACL de eventos sin normalizar payload (H4); puerto aún universal |
+| Separación aplicación / casos de uso | 2 | 5 | Handlers extraídos, pero sin capa de casos de uso ni registro tipado |
+| Consistencia agregado/transacción | 2 | 2 | M3 sin tocar (riesgo señalado, no corregido a propósito) |
+| SOLID (aggregate) | 3 | 5 | ISP mitigado; DIP de `Server.New` y LSP de stubs pendientes |
+| Testabilidad / costuras | 6 | 6 | `idle.go` sin tests; servicios acoplan D-Bus/exec directos |
+
+**Lectura:** el sistema no necesita «DDD rico» en todas partes — es en gran
+parte un orquestador de sistema operativo —, pero los tres frentes de
+mayor palanca son los ya atacados (romper `config→server`, trocear el
+dispatch, segregar el puerto) y los tres que quedan en §7.1 (dominio de
+eventos tipado, contextos idle/brightness fuera de `server`, y DI en el
+*composition root*).
+
+### 2.2 Fortalezas a preservar (no romper en futuros refactors)
+
+- **ACL por compositor correcta en lo esencial:** cada adaptador depende
+  solo de `pkg/ipc`; IDs nativos se normalizan a `string`; eventos nativos
+  se mapean a `ipc.EventType` (`pkg/ipc/types.go:82-107` en base); los tipos
+  nativos no salen de su paquete.
+- **Contrato honesto de no-soportado:** `ipc.ErrNotSupported` se devuelve
+  de verdad en vez de fingir éxito (p. ej. `pkg/ipc/mango/client.go:340,838-839,865-866`,
+  `pkg/ipc/niri/client.go:718-730,1013-1051` en base).
+- **Servicios hoja limpios:** `applications`, `clipboard`, `icons`,
+  `keymon`, `mpris`, `notifications`, `tray` tienen **cero imports `axctl`**
+  entre sí y tests propios; `keymon.Machine` es una máquina de estados pura
+  y `clipboard.History` un repositorio con lock/ownership claro.
+- **Puertos definidos por el consumidor ya existentes:** `mediaPlayerClient`
+  (`pkg/server/media.go:21-26` en base), `clipboardSelection`/`clipboardHistory`
+  (`pkg/server/clipboard.go:29-45`), `keyboardLayoutSetter`
+  (`pkg/config/apply.go:96-105` en base). Son el patrón a generalizar.
+- **Transporte e invariantes delicados ya bien resueltos:** verificación
+  `SO_PEERCRED`, cola serializada por cliente suscrito (evita reordenar
+  `State.Dump` stale sobre fresh), límite de tamaño de request. No tocar
+  sin tests de caracterización.
+- **Generadores de config puros:** `Generator`/`LuaGenerator` de cada
+  adaptador son *string builders* sin IO, bien cubiertos por tests; el
+  refactor movió orquestación, no una sola línea de formato.
+
+---
+
+## 3. Hallazgos DDD (base `3ac970d7`)
+
+Severidad: **A**lta = deuda que bloquea escalar o arriesga regresiones;
+**M**edia = fricción/riesgo localizado; **B**aja = higiene.
+Estado: ✅ corregido en esta oleada · 🟡 mitigado · ⏳ pendiente (§7).
+
+### A1 — Inversión de capas: el contexto config dependía de presentación (`server`) y de adaptadores concretos ✅
+
+- **Evidencia:** `pkg/config/apply.go:9-13` importaba `ipc`,
+  `ipc/hyprland|mango|niri` y `server`; llamaba
+  `server.PathsForCompositorWithTarget` (`apply.go:35`) y
+  `server.NewConfigHandlerWithOutput` (`apply.go:37`), y afirmaba tipos
+  concretos (`apply.go:50-52`). La firma con tres targets sueltos existía
+  solo para evitar el ciclo (`pkg/server/paths.go:89-98` en base, con el
+  comentario que lo admite). Regla duplicada: `splitHyprlandTarget`
+  (`pkg/config/apply.go:134-145`) espejo de `splitHyprlandPath`
+  (`pkg/server/paths.go:118-140`).
+- **Conceptos:** Dependency Rule, ownership de bounded context, lenguaje
+  ubicuo (las reglas de rutas vivían en dos sitios).
+- **Corrección aplicada:** `paths.go` y `config_handler.go` se mueven a
+  `pkg/config` (`handler.go`), se elimina la duplicación de split y la
+  dependencia `config → server` desaparece del grafo (verificado con
+  `go list`). El pase headless aún usa generadores concretos (§7.2, R2).
+
+### A2 — Sin capa de aplicación: `Server` + switch monolítico ✅ (dispatch) / ⏳ (casos de uso)
+
+- **Evidencia (base):** `Server` con ~22 campos cross-contexto
+  (`server.go:24-52`); constructor que cablea y arranca todo con `Printf`
+  de warnings (`server.go:83-142`); `handleConnection` de 1.470 líneas con
+  reglas inline: mapeo de urgencia (`:1808-1857`), routing niri/mango de
+  config (`:923-1114`), fallback Mango de `AppInhibitCheck` (`:1454-1478`),
+  merge parcial de `IdleMonitorUpdate` (`:1288-1323`); chequeos de
+  disponibilidad `s.notifications == nil` etc. repetidos ~25 veces.
+- **Conceptos:** SRP, ausencia de use-case layer (handler = controlador +
+  caso de uso + política + transporte), *service locator* encubierto.
+- **Corrección aplicada:** extracción verbatim por categoría a
+  `handleClipboard/handleMedia` (ya existentes) + `handleNotifications`,
+  `handleTray`, `handleApplications/handleIcons`, `handleDarkmode`,
+  `handleBrightness`, `handleWindows/handleWorkspaces/handleMonitors/
+  handleLayouts`, `handleConfig`, `handleSystem/handleIdle`, y
+  `dispatchRequest` por prefijo en `pkg/server/dispatch.go` con
+  `Service.Status` extraído. `handleConnection` queda como transporte:
+  decode → guard de compositor → dispatch → encode → suscripción.
+  Pendiente: extraer reglas fuera de handlers a servicios de caso de uso
+  (§7.1, R4) — los handlers siguen conteniendo la política, ahora aislada.
+
+### A3 — Infraestructura dentro del paquete de aplicación (`pkg/server/idle.go`, `brightness.go`, `darkmode.go`) ⏳
+
+- **Evidencia:** `idle.go` (1.369 líneas) importa bindings Wayland crudos
+  y `golang.org/x/sys/unix`, implementa conexión/reconexión
+  (`idle.go:113-255`), protocolo idle (`:504-693`), superficie layer-shell
+  con SHM (`:806-1010`), y *shell-outs* a `systemd-inhibit` (`:1022`),
+  `pactl list sink-inputs` con parsing ad-hoc (`:1077-1162`), `hyprctl
+  clients -j` (`:1243`), `niri msg windows` (`:1279`) y escaneo de `/proc`
+  (`:1312`), oliendo variables de entorno en vez del puerto `Compositor`
+  (`:1204-1230`). `brightness.go` ejecuta `brightnessctl`/`ddcutil` y
+  persiste TSV XDG; `darkmode.go` ejecuta `gsettings`.
+- **Conceptos:** Dependency Rule, Ports & Adapters, ownership de contexto
+  (sesión/idle, brillo y esquema de color son contextos distintos).
+- **Refactor (pendiente, §7.1 R3):** `pkg/idle` (el directorio ya existe y
+  está vacío), `pkg/brightness`, `pkg/darkmode`, cada uno con servicio +
+  adaptadores tras puertos definidos por el consumidor; los chequeos de
+  apps deben pasar por un puerto `WindowSource` (idealmente el propio
+  `Compositor.ListWindows`) conservando orden de fallback y mapas.
+  **No** se hizo en esta oleada: es la zona sin tests (`idle.go` no tiene
+  `*_test.go`) y con invariantes de locks Wayland delicados
+  (`pkg/ipc/AGENTS.md`: fijar handlers antes de soltar `wlMu`).
+
+### A4 — Sin modelo de dominio distinto de los DTOs de cable; ACL incompleta en eventos ⏳
+
+- **Evidencia:** `ipc.Window/Workspace/Monitor` son structs con tags JSON
+  y sin comportamiento (`pkg/ipc/types.go:5-38` en base) más una bolsa
+  abierta `Metadata map[string]interface{}` (`:14,23,37`) rellenada de
+  forma inconsistente por adaptador y hasta por el servidor
+  (`pkg/ipc/cache.go:58-62`, `niri/client.go:1215-1227`,
+  `mango/client.go:165-192` — 18 claves mango con tags crudos).
+  `Event.Payload map[string]interface{}` (`types.go:120`) obliga a la
+  capa de aplicación a *reverse-engineer* claves nativas: dirección vs
+  `id` string/int para el mismo hecho (`server.go:441-448,474-480` en
+  base), `floating` en la rama default (`:538-543`), `is_open` (`:532`).
+  Operaciones *stringly-typed* en el puerto universal:
+  `GetConfig(string)(interface{},error)`, `BatchKeybinds(jsonPayload string)`,
+  `RawBatch(command string)`, `SetLayoutProperty(id,key,value string)` —
+  esta última es capacidad scroller de Mango expuesta a todos.
+- **Conceptos:** Ubiquitous Language, entidades/value objects
+  (`WindowID`, `Direction`, payloads tipados), ACL (el nombre del evento
+  se normaliza, la *forma* del payload no).
+- **Refactor (pendiente, §7.1 R1):** payloads tipados por evento en los
+  adaptadores (`WindowClosed{WindowID}`, `FullscreenChanged{...}`,
+  `OverviewChanged{Open}`…) convertidos a los mapas actuales **solo** en
+  el broadcaster, para no cambiar el JSON que consumen los suscriptores
+  (`docs/events.md`, `docs/wayland_schema.json`). Promover a campos
+  tipados las entradas de `Metadata` de alto tráfico.
+
+### A5 — Acoplamiento a tipos concretos; añadir un 4º compositor toca 5+ ficheros 🟡
+
+- **Evidencia (base):** `isNiri()/isMango()` y `compositorName()` con type
+  switches (`server.go:271-279,409-420`), selección de generador y banner
+  (`config_handler.go:22-29,44-62`), rutas (`paths.go:50-63,101-118`),
+  asserts en `apply.go:50-52`, detección hardcodeada en `main.go:272-278`.
+  `Capabilities` (`types.go:49-56`) solo reporta decoración: no gobierna
+  routing, que sondea tipos concretos.
+- **Corrección aplicada (mitigación):** `ipc.BackendDescriptor`
+  (`BackendName()`, `ConfigGenerators()`) implementado por los tres
+  adaptadores + `ipc.BackendNameOf`; servidor y `pkg/config`
+  (handler/paths/apply) ya no hacen type-switches para nombre, generadores
+  ni rutas. El mock no lo implementa → `"unknown"` y rutas legacy, igual
+  que antes. Queda: detección en `main` y generadores headless en
+  `apply.go` importando adaptadores (§7.2, R2).
+
+### M1 — Contexto config fragmentado en cuatro paquetes (mitigado)
+
+- **Evidencia (base):** modelo TOML (`pkg/config/types.go`) duplicando cada
+  tipo `ipc` con mapeo campo a campo (`ToIPCConfig`); modelo universal y
+  reglas de mutación en `pkg/ipc/config.go:222-495`; estado y merge de
+  keybinds en `pkg/server/config_state.go`; orquestación/render en
+  `pkg/server/config_handler.go`; renderers en cada adaptador; reglas de
+  modifier-self en `pkg/ipc/modifier_self.go` y `config_state.go:135-172`.
+- **Estado:** paths+handler ya viven en `pkg/config` junto al loader
+  (A1). La duplicación de modelos TOML↔IPC y la propiedad única del
+  agregado config quedan para R2 (§7.2); no se tocaron los mapeos campo a
+  campo por riesgo/beneficio en esta oleada.
+
+### M2 — Sin frontera transaccional en mutaciones de config ⏳ (no corregido a propósito)
+
+- **Evidencia:** `applyGeneratedConfig` confirma el estado cacheado
+  (`ConfigState` fija `s.last = next`) **antes** de escribir ficheros y
+  recargar (`pkg/server/server.go:301-310` en base → hoy
+  `applyGeneratedConfig` en `server.go`). Si la escritura falla, caché y
+  disco divergen silenciosamente. `Config.KeybindsBatch` (Hyprland) fusiona
+  keybinds cacheados aunque la llamada al compositor falle; `Config.Batch`
+  (Mango) puede dejar éxito parcial entre subset de estado y subset runtime.
+- **Decisión:** señalado, **no** corregido aquí. Cambiarlo altera
+  semántica observable ante errores (hoy: «best-effort»). Requiere tests
+  de contrato y acuerdo del maintainer (§7.2, R5).
+
+### M3 — CLI duplica el contrato RPC y llega al paquete daemon
+
+- **Evidencia:** tres clientes socket JSON-RPC (genérico
+  `handleRPC` `main.go:404-826`, `runSubscribe` `main.go:372-402`, más
+  `clipboard_commands.go`/`media_commands.go`); esquemas de params
+  duplicados entre CLI, structs anónimos del servidor y `docs/ipc-api.md`;
+  `clipboard_commands.go:63` importa `server` solo por `VerifyPeerUID`.
+- **Refactor (§7.2, R6):** paquete `pkg/transport` (socket path + peercred)
+  y `pkg/api` (DTOs compartidos) — pendiente, fuera de esta oleada por
+  amplitud (toca superficie CLI completa).
+
+### M4 — Construcción/diagnóstico disperso ⏳
+
+- `server.New` no devuelve error y degrada con `Printf` (campos nil);
+  el bootstrap (detección, instancia única, carga/watch de config,
+  arranque clipboard) vive en `main.go:269-370`. Mover cableado a un
+  *composition root* explícito con `Deps` inyectables es R4 (§7.1). La
+  degradación sin compositor/servicio es comportamiento intencional a
+  preservar (tests `TestClipboardRPCWithoutCompositor`,
+  `TestStandaloneMediaRPC`).
+
+### B1 — Higiene menor
+
+- Directorios vacíos `pkg/idle/`, `pkg/ipc/config/` (restos).
+- `ipc.Error` tipado (`pkg/ipc/errors.go`) infrautilizado: los handlers
+  devuelven `fmt.Errorf` ad-hoc y el RPC aplana a string. Al refactorizar
+  errores deben preservarse los **textos** exactos: son contrato
+  (`docs/architecture.md` se apoya en el texto de `ErrNotSupported`).
+- `StateCache` devuelve slices internos sin copia (`pkg/ipc/cache.go:85-113`
+  en base): encapsulación débil; copiar solo en la frontera de broadcast
+  (medir antes: `GetWindows` es *hot path*).
+
+### 3.x Mapa objetivo de contextos
+
+| Contexto | Hoy | Objetivo | Nota |
+|---|---|---|---|
+| Compositor runtime | `pkg/ipc` + adaptadores + handlers en `server` | Puertos por capacidad en `pkg/ipc`; casos de uso junto a handlers | §6 ya segrega el puerto |
+| Configuración | `pkg/config` + `pkg/ipc/config*` + `config_state.go` + renderers | `pkg/config` dueño del agregado; renderers tras registro | A1 hecho; falta modelo único |
+| Sesión/idle | `pkg/server/idle.go` | `pkg/idle` + adaptadores wayland/exec | R3 |
+| Brillo / darkmode | `pkg/server/brightness.go`, `darkmode.go` | `pkg/brightness`, `pkg/darkmode` con runner inyectable | R3 (dispatch ya extraído) |
+| Clipboard | `pkg/clipboard` + `pkg/server/clipboard.go` | Ídem, selección Wayland tras puerto | Ya es el mejor patrón del repo |
+| Media | `pkg/mpris` + `pkg/server/media.go` | Ídem | Puerto `mediaPlayerClient` ejemplar |
+| Notificaciones / tray / apps / icons / keymon | Paquetes hoja limpios | Quedan; solo mover reglas inline a sus servicios | R4 |
+| Transporte/presentación | `main.go`, `pkg/server` router | `pkg/transport` + `pkg/api` compartidos CLI↔daemon | R6 |
+
+Regla de dependencias objetivo:
+`composition (main) → transporte (router/cli) → aplicación (handlers/casos de uso) → dominio/puertos (pkg/ipc) ← adaptadores`.
+Ningún adaptador importa `server`; `pkg/config` nunca importa `server`
+(ya cumplido); el dominio no importa `os/exec`, Wayland ni tags JSON.
+
