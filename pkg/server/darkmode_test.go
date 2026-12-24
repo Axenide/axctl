@@ -8,45 +8,17 @@ import (
 	"testing"
 	"time"
 
+	"axctl/pkg/darkmode"
 	"axctl/pkg/ipc/mock"
 )
 
-func TestDarkModeRoundTrip(t *testing.T) {
-	original, err := IsDarkMode()
-	if err != nil {
-		t.Skipf("gsettings unavailable: %v", err)
-	}
-
-	if err := SetDarkMode(!original); err != nil {
-		t.Fatalf("SetDarkMode(%v) failed: %v", !original, err)
-	}
-	toggled, err := IsDarkMode()
-	if err != nil {
-		t.Fatalf("IsDarkMode after toggle failed: %v", err)
-	}
-	if toggled == original {
-		t.Fatalf("expected dark mode to be %v after set, got %v", !original, toggled)
-	}
-
-	if err := SetDarkMode(original); err != nil {
-		t.Fatalf("restore SetDarkMode(%v) failed: %v", original, err)
-	}
-	restored, err := IsDarkMode()
-	if err != nil {
-		t.Fatalf("IsDarkMode after restore failed: %v", err)
-	}
-	if restored != original {
-		t.Fatalf("expected dark mode restored to %v, got %v", original, restored)
-	}
-}
-
 func TestDarkModeDispatchEndToEnd(t *testing.T) {
-	original, err := IsDarkMode()
+	original, err := darkmode.IsDarkMode()
 	if err != nil {
 		t.Skipf("gsettings unavailable: %v", err)
 	}
 	defer func() {
-		if setErr := SetDarkMode(original); setErr != nil {
+		if setErr := darkmode.SetDarkMode(original); setErr != nil {
 			t.Errorf("failed to restore original dark mode: %v", setErr)
 		}
 	}()

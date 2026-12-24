@@ -1,4 +1,4 @@
-package server
+package brightness
 
 import (
 	"math"
@@ -240,10 +240,10 @@ exit 0
 }
 
 func TestResolveTargetsUnknown(t *testing.T) {
-	// With no devices visible, resolveTargets must still reject unknown
+	// With no devices visible, ResolveTargets must still reject unknown
 	// names cleanly without crashing.
 	t.Setenv("PATH", t.TempDir())
-	if _, err := resolveTargets("does-not-exist"); err == nil {
+	if _, err := ResolveTargets("does-not-exist"); err == nil {
 		t.Errorf("expected error for unknown monitor")
 	}
 }
