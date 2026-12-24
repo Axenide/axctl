@@ -790,7 +790,6 @@ go vet ./...                                 → limpio
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/opencode/axctl .
 # artefacto desde dir vacío: --version ok; `source list` incluye
 # interface.go/lifecycle.go/subscription.go nuevos
-# La verificación en vivo de Niri/Mango (§8.4) es anterior a esta rama:
-# los cambios P1–P4 son aditivos/internos y están cubiertos por la suite,
-# pero se recomienda re-verificar en sesión real tras la rama purista.
+# Verificación en vivo post-rama: el maintainer confirmó que Niri y Mango
+# siguen funcionando tras la pasada purista (compatibilidad intacta).
 ```
