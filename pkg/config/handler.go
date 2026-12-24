@@ -23,8 +23,15 @@ func bannerFor(gen ipc.ConfigGenerator, backendName string) string {
 	return confBanner
 }
 
+// configReloader is the narrow port ConfigHandler needs from the
+// compositor: reloading the (user-owned) config root after writing the
+// generated file.
+type configReloader interface {
+	ReloadConfig() error
+}
+
 type ConfigHandler struct {
-	compositor  ipc.Compositor
+	compositor  configReloader
 	generator   ipc.ConfigGenerator
 	luaGen      ipc.LuaConfigGenerator
 	paths       ConfigPaths
@@ -47,7 +54,11 @@ func NewConfigHandlerWithOutput(c ipc.Compositor, primaryPath, altPath string) *
 		paths = NewConfigPaths(primaryPath, altPath)
 	}
 
-	return &ConfigHandler{compositor: c, generator: gen, luaGen: lg, paths: paths, backendName: ipc.BackendNameOf(c)}
+	handler := &ConfigHandler{generator: gen, luaGen: lg, paths: paths, backendName: ipc.BackendNameOf(c)}
+	if c != nil {
+		handler.compositor = c
+	}
+	return handler
 }
 
 func (h *ConfigHandler) OutputPath() string { return h.paths.Primary() }
@@ -132,8 +143,8 @@ func (h *ConfigHandler) loadGeneratedConfig(path string) error {
 	// file is designed to be included from the user's own config; switching
 	// the root to it (niri's LoadConfigFile with a path, mango's
 	// load_config_file) would replace the user's config until restart.
-	if rl, ok := h.compositor.(interface{ ReloadConfig() error }); ok {
-		return rl.ReloadConfig()
+	if h.compositor == nil {
+		return nil
 	}
-	return nil
+	return h.compositor.ReloadConfig()
 }
