@@ -56,10 +56,36 @@ func (s *ConfigState) SetKey(key string, value interface{}) (ipc.ConfigUniversal
 	return s.SetKeys(map[string]interface{}{key: value})
 }
 
+// Commit replaces the cached payload with a previously planned one.
+// Callers use Plan* + Commit so a failed downstream write/reload leaves
+// the cached state matching the last successfully applied config.
+func (s *ConfigState) Commit(payload ipc.ConfigUniversal) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.last = cloneConfigUniversal(payload)
+	s.applied = true
+}
+
+// PlanSetKey is SetKey without committing; see Commit.
+func (s *ConfigState) PlanSetKey(key string, value interface{}) (ipc.ConfigUniversal, error) {
+	return s.PlanSetKeys(map[string]interface{}{key: value})
+}
+
 // SetKeys applies several appearance keys atomically: either every key is
 // valid and the payload updates, or nothing changes and the offending keys
 // are reported.
 func (s *ConfigState) SetKeys(configs map[string]interface{}) (ipc.ConfigUniversal, error) {
+	next, err := s.PlanSetKeys(configs)
+	if err != nil {
+		return ipc.ConfigUniversal{}, err
+	}
+	s.Commit(next)
+	return cloneConfigUniversal(next), nil
+}
+
+// PlanSetKeys computes the payload that SetKeys would cache, without
+// changing the cached state.
+func (s *ConfigState) PlanSetKeys(configs map[string]interface{}) (ipc.ConfigUniversal, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.applied {
@@ -75,8 +101,7 @@ func (s *ConfigState) SetKeys(configs map[string]interface{}) (ipc.ConfigUnivers
 	if len(unknown) > 0 {
 		return ipc.ConfigUniversal{}, errors.New("unsupported config keys: " + strings.Join(unknown, ", "))
 	}
-	s.last = next
-	return cloneConfigUniversal(s.last), nil
+	return cloneConfigUniversal(next), nil
 }
 
 // GetKey reads one appearance key back from the cached payload.
@@ -98,6 +123,17 @@ func (s *ConfigState) GetKey(key string) (interface{}, error) {
 // binds from every section (Ambxst and custom); binds are upserted into the
 // custom set by modifiers+key, mirroring Hyprland's incremental semantics.
 func (s *ConfigState) ApplyKeybinds(payload ipc.BatchKeybindsPayload) (ipc.ConfigUniversal, error) {
+	next, err := s.PlanApplyKeybinds(payload)
+	if err != nil {
+		return ipc.ConfigUniversal{}, err
+	}
+	s.Commit(next)
+	return cloneConfigUniversal(next), nil
+}
+
+// PlanApplyKeybinds computes the payload that ApplyKeybinds would cache,
+// without changing the cached state.
+func (s *ConfigState) PlanApplyKeybinds(payload ipc.BatchKeybindsPayload) (ipc.ConfigUniversal, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.applied {
@@ -105,8 +141,7 @@ func (s *ConfigState) ApplyKeybinds(payload ipc.BatchKeybindsPayload) (ipc.Confi
 	}
 	next := cloneConfigUniversal(s.last)
 	applyKeybindsPayload(&next.Keybinds, payload)
-	s.last = next
-	return cloneConfigUniversal(s.last), nil
+	return cloneConfigUniversal(next), nil
 }
 
 // cloneConfigUniversal deep-copies a payload via JSON round-trip so

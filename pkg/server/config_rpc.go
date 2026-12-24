@@ -32,7 +32,7 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 		}
 		if s.isNiri() || (s.isMango() && isCachedAppearanceKey(p.Key)) {
 			return nil, s.applyGeneratedConfig(func(st *ConfigState) (ipc.ConfigUniversal, error) {
-				return st.SetKey(p.Key, p.Value)
+				return st.PlanSetKey(p.Key, p.Value)
 			})
 		}
 		return nil, s.compositor.SetConfig(p.Key, p.Value)
@@ -63,7 +63,7 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 		}
 		if s.isNiri() {
 			return nil, s.applyGeneratedConfig(func(st *ConfigState) (ipc.ConfigUniversal, error) {
-				return st.SetKeys(p.Configs)
+				return st.PlanSetKeys(p.Configs)
 			})
 		}
 		if s.isMango() {
@@ -79,7 +79,7 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 			var err error
 			if len(stateConfigs) > 0 {
 				err = s.applyGeneratedConfig(func(st *ConfigState) (ipc.ConfigUniversal, error) {
-					return st.SetKeys(stateConfigs)
+					return st.PlanSetKeys(stateConfigs)
 				})
 			}
 			if err == nil && len(runtimeConfigs) > 0 {
@@ -101,7 +101,7 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 				return nil, fmt.Errorf("invalid keybinds payload: %v", uerr)
 			}
 			return nil, s.applyGeneratedConfig(func(st *ConfigState) (ipc.ConfigUniversal, error) {
-				return st.ApplyKeybinds(kbPayload)
+				return st.PlanApplyKeybinds(kbPayload)
 			})
 		}
 		err := s.compositor.BatchKeybinds(p.Payload)
@@ -136,7 +136,7 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 				Dispatcher: "exec", Argument: p.Command,
 			}
 			return nil, s.applyGeneratedConfig(func(st *ConfigState) (ipc.ConfigUniversal, error) {
-				return st.ApplyKeybinds(ipc.BatchKeybindsPayload{Binds: []ipc.Keybind{bind}})
+				return st.PlanApplyKeybinds(ipc.BatchKeybindsPayload{Binds: []ipc.Keybind{bind}})
 			})
 		}
 		if ipc.ModifierSelfGroupFromParts(strings.Fields(p.Mods), p.Key) != "" {
@@ -171,7 +171,7 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 		}
 		if s.isMango() {
 			return nil, s.applyGeneratedConfig(func(st *ConfigState) (ipc.ConfigUniversal, error) {
-				return st.ApplyKeybinds(ipc.BatchKeybindsPayload{
+				return st.PlanApplyKeybinds(ipc.BatchKeybindsPayload{
 					Unbinds: []ipc.KeybindTarget{{Modifiers: strings.Fields(p.Mods), Key: p.Key}},
 				})
 			})

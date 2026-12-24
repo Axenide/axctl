@@ -351,7 +351,12 @@ func (s *Server) mergeKeybindsPayload(jsonPayload string) error {
 }
 
 // applyGeneratedConfig regenerates the compositor-specific generated config
-// from the cached universal payload and reloads the active compositor.
+// from a planned payload and reloads the active compositor. The plan is
+// committed to the cache (and keymon resynced) only after the handler has
+// written the files and reloaded successfully, so a failed apply leaves
+// the cached state matching the last good config. Mutate closures must use
+// the Plan* methods; committing variants remain for cache-only merges
+// (mergeKeybindsPayload, modifier-self binds).
 func (s *Server) applyGeneratedConfig(mutate func(state *ConfigState) (ipc.ConfigUniversal, error)) error {
 	payload, err := mutate(s.cfgState)
 	if err != nil {
@@ -360,6 +365,7 @@ func (s *Server) applyGeneratedConfig(mutate func(state *ConfigState) (ipc.Confi
 	if err := config.NewConfigHandler(s.compositor).ApplyConfig(payload); err != nil {
 		return err
 	}
+	s.cfgState.Commit(payload)
 	s.syncKeyMonitor()
 	return nil
 }
