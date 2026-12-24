@@ -738,3 +738,9 @@ Artefacto aislado y tests live de Mango: ver §7.3 (los cambios de
 adaptadores son moves + descriptor/capabilities aditivos cubiertos por
 tests unitarios de cada backend; los live tests siguen siendo opt-in de
 sesión real).
+
+> Nota de verificación (cierre): al encadenar dos suites completas
+> consecutivas se observó un fallo único de `pkg/ipc/wayland/clipboard`;
+> repetido el paquete (`-count=3`) y la suite completa 4 veces seguidas
+> sin fallos. No se modificó código por este motivo (paquete no tocado en
+> la oleada); queda registrado como flakiness bajo carga a vigilar.
