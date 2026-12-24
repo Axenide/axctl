@@ -793,3 +793,21 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/opencode/axctl .
 # Verificación en vivo post-rama: el maintainer confirmó que Niri y Mango
 # siguen funcionando tras la pasada purista (compatibilidad intacta).
 ```
+
+---
+
+## 10. Etapa 2 (ruptura asistida, acordada con el maintainer)
+
+axctl es independiente de Ambxst: se prioriza el modelo común sobre la
+compatibilidad con clientes concretos. Guía de migración para clientes
+(Ambxst y otros) en **`$HOME/AXCTL-REPORT.md`** (fuera del repo).
+
+| Commit | Cambio |
+|---|---|
+| `e06268bc` Stop mirroring typed fields into metadata | Eliminadas las claves espejo de `metadata` (monitor/pid/urgencia/geometría de ventana, `active_window_id`, monitor `active_workspace`/`x`/`y`); mandan los campos tipados de la etapa 1. `docs/data-model.md` actualizado |
+| `82670264`/`81ea26ca`/`87e8cd9` Populate typed event fields in hyprland/niri/mango | Adaptadores rellenan los campos tipados de `ipc.Event` (nuevos: `AppID`, `WorkspaceID`, `MonitorID`, `ActiveWindowID`, `Urgent`, `Focused`, `Failed`, `Action`, snapshots `Monitors`/`ActiveMonitor`/`Workspaces`/`Windows`; nuevo `EventFloatingChanged`) |
+| `561ad7ac` Remove raw event payload in favor of typed canonical params | Desaparecen `Event.Payload` y `FillTypedFromPayload`; el servidor construye `params` canónicos (`eventWireParams`: `window_id`, `title`, `app_id`, …) — contrato nuevo en `docs/events.md` |
+
+Verificación: suite completa en verde y `go vet` limpio en cada commit;
+artefacto aislado correcto. La verificación en vivo de esta etapa queda
+pendiente de sesión real (niri/Mango/Hyprland) por el maintainer.
