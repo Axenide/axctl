@@ -36,9 +36,8 @@ type Server struct {
 	notifications notificationBackend
 	tray          trayBackend
 	keyMon        keyMonitorBackend
-	clients       map[net.Conn]*eventClient
-	clientsMu     sync.RWMutex
-	idleMgr       *idle.IdleManager
+	hub           *eventHub
+	idleMgr       idleBackend
 	media         mediaPlayerClient
 	mediaErr      error
 	clipboard     *clipboardService
@@ -99,14 +98,17 @@ func NewWithOptions(bundle ipc.Bundle, path string, opts *Options) *Server {
 	if opts == nil {
 		opts = &Options{}
 	}
-	var idleMgr *idle.IdleManager
+	var idleMgr idleBackend
 	if opts.IdleManager != nil {
 		idleMgr = opts.IdleManager
 	} else if !opts.DisableIdle {
 		var err error
-		idleMgr, err = idle.NewIdleManager()
+		var concrete *idle.IdleManager
+		concrete, err = idle.NewIdleManager()
 		if err != nil {
 			fmt.Printf("Warning: Failed to initialize Wayland Idle Manager: %v\n", err)
+		} else {
+			idleMgr = concrete
 		}
 	}
 
@@ -126,11 +128,11 @@ func NewWithOptions(bundle ipc.Bundle, path string, opts *Options) *Server {
 		cfgState:     config.NewConfigState(),
 		iconResolver: iconResolver,
 		keyMon:       keyMon,
-		clients:      make(map[net.Conn]*eventClient),
 		idleMgr:      idleMgr,
 		servicesCtx:  servicesCtx,
 		servicesStop: servicesStop,
 	}
+	s.hub = newEventHub(s.cache, s.getOverviewOpen)
 	apps := opts.Applications
 	if apps == nil {
 		var appsErr error
@@ -494,14 +496,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 		fmt.Printf("[axctl] rejected connection: %v\n", err)
 		return
 	}
-	defer func() {
-		s.clientsMu.Lock()
-		if ec, ok := s.clients[conn]; ok {
-			close(ec.out)
-			delete(s.clients, conn)
-		}
-		s.clientsMu.Unlock()
-	}()
+	defer s.hub.unregister(conn)
 
 	dec := newRequestDecoder(conn, maxRequestBytes)
 	enc := json.NewEncoder(conn)

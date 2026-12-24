@@ -10,7 +10,36 @@ import (
 
 var errIdleUnavailable = errors.New("Idle management not supported on this session")
 
-func (s *Server) idleManager() (*idle.IdleManager, error) {
+// idleBackend is the narrow port the server needs from the idle context;
+// *idle.IdleManager satisfies it.
+type idleBackend interface {
+	Close() error
+	SetIdleMonitorCallback(func(id uint32, isIdle bool))
+	Inhibit(on bool) error
+	WaitIdle(timeoutMs uint32) error
+	WaitResume(timeoutMs uint32) error
+	WaitInputIdle(timeoutMs uint32) error
+	WaitInputResume(timeoutMs uint32) error
+	IsIdle(timeoutMs uint32) (bool, error)
+	IsInputIdle(timeoutMs uint32) (bool, error)
+	IsInhibited() bool
+	CreateIdleMonitor(timeoutMs uint32, respectInhibitors bool, enabled bool) (idle.IdleMonitorState, error)
+	UpdateIdleMonitor(id uint32, timeoutMs uint32, respectInhibitors bool, enabled bool) (idle.IdleMonitorState, error)
+	DestroyIdleMonitor(id uint32) error
+	GetIdleMonitor(id uint32) (idle.IdleMonitorState, error)
+	CreateIdleInhibitor(enabled bool) (idle.IdleInhibitorState, error)
+	SetIdleInhibitorEnabled(id uint32, enabled bool) (idle.IdleInhibitorState, error)
+	GetIdleInhibitor(id uint32) (idle.IdleInhibitorState, error)
+	DestroyIdleInhibitor(id uint32) error
+	InhibitSystem(on bool) error
+	IsSystemInhibited() bool
+	MediaInhibitorCheck() (map[string]interface{}, error)
+	AppInhibitorCheck(patterns []string) (map[string]bool, error)
+}
+
+var _ idleBackend = (*idle.IdleManager)(nil)
+
+func (s *Server) idleManager() (idleBackend, error) {
 	if s.idleMgr == nil {
 		return nil, errIdleUnavailable
 	}

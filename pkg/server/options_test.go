@@ -32,7 +32,7 @@ func TestNewWithOptionsNilEqualsNewDefaults(t *testing.T) {
 	if !srv.bundle.IsZero() {
 		t.Fatal("zero bundle must be preserved")
 	}
-	if srv.cache == nil || srv.cfgState == nil || srv.clients == nil {
+	if srv.cache == nil || srv.cfgState == nil || srv.hub == nil {
 		t.Fatal("default construction must initialize core state")
 	}
 }

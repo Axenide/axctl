@@ -141,8 +141,8 @@ func TestMediaSubscription(t *testing.T) {
 		media:       client,
 		servicesCtx: t.Context(),
 		cache:       ipc.NewStateCache(),
-		clients:     make(map[net.Conn]*eventClient),
 	}
+	s.hub = newEventHub(s.cache, func() *bool { return nil })
 	s.StartServices()
 	encoder, decoder := connectMediaTestRPC(t, s)
 	if err := encoder.Encode(Request{ID: 1, Method: "System.Subscribe"}); err != nil {
