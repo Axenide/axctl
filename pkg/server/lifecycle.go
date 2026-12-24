@@ -1,0 +1,84 @@
+package server
+
+import (
+	"fmt"
+)
+
+func (s *Server) Close() {
+	if s.servicesStop != nil {
+		s.servicesStop()
+	}
+	if s.idleMgr != nil {
+		_ = s.idleMgr.Close()
+	}
+	if s.notifications != nil {
+		_ = s.notifications.Close()
+	}
+	if s.tray != nil {
+		_ = s.tray.Close()
+	}
+	if s.media != nil {
+		_ = s.media.Close()
+	}
+	if s.clipboard != nil {
+		s.clipboard.close()
+	}
+}
+
+func (s *Server) StartServices() {
+	if s.notifications != nil {
+		events, cancel := s.notifications.Subscribe()
+		if err := s.notifications.Start(); err != nil {
+			fmt.Printf("Warning: Notification D-Bus service: %v\n", err)
+		}
+		go func() {
+			defer cancel()
+			for {
+				select {
+				case <-s.servicesCtx.Done():
+					return
+				case event, ok := <-events:
+					if !ok {
+						return
+					}
+					method := map[string]string{
+						"received":        "Event.NotificationReceived",
+						"action-invoked":  "Event.NotificationActionInvoked",
+						"closed":          "Event.NotificationClosed",
+						"deleted":         "Event.NotificationDeleted",
+						"history-cleared": "Event.NotificationHistoryCleared",
+						"dnd-changed":     "Event.NotificationDNDChanged",
+					}[event.Type]
+					if method != "" {
+						s.broadcastStandaloneEvent(method, event)
+					}
+				}
+			}
+		}()
+	}
+	if s.tray != nil {
+		events, cancel := s.tray.Subscribe()
+		if err := s.tray.Start(); err != nil {
+			fmt.Printf("Warning: StatusNotifier tray service: %v\n", err)
+		}
+		go func() {
+			defer cancel()
+			for {
+				select {
+				case <-s.servicesCtx.Done():
+					return
+				case event, ok := <-events:
+					if !ok {
+						return
+					}
+					method := "Event.TrayChanged"
+					if event.Type == "removed" {
+						method = "Event.TrayItemRemoved"
+					}
+					s.broadcastStandaloneEvent(method, event)
+				}
+			}
+		}()
+	}
+	s.startMediaEvents()
+}
