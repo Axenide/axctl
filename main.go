@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -311,8 +313,7 @@ func runDaemon(customConfigPath string) {
 }
 
 func runSubscribe() {
-	socketPath := transport.DefaultSocketPath()
-	conn, err := net.Dial("unix", socketPath)
+	conn, err := dialDaemon(false)
 	if err != nil {
 		fmt.Printf("Error connecting to daemon: %v\n", err)
 		os.Exit(1)
@@ -726,44 +727,35 @@ func handleRPC(category string, args []string) {
 		}
 	}
 
-	socketPath := transport.DefaultSocketPath()
-	conn, err := net.Dial("unix", socketPath)
+	resp, err := rpcCall(method, params, false)
 	if err != nil {
-		fmt.Printf("Error connecting to daemon: %v\n", err)
+		if errors.Is(err, errRPCDial) {
+			fmt.Printf("Error connecting to daemon: %v\n", errors.Unwrap(err))
+		} else {
+			fmt.Printf("Error: %v\n", err)
+		}
 		return
 	}
-	defer conn.Close()
-
-	req := map[string]interface{}{
-		"id":     1,
-		"method": method,
-		"params": params,
-	}
-	json.NewEncoder(conn).Encode(req)
-
-	var resp struct {
-		Result interface{} `json:"result"`
-		Error  string      `json:"error"`
-	}
-	json.NewDecoder(conn).Decode(&resp)
-
 	if resp.Error != "" {
 		fmt.Printf("Error: %s\n", resp.Error)
 		return
 	}
-
-	if s, ok := resp.Result.(string); ok {
+	// Scalar string results print bare, without JSON quotes.
+	var s string
+	if len(resp.Result) > 0 && resp.Result[0] == '"' && json.Unmarshal(resp.Result, &s) == nil {
 		if s == "ok" {
 			fmt.Println("Success")
 		} else {
-			// Scalar string results print bare, without JSON quotes.
 			fmt.Println(s)
 		}
 		return
 	}
-
-	out, _ := json.MarshalIndent(resp.Result, "", "  ")
-	fmt.Println(string(out))
+	var buf bytes.Buffer
+	if err := json.Indent(&buf, resp.Result, "", "  "); err != nil {
+		fmt.Println(string(resp.Result))
+		return
+	}
+	fmt.Println(buf.String())
 }
 
 func capitalize(s string) string {

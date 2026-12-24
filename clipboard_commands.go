@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"net"
 	"strconv"
 	"strings"
-
-	"axctl/pkg/transport"
 )
 
 const clipboardCopyLimit = 16 << 20
@@ -55,25 +53,12 @@ func runClipboardCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		}
 		params["data"] = base64.StdEncoding.EncodeToString(data)
 	}
-	conn, err := net.Dial("unix", transport.DefaultSocketPath())
+	resp, err := rpcCall(method, params, true)
 	if err != nil {
-		return fail("connecting to daemon: %v", err)
-	}
-	defer conn.Close()
-	if err := transport.VerifyPeerUID(conn); err != nil {
-		return fail("verifying daemon identity: %v", err)
-	}
-
-	req := map[string]any{"id": 1, "method": method, "params": params}
-	if err := json.NewEncoder(conn).Encode(req); err != nil {
-		return fail("sending request: %v", err)
-	}
-	var resp struct {
-		Result json.RawMessage `json:"result"`
-		Error  string          `json:"error"`
-	}
-	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
-		return fail("reading response: invalid or incomplete daemon response")
+		if errors.Is(err, errRPCRead) {
+			return fail("reading response: invalid or incomplete daemon response")
+		}
+		return fail("%v", err)
 	}
 	if resp.Error != "" {
 		return fail("%s", resp.Error)

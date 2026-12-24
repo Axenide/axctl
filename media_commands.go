@@ -1,11 +1,9 @@
 package main
 
 import (
-	"axctl/pkg/transport"
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -38,24 +36,9 @@ func runMediaCLI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "axctl media: %v (see axctl media --help)\n", err)
 		return 2
 	}
-	conn, err := net.Dial("unix", transport.DefaultSocketPath())
+	resp, err := rpcCall(method, params, false)
 	if err != nil {
-		fmt.Fprintf(stderr, "axctl media: connecting to daemon: %v\n", err)
-		return 1
-	}
-	defer conn.Close()
-
-	req := map[string]any{"id": 1, "method": method, "params": params}
-	if err := json.NewEncoder(conn).Encode(req); err != nil {
-		fmt.Fprintf(stderr, "axctl media: sending request: %v\n", err)
-		return 1
-	}
-	var resp struct {
-		Result json.RawMessage `json:"result"`
-		Error  string          `json:"error"`
-	}
-	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
-		fmt.Fprintf(stderr, "axctl media: reading response: %v\n", err)
+		fmt.Fprintf(stderr, "axctl media: %v\n", err)
 		return 1
 	}
 	if resp.Error != "" {
