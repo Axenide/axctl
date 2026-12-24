@@ -1,6 +1,7 @@
 package ipc
 
 import (
+	"slices"
 	"sync"
 )
 
@@ -76,37 +77,40 @@ func (c *StateCache) UpdateWindowState(id string, isFullscreen bool) {
 func (c *StateCache) SetWindows(w []Window) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.windows = w
+	c.windows = slices.Clone(w)
 }
 
+// GetWindows returns a copy: the cache owns its slices, and callers
+// (broadcast marshaling, handlers) must not observe or cause races with
+// concurrent cache updates.
 func (c *StateCache) GetWindows() []Window {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.windows
+	return slices.Clone(c.windows)
 }
 
 func (c *StateCache) SetWorkspaces(w []Workspace) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.workspaces = w
+	c.workspaces = slices.Clone(w)
 }
 
 func (c *StateCache) GetWorkspaces() []Workspace {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.workspaces
+	return slices.Clone(c.workspaces)
 }
 
 func (c *StateCache) SetMonitors(m []Monitor) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.monitors = m
+	c.monitors = slices.Clone(m)
 }
 
 func (c *StateCache) GetMonitors() []Monitor {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.monitors
+	return slices.Clone(c.monitors)
 }
 
 func (c *StateCache) MarkWindowFocused(id string) {
