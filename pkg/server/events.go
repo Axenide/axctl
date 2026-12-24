@@ -26,21 +26,18 @@ func (s *Server) watchEvents() {
 				s.broadcastEvent("Event.WindowCreated", e.Window)
 			}
 		case ipc.EventWindowClosed:
-			if id, ok := e.Payload["address"].(string); ok {
+			if id := e.ResolvedWindowID(); id != "" {
 				s.cache.RemoveWindow(id)
 				s.broadcastEvent("Event.WindowClosed", map[string]string{"ID": id})
-			} else if id, ok := e.Payload["id"].(string); ok {
-				s.cache.RemoveWindow(id)
-				s.broadcastEvent("Event.WindowClosed", map[string]string{"ID": id})
-			} else if id, ok := e.Payload["id"].(int); ok {
-				strID := fmt.Sprintf("%d", id)
-				s.cache.RemoveWindow(strID)
-				s.broadcastEvent("Event.WindowClosed", map[string]string{"ID": strID})
 			}
 		case ipc.EventWindowFocused:
 			// Mark focus in cache BEFORE broadcasting
-			if addr, ok := e.Payload["address"].(string); ok {
-				s.cache.MarkWindowFocused(addr)
+			if addr := e.ResolvedWindowID(); addr != "" {
+				// Only address-style payloads/typed ids mark focus; the
+				// resolved id covers address, typed WindowID and Window.
+				if _, hasAddress := e.Payload["address"]; hasAddress || e.WindowID != "" || e.Window != nil {
+					s.cache.MarkWindowFocused(addr)
+				}
 			}
 			// Track window in cache if not already present (helps Mango accumulate windows)
 			if e.Window != nil && e.Window.ID != "" {
@@ -58,16 +55,8 @@ func (s *Server) watchEvents() {
 			}
 			s.broadcastEvent("Event.WindowFocused", e.Payload)
 		case ipc.EventWindowTitleChanged:
-			var id string
-			if addr, ok := e.Payload["address"].(string); ok {
-				id = addr
-			} else if idStr, ok := e.Payload["id"].(string); ok {
-				id = idStr
-			} else if idInt, ok := e.Payload["id"].(int); ok {
-				id = fmt.Sprintf("%d", idInt)
-			}
-			if id != "" {
-				if title, ok := e.Payload["title"].(string); ok {
+			if id := e.ResolvedWindowID(); id != "" {
+				if title := e.ResolvedTitle(); title != "" {
 					s.cache.UpdateWindowTitle(id, title)
 				}
 			}
@@ -117,7 +106,7 @@ func (s *Server) watchEvents() {
 			s.initCache()
 			s.broadcastEvent("Event.FocusedMonitorChanged", e.Payload)
 		case ipc.EventOverviewChanged:
-			if open, ok := e.Payload["is_open"].(bool); ok {
+			if open, ok := e.OverviewOpenValue(); ok {
 				s.mu.Lock()
 				s.overviewOpen = &open
 				s.mu.Unlock()
@@ -125,11 +114,13 @@ func (s *Server) watchEvents() {
 			s.broadcastEvent("Event.OverviewChanged", e.Payload)
 		default:
 			// Check if this is a floating mode change (has address + floating in payload)
-			if addr, ok := e.Payload["address"].(string); ok {
-				if floating, ok := e.Payload["floating"].(bool); ok {
-					s.cache.UpdateWindowFloating(addr, floating)
-					s.broadcastEvent("Event.FloatingChanged", e.Payload)
-					continue
+			if addr := e.ResolvedWindowID(); addr != "" {
+				if floating, ok := e.FloatingValue(); ok {
+					if _, hasAddress := e.Payload["address"]; hasAddress || e.WindowID != "" || e.Floating != nil {
+						s.cache.UpdateWindowFloating(addr, floating)
+						s.broadcastEvent("Event.FloatingChanged", e.Payload)
+						continue
+					}
 				}
 			}
 			s.initCache()

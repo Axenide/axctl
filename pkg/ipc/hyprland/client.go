@@ -1104,6 +1104,7 @@ func (h *Hyprland) Subscribe() (<-chan ipc.Event, error) {
 				event.Payload["address"] = "0x" + parts[1]
 			}
 
+			event.FillTypedFromPayload()
 			if event.Type != "" || len(event.Payload) > 0 {
 				ch <- event
 			}

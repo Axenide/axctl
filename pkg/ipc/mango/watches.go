@@ -236,6 +236,8 @@ func focusingClientEvent(client *mangoClient, now int64) ipc.Event {
 		Type:      ipc.EventWindowFocused,
 		Timestamp: now,
 		Window:    &window,
+		WindowID:  window.ID,
+		Title:     window.Title,
 		Payload: map[string]interface{}{
 			"id":      window.ID,
 			"address": window.ID,
@@ -260,7 +262,7 @@ func snapshotEvents(previous map[string]ipc.Window, windows []ipc.Window, now in
 		if !exists {
 			w := window
 			events = append(events, ipc.Event{
-				Type: ipc.EventWindowCreated, Timestamp: now, Window: &w,
+				Type: ipc.EventWindowCreated, Timestamp: now, Window: &w, WindowID: id, Title: window.Title,
 				Payload: map[string]interface{}{"id": id},
 			})
 			continue
@@ -269,7 +271,7 @@ func snapshotEvents(previous map[string]ipc.Window, windows []ipc.Window, now in
 			if old.Title != window.Title || old.AppID != window.AppID {
 				w := window
 				events = append(events, ipc.Event{
-					Type: ipc.EventWindowTitleChanged, Timestamp: now, Window: &w,
+					Type: ipc.EventWindowTitleChanged, Timestamp: now, Window: &w, WindowID: id, Title: window.Title,
 					Payload: map[string]interface{}{"id": id, "title": window.Title},
 				})
 			}
@@ -278,13 +280,13 @@ func snapshotEvents(previous map[string]ipc.Window, windows []ipc.Window, now in
 			}
 			if old.WorkspaceID != window.WorkspaceID {
 				events = append(events, ipc.Event{
-					Type: ipc.EventWindowMoved, Timestamp: now,
+					Type: ipc.EventWindowMoved, Timestamp: now, WindowID: id,
 					Payload: map[string]interface{}{"id": id, "workspace_id": window.WorkspaceID},
 				})
 			}
 			if old.IsFullscreen != window.IsFullscreen {
 				events = append(events, ipc.Event{
-					Type: ipc.EventFullscreenChanged, Timestamp: now,
+					Type: ipc.EventFullscreenChanged, Timestamp: now, WindowID: id, Fullscreen: &window.IsFullscreen,
 					Payload: map[string]interface{}{"id": id, "is_fullscreen": window.IsFullscreen},
 				})
 			}
@@ -299,7 +301,7 @@ func snapshotEvents(previous map[string]ipc.Window, windows []ipc.Window, now in
 	for id := range previous {
 		if _, exists := current[id]; !exists {
 			events = append(events, ipc.Event{
-				Type: ipc.EventWindowClosed, Timestamp: now,
+				Type: ipc.EventWindowClosed, Timestamp: now, WindowID: id,
 				Payload: map[string]interface{}{"id": id},
 			})
 		}

@@ -1,6 +1,9 @@
 package ipc
 
-import "math"
+import (
+	"fmt"
+	"math"
+)
 
 type Window struct {
 	ID           string                 `json:"id"`
@@ -107,6 +110,11 @@ const (
 )
 
 // Event represents a compositor event.
+//
+// The typed fields are the normalized domain view of the event: adapters
+// fill them (directly or via FillTypedFromPayload) so consumers do not have
+// to reverse-engineer backend-specific Payload keys. Payload is retained
+// verbatim for wire compatibility with existing subscribers.
 type Event struct {
 	// Type is the type of event.
 	Type EventType
@@ -118,4 +126,139 @@ type Event struct {
 	Workspace *Workspace
 	// Payload contains additional event-specific data.
 	Payload map[string]interface{}
+
+	WindowID      string
+	Title         string
+	Floating      *bool
+	Fullscreen    *bool
+	OverviewOpen  *bool
+	WorkspaceName string
+}
+
+// FillTypedFromPayload derives the typed fields from Window and the
+// conventional Payload keys ("address"/"id", "title", "floating",
+// "fullscreen"/"is_fullscreen", "is_open", "name") when they are unset.
+// It is idempotent and never overwrites an explicitly set typed field.
+func (e *Event) FillTypedFromPayload() {
+	if e.Window != nil {
+		if e.WindowID == "" {
+			e.WindowID = e.Window.ID
+		}
+		if e.Title == "" {
+			e.Title = e.Window.Title
+		}
+		if e.Floating == nil {
+			v := e.Window.IsFloating
+			e.Floating = &v
+		}
+		if e.Fullscreen == nil {
+			v := e.Window.IsFullscreen
+			e.Fullscreen = &v
+		}
+	}
+	if e.Payload == nil {
+		return
+	}
+	if e.WindowID == "" {
+		if id, ok := e.Payload["address"].(string); ok && id != "" {
+			e.WindowID = id
+		} else if id, ok := e.Payload["id"].(string); ok {
+			e.WindowID = id
+		} else if id, ok := e.Payload["id"].(int); ok {
+			e.WindowID = fmt.Sprintf("%d", id)
+		}
+	}
+	if e.Title == "" {
+		if title, ok := e.Payload["title"].(string); ok {
+			e.Title = title
+		}
+	}
+	if e.Floating == nil {
+		if v, ok := e.Payload["floating"].(bool); ok {
+			e.Floating = &v
+		}
+	}
+	if e.Fullscreen == nil {
+		if v, ok := e.Payload["fullscreen"].(bool); ok {
+			e.Fullscreen = &v
+		} else if v, ok := e.Payload["is_fullscreen"].(bool); ok {
+			e.Fullscreen = &v
+		}
+	}
+	if e.OverviewOpen == nil {
+		if v, ok := e.Payload["is_open"].(bool); ok {
+			e.OverviewOpen = &v
+		}
+	}
+	if e.WorkspaceName == "" {
+		if name, ok := e.Payload["name"].(string); ok {
+			e.WorkspaceName = name
+		}
+	}
+}
+
+// ResolvedWindowID returns the typed window id, falling back to Window
+// and then to the conventional Payload keys.
+func (e Event) ResolvedWindowID() string {
+	if e.WindowID != "" {
+		return e.WindowID
+	}
+	if e.Window != nil && e.Window.ID != "" {
+		return e.Window.ID
+	}
+	if e.Payload == nil {
+		return ""
+	}
+	if id, ok := e.Payload["address"].(string); ok {
+		return id
+	}
+	if id, ok := e.Payload["id"].(string); ok {
+		return id
+	}
+	if id, ok := e.Payload["id"].(int); ok {
+		return fmt.Sprintf("%d", id)
+	}
+	return ""
+}
+
+// ResolvedTitle returns the typed title, falling back to Window and Payload.
+func (e Event) ResolvedTitle() string {
+	if e.Title != "" {
+		return e.Title
+	}
+	if e.Window != nil && e.Window.Title != "" {
+		return e.Window.Title
+	}
+	if e.Payload != nil {
+		if title, ok := e.Payload["title"].(string); ok {
+			return title
+		}
+	}
+	return ""
+}
+
+// FloatingValue reports the floating flag from typed fields or Payload.
+func (e Event) FloatingValue() (bool, bool) {
+	if e.Floating != nil {
+		return *e.Floating, true
+	}
+	if e.Payload != nil {
+		if v, ok := e.Payload["floating"].(bool); ok {
+			return v, true
+		}
+	}
+	return false, false
+}
+
+// OverviewOpenValue reports the overview state from typed fields or Payload.
+func (e Event) OverviewOpenValue() (bool, bool) {
+	if e.OverviewOpen != nil {
+		return *e.OverviewOpen, true
+	}
+	if e.Payload != nil {
+		if v, ok := e.Payload["is_open"].(bool); ok {
+			return v, true
+		}
+	}
+	return false, false
 }

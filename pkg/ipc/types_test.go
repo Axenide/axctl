@@ -46,3 +46,35 @@ func TestAppearanceKeyRoundTripForGeneratedConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestEventFillTypedFromPayload(t *testing.T) {
+	open := true
+	e := Event{Payload: map[string]interface{}{"address": "0x1", "title": "T", "floating": true, "is_open": open}}
+	e.FillTypedFromPayload()
+	if e.ResolvedWindowID() != "0x1" || e.WindowID != "0x1" {
+		t.Fatalf("window id = %q/%q", e.WindowID, e.ResolvedWindowID())
+	}
+	if e.ResolvedTitle() != "T" {
+		t.Fatalf("title = %q", e.ResolvedTitle())
+	}
+	if v, ok := e.FloatingValue(); !ok || !v {
+		t.Fatalf("floating = %v,%v", v, ok)
+	}
+	if v, ok := e.OverviewOpenValue(); !ok || !v {
+		t.Fatalf("overview = %v,%v", v, ok)
+	}
+}
+
+func TestEventResolvedWindowIDFromIntPayloadAndWindow(t *testing.T) {
+	e := Event{Payload: map[string]interface{}{"id": 42}}
+	if got := e.ResolvedWindowID(); got != "42" {
+		t.Fatalf("int id: got %q", got)
+	}
+	w := Event{Window: &Window{ID: "w1", Title: "Win"}}
+	if got := w.ResolvedWindowID(); got != "w1" {
+		t.Fatalf("window id: got %q", got)
+	}
+	if got := w.ResolvedTitle(); got != "Win" {
+		t.Fatalf("window title: got %q", got)
+	}
+}

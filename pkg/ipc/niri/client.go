@@ -1150,6 +1150,7 @@ func (n *Niri) Subscribe() (<-chan ipc.Event, error) {
 			for name, data := range raw {
 				n.handleEvent(name, data, &event)
 			}
+			event.FillTypedFromPayload()
 
 			if event.Type != "" {
 				select {
