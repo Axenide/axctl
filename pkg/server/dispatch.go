@@ -92,7 +92,7 @@ func routeForMethod(method string) (handlerKind, string, bool) {
 func (s *Server) dispatchRequest(req Request) (result any, err error, handled bool, subscribed bool) {
 	method := req.Method
 	if method == "Overview.Toggle" {
-		return nil, s.compositor.ToggleOverview(), true, false
+		return nil, s.workspaces.ToggleOverview(), true, false
 	}
 	if method == "Service.Status" {
 		return s.serviceStatus(), nil, true, false

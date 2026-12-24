@@ -27,7 +27,18 @@ type keyMonitorBackend interface {
 }
 
 type Server struct {
+	// compositor is retained for descriptor/name queries and config handler
+	// construction; day-to-day operations go through the narrow capability
+	// fields below, derived from it at construction.
 	compositor    ipc.Compositor
+	windows       ipc.WindowManager
+	workspaces    ipc.WorkspaceManager
+	monitors      ipc.MonitorManager
+	layouts       ipc.LayoutManager
+	configs       ipc.ConfigManager
+	sysManager    ipc.SystemManager
+	events        ipc.EventSource
+	capabilities  ipc.CapabilityProvider
 	socketPath    string
 	cache         *ipc.StateCache
 	cfgState      *ConfigState
@@ -130,6 +141,16 @@ func NewWithOptions(c ipc.Compositor, path string, opts *Options) *Server {
 		idleMgr:      idleMgr,
 		servicesCtx:  servicesCtx,
 		servicesStop: servicesStop,
+	}
+	if c != nil {
+		s.windows = c
+		s.workspaces = c
+		s.monitors = c
+		s.layouts = c
+		s.configs = c
+		s.sysManager = c
+		s.events = c
+		s.capabilities = c
 	}
 	apps := opts.Applications
 	if apps == nil {
@@ -268,21 +289,21 @@ func (s *Server) StartServices() {
 }
 
 func (s *Server) initCache() {
-	w, err := s.compositor.ListWindows()
+	w, err := s.windows.ListWindows()
 	if err == nil {
 		s.cache.SetWindows(w)
 	}
 
-	if activeID, err := s.compositor.ActiveWindow(); err == nil && activeID != "" {
+	if activeID, err := s.windows.ActiveWindow(); err == nil && activeID != "" {
 		s.cache.MarkWindowFocused(activeID)
 	}
 
-	ws, err := s.compositor.ListWorkspaces()
+	ws, err := s.workspaces.ListWorkspaces()
 	if err == nil {
 		s.cache.SetWorkspaces(ws)
 	}
 
-	m, err := s.compositor.ListMonitors()
+	m, err := s.monitors.ListMonitors()
 	if err == nil {
 		s.cache.SetMonitors(m)
 	}
@@ -362,7 +383,7 @@ func (s *Server) applyGeneratedConfig(mutate func(state *ConfigState) (ipc.Confi
 }
 
 func (s *Server) listLayouts() (ipc.Layouts, error) {
-	items, err := s.compositor.ListLayouts()
+	items, err := s.layouts.ListLayouts()
 	if err != nil {
 		return ipc.Layouts{}, err
 	}
@@ -389,7 +410,7 @@ func (s *Server) listLayouts() (ipc.Layouts, error) {
 }
 
 func (s *Server) currentLayout() (ipc.Layout, error) {
-	items, err := s.compositor.ListLayouts()
+	items, err := s.layouts.ListLayouts()
 	if err != nil {
 		return ipc.Layout{}, err
 	}
@@ -405,7 +426,7 @@ func (s *Server) currentLayout() (ipc.Layout, error) {
 }
 
 func (s *Server) cycleLayout(direction int, wrap *bool) (ipc.Layout, error) {
-	items, err := s.compositor.ListLayouts()
+	items, err := s.layouts.ListLayouts()
 	if err != nil {
 		return ipc.Layout{}, err
 	}
@@ -439,7 +460,7 @@ func (s *Server) cycleLayout(direction int, wrap *bool) (ipc.Layout, error) {
 		}
 	}
 	target := items[nextIdx]
-	if err := s.compositor.SetLayout(target.Name); err != nil {
+	if err := s.layouts.SetLayout(target.Name); err != nil {
 		return ipc.Layout{}, err
 	}
 	for i := range items {
@@ -485,7 +506,7 @@ func (s *Server) resolveID(id string) (string, error) {
 	if s.compositor == nil {
 		return "", fmt.Errorf("no supported compositor is available")
 	}
-	return s.compositor.ActiveWindow()
+	return s.windows.ActiveWindow()
 }
 
 func (s *Server) handleConnection(conn net.Conn) {

@@ -8,7 +8,7 @@ import (
 )
 
 func (s *Server) watchEvents() {
-	events, err := s.compositor.Subscribe()
+	events, err := s.events.Subscribe()
 	if err != nil {
 		fmt.Printf("[Server] Error subscribing to events: %v\n", err)
 		return

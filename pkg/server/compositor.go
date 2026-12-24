@@ -11,7 +11,7 @@ func (s *Server) handleWindows(action string, raw json.RawMessage) (any, error) 
 	case "List":
 		return s.cache.GetWindows(), nil
 	case "Active":
-		activeID, err := s.compositor.ActiveWindow()
+		activeID, err := s.windows.ActiveWindow()
 		if err != nil {
 			return nil, err
 		}
@@ -23,7 +23,7 @@ func (s *Server) handleWindows(action string, raw json.RawMessage) (any, error) 
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
-		return nil, s.compositor.FocusWindow(p.ID)
+		return nil, s.windows.FocusWindow(p.ID)
 	case "FocusDir":
 		var p struct {
 			Direction string `json:"direction"`
@@ -31,7 +31,7 @@ func (s *Server) handleWindows(action string, raw json.RawMessage) (any, error) 
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
-		return nil, s.compositor.FocusDir(p.Direction)
+		return nil, s.windows.FocusDir(p.Direction)
 	case "Close":
 		var p struct {
 			ID string `json:"id"`
@@ -40,7 +40,7 @@ func (s *Server) handleWindows(action string, raw json.RawMessage) (any, error) 
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		id, _ := s.resolveID(p.ID)
-		return nil, s.compositor.CloseWindow(id)
+		return nil, s.windows.CloseWindow(id)
 	case "Move":
 		var p struct {
 			ID        string `json:"id"`
@@ -50,7 +50,7 @@ func (s *Server) handleWindows(action string, raw json.RawMessage) (any, error) 
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		id, _ := s.resolveID(p.ID)
-		return nil, s.compositor.MoveWindow(id, p.Direction)
+		return nil, s.windows.MoveWindow(id, p.Direction)
 	case "Resize":
 		var p struct {
 			ID     string `json:"id"`
@@ -61,7 +61,7 @@ func (s *Server) handleWindows(action string, raw json.RawMessage) (any, error) 
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		id, _ := s.resolveID(p.ID)
-		return nil, s.compositor.ResizeWindow(id, p.Width, p.Height)
+		return nil, s.windows.ResizeWindow(id, p.Width, p.Height)
 	case "ToggleFloating":
 		var p struct {
 			ID string `json:"id"`
@@ -70,7 +70,7 @@ func (s *Server) handleWindows(action string, raw json.RawMessage) (any, error) 
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		id, _ := s.resolveID(p.ID)
-		return nil, s.compositor.ToggleFloating(id)
+		return nil, s.windows.ToggleFloating(id)
 	case "Fullscreen":
 		var p struct {
 			ID    string `json:"id"`
@@ -80,7 +80,7 @@ func (s *Server) handleWindows(action string, raw json.RawMessage) (any, error) 
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		id, _ := s.resolveID(p.ID)
-		return nil, s.compositor.SetFullscreen(id, p.State)
+		return nil, s.windows.SetFullscreen(id, p.State)
 	case "Maximize":
 		var p struct {
 			ID    string `json:"id"`
@@ -90,7 +90,7 @@ func (s *Server) handleWindows(action string, raw json.RawMessage) (any, error) 
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		id, _ := s.resolveID(p.ID)
-		return nil, s.compositor.SetMaximized(id, p.State)
+		return nil, s.windows.SetMaximized(id, p.State)
 	case "FakeFullscreen":
 		var p struct {
 			ID    string `json:"id"`
@@ -100,7 +100,7 @@ func (s *Server) handleWindows(action string, raw json.RawMessage) (any, error) 
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		id, _ := s.resolveID(p.ID)
-		return nil, s.compositor.SetFakeFullscreen(id, p.State)
+		return nil, s.windows.SetFakeFullscreen(id, p.State)
 	case "Pin":
 		var p struct {
 			ID    string `json:"id"`
@@ -110,7 +110,7 @@ func (s *Server) handleWindows(action string, raw json.RawMessage) (any, error) 
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		id, _ := s.resolveID(p.ID)
-		return nil, s.compositor.PinWindow(id, p.State)
+		return nil, s.windows.PinWindow(id, p.State)
 	case "ToggleGroup":
 		var p struct {
 			ID string `json:"id"`
@@ -119,7 +119,7 @@ func (s *Server) handleWindows(action string, raw json.RawMessage) (any, error) 
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		id, _ := s.resolveID(p.ID)
-		return nil, s.compositor.ToggleGroup(id)
+		return nil, s.windows.ToggleGroup(id)
 	case "GroupNav":
 		var p struct {
 			Direction string `json:"direction"`
@@ -127,7 +127,7 @@ func (s *Server) handleWindows(action string, raw json.RawMessage) (any, error) 
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
-		return nil, s.compositor.GroupNav(p.Direction)
+		return nil, s.windows.GroupNav(p.Direction)
 	case "LayoutProp":
 		var p struct {
 			ID    string `json:"id"`
@@ -138,7 +138,7 @@ func (s *Server) handleWindows(action string, raw json.RawMessage) (any, error) 
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		id, _ := s.resolveID(p.ID)
-		return nil, s.compositor.SetLayoutProperty(id, p.Key, p.Value)
+		return nil, s.windows.SetLayoutProperty(id, p.Key, p.Value)
 	case "MovePixel":
 		var p struct {
 			ID string `json:"id"`
@@ -149,7 +149,7 @@ func (s *Server) handleWindows(action string, raw json.RawMessage) (any, error) 
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		id, _ := s.resolveID(p.ID)
-		return nil, s.compositor.MoveWindowPixel(id, p.X, p.Y)
+		return nil, s.windows.MoveWindowPixel(id, p.X, p.Y)
 	case "MoveToWorkspaceSilent":
 		var p struct {
 			WindowID    string `json:"window_id"`
@@ -159,7 +159,7 @@ func (s *Server) handleWindows(action string, raw json.RawMessage) (any, error) 
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		id, _ := s.resolveID(p.WindowID)
-		return nil, s.compositor.MoveToWorkspaceSilent(id, p.WorkspaceID)
+		return nil, s.workspaces.MoveToWorkspaceSilent(id, p.WorkspaceID)
 	}
 	return nil, fmt.Errorf("method not found")
 }
@@ -169,7 +169,7 @@ func (s *Server) handleWorkspaces(action string, raw json.RawMessage) (any, erro
 	case "List":
 		return s.cache.GetWorkspaces(), nil
 	case "Active":
-		ws, err := s.compositor.ActiveWorkspace()
+		ws, err := s.workspaces.ActiveWorkspace()
 		if err != nil {
 			return nil, err
 		}
@@ -181,7 +181,7 @@ func (s *Server) handleWorkspaces(action string, raw json.RawMessage) (any, erro
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
-		return nil, s.compositor.SwitchWorkspace(p.ID)
+		return nil, s.workspaces.SwitchWorkspace(p.ID)
 	case "MoveTo":
 		var p struct {
 			WindowID    string `json:"window_id"`
@@ -191,7 +191,7 @@ func (s *Server) handleWorkspaces(action string, raw json.RawMessage) (any, erro
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		id, _ := s.resolveID(p.WindowID)
-		return nil, s.compositor.MoveToWorkspace(id, p.WorkspaceID)
+		return nil, s.workspaces.MoveToWorkspace(id, p.WorkspaceID)
 	case "ToggleSpecial":
 		var p struct {
 			Name string `json:"name"`
@@ -199,7 +199,7 @@ func (s *Server) handleWorkspaces(action string, raw json.RawMessage) (any, erro
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
-		return nil, s.compositor.ToggleSpecialWorkspace(p.Name)
+		return nil, s.workspaces.ToggleSpecialWorkspace(p.Name)
 	}
 	return nil, fmt.Errorf("method not found")
 }
@@ -215,7 +215,7 @@ func (s *Server) handleMonitors(action string, raw json.RawMessage) (any, error)
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
-		return nil, s.compositor.FocusMonitor(p.ID)
+		return nil, s.monitors.FocusMonitor(p.ID)
 	case "MoveTo":
 		var p struct {
 			WindowID  string `json:"window_id"`
@@ -225,7 +225,7 @@ func (s *Server) handleMonitors(action string, raw json.RawMessage) (any, error)
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
 		id, _ := s.resolveID(p.WindowID)
-		return nil, s.compositor.MoveToMonitor(id, p.MonitorID)
+		return nil, s.monitors.MoveToMonitor(id, p.MonitorID)
 	case "SetDpms":
 		var p struct {
 			MonitorID string `json:"monitor_id"`
@@ -234,7 +234,7 @@ func (s *Server) handleMonitors(action string, raw json.RawMessage) (any, error)
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
-		return nil, s.compositor.SetDpms(p.MonitorID, p.On)
+		return nil, s.monitors.SetDpms(p.MonitorID, p.On)
 	}
 	return nil, fmt.Errorf("method not found")
 }
@@ -253,12 +253,12 @@ func (s *Server) handleLayouts(action string, raw json.RawMessage) (any, error) 
 		if p.Name == "" {
 			return nil, errors.New("layout name is required")
 		}
-		if items, lerr := s.compositor.ListLayouts(); lerr == nil && len(items) > 0 {
+		if items, lerr := s.layouts.ListLayouts(); lerr == nil && len(items) > 0 {
 			if !layoutExists(items, p.Name) {
 				return nil, fmt.Errorf("layout %q is not available; use Layout.List to see options", p.Name)
 			}
 		}
-		return nil, s.compositor.SetLayout(p.Name)
+		return nil, s.layouts.SetLayout(p.Name)
 	case "Current":
 		return s.currentLayout()
 	case "Next", "Prev":

@@ -21,7 +21,7 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 		if s.isNiri() || (s.isMango() && isCachedAppearanceKey(p.Key)) {
 			return s.cfgState.GetKey(p.Key)
 		}
-		return s.compositor.GetConfig(p.Key)
+		return s.configs.GetConfig(p.Key)
 	case "Set":
 		var p struct {
 			Key   string      `json:"key"`
@@ -35,7 +35,7 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 				return st.PlanSetKey(p.Key, p.Value)
 			})
 		}
-		return nil, s.compositor.SetConfig(p.Key, p.Value)
+		return nil, s.configs.SetConfig(p.Key, p.Value)
 	case "Apply":
 		var p struct {
 			Payload string `json:"payload"`
@@ -83,11 +83,11 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 				})
 			}
 			if err == nil && len(runtimeConfigs) > 0 {
-				err = s.compositor.BatchConfig(runtimeConfigs)
+				err = s.configs.BatchConfig(runtimeConfigs)
 			}
 			return nil, err
 		}
-		return nil, s.compositor.BatchConfig(p.Configs)
+		return nil, s.configs.BatchConfig(p.Configs)
 	case "KeybindsBatch":
 		var p struct {
 			Payload string `json:"payload"`
@@ -104,7 +104,7 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 				return st.PlanApplyKeybinds(kbPayload)
 			})
 		}
-		err := s.compositor.BatchKeybinds(p.Payload)
+		err := s.configs.BatchKeybinds(p.Payload)
 		if serr := s.mergeKeybindsPayload(p.Payload); serr == nil {
 			s.syncKeyMonitor()
 		}
@@ -116,11 +116,11 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %v", err)
 		}
-		return nil, s.compositor.RawBatch(p.Command)
+		return nil, s.configs.RawBatch(p.Command)
 	case "Reload":
-		return nil, s.compositor.ReloadConfig()
+		return nil, s.configs.ReloadConfig()
 	case "GetAnimations":
-		return s.compositor.GetAnimations()
+		return s.configs.GetAnimations()
 	case "BindKey":
 		var p struct {
 			Mods    string `json:"mods"`
@@ -155,12 +155,12 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 			var err error
 			if !s.isNiri() {
 				if b, merr := json.Marshal(ipc.BatchKeybindsPayload{Binds: []ipc.Keybind{bind}}); merr == nil {
-					err = s.compositor.BatchKeybinds(string(b))
+					err = s.configs.BatchKeybinds(string(b))
 				}
 			}
 			return nil, err
 		}
-		return nil, s.compositor.BindKey(p.Mods, p.Key, p.Command)
+		return nil, s.configs.BindKey(p.Mods, p.Key, p.Command)
 	case "UnbindKey":
 		var p struct {
 			Mods string `json:"mods"`
@@ -184,11 +184,11 @@ func (s *Server) handleConfig(action string, raw json.RawMessage) (any, error) {
 			}
 			var err error
 			if !s.isNiri() {
-				err = s.compositor.UnbindKey(p.Mods, p.Key)
+				err = s.configs.UnbindKey(p.Mods, p.Key)
 			}
 			return nil, err
 		}
-		return nil, s.compositor.UnbindKey(p.Mods, p.Key)
+		return nil, s.configs.UnbindKey(p.Mods, p.Key)
 	}
 	return nil, fmt.Errorf("method not found")
 }
