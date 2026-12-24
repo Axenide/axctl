@@ -653,6 +653,13 @@ func EventToText(evt ipc.Event) string {
 		return "FULLSCREEN_CHANGED"
 	case ipc.EventFocusedMonitorChanged:
 		return "FOCUSED_MONITOR_CHANGED"
+	case ipc.EventWindowGeometryChanged:
+		if evt.Window != nil {
+			return "WINDOW_GEOMETRY_CHANGED: " + evt.Window.ID
+		}
+		return "WINDOW_GEOMETRY_CHANGED"
+	case ipc.EventCacheRefreshed:
+		return "CACHE_REFRESHED"
 	default:
 		return "UNKNOWN_EVENT"
 	}
