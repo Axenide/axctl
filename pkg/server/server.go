@@ -12,6 +12,7 @@ import (
 	"axctl/pkg/applications"
 	"axctl/pkg/config"
 	"axctl/pkg/icons"
+	"axctl/pkg/idle"
 	"axctl/pkg/ipc"
 	"axctl/pkg/keymon"
 	"axctl/pkg/mpris"
@@ -32,7 +33,7 @@ type Server struct {
 	keyMon        *keymon.Monitor
 	clients       map[net.Conn]*eventClient
 	clientsMu     sync.RWMutex
-	idleMgr       *IdleManager
+	idleMgr       *idle.IdleManager
 	media         mediaPlayerClient
 	mediaErr      error
 	clipboard     *clipboardService
@@ -80,7 +81,7 @@ func (ec *eventClient) writeLoop() {
 }
 
 func New(c ipc.Compositor, path string) *Server {
-	idleMgr, err := NewIdleManager()
+	idleMgr, err := idle.NewIdleManager()
 	if err != nil {
 		fmt.Printf("Warning: Failed to initialize Wayland Idle Manager: %v\n", err)
 	}

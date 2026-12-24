@@ -1,6 +1,7 @@
 package server
 
 import (
+	"axctl/pkg/idle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,7 +10,7 @@ import (
 
 var errIdleUnavailable = errors.New("Idle management not supported on this session")
 
-func (s *Server) idleManager() (*IdleManager, error) {
+func (s *Server) idleManager() (*idle.IdleManager, error) {
 	if s.idleMgr == nil {
 		return nil, errIdleUnavailable
 	}
