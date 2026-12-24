@@ -80,26 +80,75 @@ func (ec *eventClient) writeLoop() {
 	}
 }
 
+// Options carries pre-built dependencies for NewWithOptions. A nil field
+// means "construct the default" exactly as New historically did; a non-nil
+// field is used as-is and its constructor (and warning) is skipped. The
+// zero Options is therefore equivalent to New.
+type Options struct {
+	IdleManager   *idle.IdleManager
+	DisableIdle   bool
+	IconResolver  *icons.Resolver
+	KeyMonitor    *keymon.Monitor
+	Applications  *applications.Catalog
+	Notifications *notifications.Service
+	Tray          *tray.Service
+	Media         mediaPlayerClient
+	MediaErr      error
+	HasMediaErr   bool
+}
+
 func New(c ipc.Compositor, path string) *Server {
-	idleMgr, err := idle.NewIdleManager()
-	if err != nil {
-		fmt.Printf("Warning: Failed to initialize Wayland Idle Manager: %v\n", err)
+	return NewWithOptions(c, path, nil)
+}
+
+// NewWithOptions constructs a Server, using any pre-built dependencies from
+// opts and constructing the rest as before (degrading with a warning when a
+// service cannot start, matching the historical New behavior).
+func NewWithOptions(c ipc.Compositor, path string, opts *Options) *Server {
+	if opts == nil {
+		opts = &Options{}
+	}
+	var idleMgr *idle.IdleManager
+	if opts.IdleManager != nil {
+		idleMgr = opts.IdleManager
+	} else if !opts.DisableIdle {
+		var err error
+		idleMgr, err = idle.NewIdleManager()
+		if err != nil {
+			fmt.Printf("Warning: Failed to initialize Wayland Idle Manager: %v\n", err)
+		}
 	}
 
 	servicesCtx, servicesStop := context.WithCancel(context.Background())
+	iconResolver := opts.IconResolver
+	if iconResolver == nil {
+		iconResolver = icons.NewResolver()
+	}
+	keyMon := opts.KeyMonitor
+	if keyMon == nil {
+		keyMon = keymon.NewMonitor()
+	}
 	s := &Server{
 		compositor:   c,
 		socketPath:   path,
 		cache:        ipc.NewStateCache(),
 		cfgState:     NewConfigState(),
-		iconResolver: icons.NewResolver(),
-		keyMon:       keymon.NewMonitor(),
+		iconResolver: iconResolver,
+		keyMon:       keyMon,
 		clients:      make(map[net.Conn]*eventClient),
 		idleMgr:      idleMgr,
 		servicesCtx:  servicesCtx,
 		servicesStop: servicesStop,
 	}
-	if apps, appsErr := applications.NewCatalog(); appsErr == nil {
+	apps := opts.Applications
+	if apps == nil {
+		var appsErr error
+		apps, appsErr = applications.NewCatalog()
+		if appsErr != nil {
+			fmt.Printf("Warning: Failed to initialize application catalog: %v\n", appsErr)
+		}
+	}
+	if apps != nil {
 		s.apps = apps
 		if watchErr := apps.StartWatching(servicesCtx, func([]applications.Entry) {
 			s.mu.Lock()
@@ -110,20 +159,27 @@ func New(c ipc.Compositor, path string) *Server {
 		}); watchErr != nil {
 			fmt.Printf("Warning: Failed to watch application entries: %v\n", watchErr)
 		}
-	} else {
-		fmt.Printf("Warning: Failed to initialize application catalog: %v\n", appsErr)
 	}
-	if service, serviceErr := notifications.New(); serviceErr == nil {
+	if opts.Notifications != nil {
+		s.notifications = opts.Notifications
+	} else if service, serviceErr := notifications.New(); serviceErr == nil {
 		s.notifications = service
 	} else {
 		fmt.Printf("Warning: Failed to initialize notification service: %v\n", serviceErr)
 	}
-	if service, serviceErr := tray.New(); serviceErr == nil {
+	if opts.Tray != nil {
+		s.tray = opts.Tray
+	} else if service, serviceErr := tray.New(); serviceErr == nil {
 		s.tray = service
 	} else {
 		fmt.Printf("Warning: Failed to initialize tray service: %v\n", serviceErr)
 	}
-	if client, err := mpris.Connect(); err == nil {
+	if opts.Media != nil {
+		s.media = opts.Media
+		s.mediaErr = opts.MediaErr
+	} else if opts.HasMediaErr {
+		s.mediaErr = opts.MediaErr
+	} else if client, err := mpris.Connect(); err == nil {
 		s.media = client
 	} else {
 		s.mediaErr = err
