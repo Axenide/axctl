@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -31,4 +32,26 @@ func SetDarkMode(on bool) error {
 		return fmt.Errorf("gsettings set failed: %v", err)
 	}
 	return nil
+}
+
+func (s *Server) handleDarkmode(action string, _ json.RawMessage) (any, error) {
+	switch action {
+	case "On":
+		return nil, SetDarkMode(true)
+	case "Off":
+		return nil, SetDarkMode(false)
+	case "Toggle":
+		dark, err := IsDarkMode()
+		if err != nil {
+			return nil, err
+		}
+		return nil, SetDarkMode(!dark)
+	case "Status":
+		dark, err := IsDarkMode()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]bool{"dark": dark}, nil
+	}
+	return nil, fmt.Errorf("method not found")
 }

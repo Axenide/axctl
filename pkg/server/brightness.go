@@ -2,6 +2,8 @@ package server
 
 import (
 	"bufio"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -428,4 +430,111 @@ func RestoreBrightness(name string) error {
 		return fmt.Errorf("no saved brightness for %q", name)
 	}
 	return SetBrightness(name, pct/100)
+}
+
+func (s *Server) handleBrightness(action string, raw json.RawMessage) (any, error) {
+	switch action {
+	case "List":
+		var p struct {
+			Monitor string `json:"monitor"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %v", err)
+		}
+		if p.Monitor == "" {
+			return ListBrightness()
+		}
+		targets, err := resolveTargets(p.Monitor)
+		if err != nil {
+			return nil, err
+		}
+		return targets, nil
+	case "Get":
+		var p struct {
+			Monitor string `json:"monitor"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %v", err)
+		}
+		if p.Monitor == "" {
+			return nil, errors.New("monitor name is required")
+		}
+		v, err := GetBrightness(p.Monitor)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]float64{"brightness": v}, nil
+	case "Set":
+		var p struct {
+			Monitor string  `json:"monitor"`
+			Value   float64 `json:"value"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %v", err)
+		}
+		if p.Monitor == "" {
+			targets, err := ListBrightness()
+			if err != nil {
+				return nil, err
+			}
+			applied := false
+			for _, d := range targets {
+				if applyErr := applyTo(d, p.Value); applyErr == nil {
+					applied = true
+					if cur, ok := readBroadcastValue(d); ok {
+						s.broadcastBrightnessChange(MonitorKey(d), cur)
+					}
+				}
+			}
+			if !applied {
+				return nil, errors.New("no monitors available")
+			}
+			return "ok", nil
+		}
+		if err := SetBrightness(p.Monitor, p.Value); err != nil {
+			return nil, err
+		}
+		targets, _ := resolveTargets(p.Monitor)
+		for _, d := range targets {
+			if cur, ok := readBroadcastValue(d); ok {
+				s.broadcastBrightnessChange(MonitorKey(d), cur)
+			}
+		}
+		return nil, nil
+	case "Adjust":
+		var p struct {
+			Monitor string  `json:"monitor"`
+			Delta   float64 `json:"delta"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %v", err)
+		}
+		if err := AdjustBrightness(p.Monitor, p.Delta); err != nil {
+			return nil, err
+		}
+		targets, _ := resolveTargets(p.Monitor)
+		for _, d := range targets {
+			if cur, ok := readBroadcastValue(d); ok {
+				s.broadcastBrightnessChange(MonitorKey(d), cur)
+			}
+		}
+		return nil, nil
+	case "Save":
+		var p struct {
+			Monitor string `json:"monitor"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %v", err)
+		}
+		return nil, SaveBrightness(p.Monitor)
+	case "Restore":
+		var p struct {
+			Monitor string `json:"monitor"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %v", err)
+		}
+		return nil, RestoreBrightness(p.Monitor)
+	}
+	return nil, fmt.Errorf("method not found")
 }
