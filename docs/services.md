@@ -248,7 +248,12 @@ External devices also carry a `model` parsed from EDID when available
 
 Permissions are the kernel's usual ones and are not bypassed: writing a
 backlight usually requires the `video` group, and opening `/dev/i2c-*`
-requires the `i2c` group. Permission errors say so explicitly.
+requires the `i2c` group. Permission errors say so explicitly. The installers
+(`make install` and `install.sh`, when run with sudo on non-NixOS systems)
+add the invoking user to both groups — creating them if missing — and fix
+the current device nodes' groups; log out and back in for the membership to
+take effect. On NixOS, add `video` and `i2c` to
+`users.users.<name>.extraGroups` and set `hardware.i2c.enable = true`.
 
 Exposed values are fractions from 0 to 1. A 0% request to an internal panel
 maps to the smallest nonzero step (ceil of 1% of its range, at least one raw

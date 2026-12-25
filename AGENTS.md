@@ -4,7 +4,7 @@ Axctl is a single Go binary (module `axctl`, Go 1.27.1+) with daemon and CLI rol
 
 ## Commands
 
-- Build: `go build -o axctl .` (`make build` is the same). Avoid `make install` unless explicitly installing: it sudo-installs to `/usr/local/bin/axctl` and deletes the local binary.
+- Build: `go build -o axctl .` (`make build` is the same). Avoid `make install` unless explicitly installing: it sudo-installs to `/usr/local/bin/axctl`, deletes the local binary, and adds the target user to the `video`/`i2c` groups brightness needs (same in `install.sh`).
 - Focused tests:
   - Root CLI/docs/source: `go test . -run 'TestSourceCommands|TestDocsCommands' -count=1 -v`
   - One package/test: `go test ./pkg/ipc/niri -run '^TestListWindowsParsing$' -count=1`

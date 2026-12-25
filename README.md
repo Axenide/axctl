@@ -206,7 +206,11 @@ saved devices, or use a specific device ID. Saved values persist across reboots
 in `$XDG_CONFIG_HOME/axctl/brightness.tsv`. Rapid `set`/`adjust` calls are
 coalesced per device inside the daemon (see the services reference); each
 successful hardware apply emits an `Event.BrightnessChanged` notification on
-the subscribe channel with `{monitor, value}`.
+the subscribe channel with `{monitor, value}`. Brightness needs the `video`
+group (internal panels) and the `i2c` group (external monitors): the
+installers add both automatically on non-NixOS systems — log out and back in
+afterwards. On NixOS, add them to `users.users.<name>.extraGroups` (and set
+`hardware.i2c.enable = true`).
 
 ### Notes on IDs
 
