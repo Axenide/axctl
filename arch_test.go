@@ -26,6 +26,7 @@ var compositorAdapters = map[string]bool{
 var leafServices = map[string]bool{
 	"axctl/pkg/applications":  true,
 	"axctl/pkg/audio":         true,
+	"axctl/pkg/audio/pulse":   true,
 	"axctl/pkg/brightness":    true,
 	"axctl/pkg/clipboard":     true,
 	"axctl/pkg/darkmode":      true,
