@@ -11,6 +11,7 @@ type TOMLConfig struct {
 	Input       *InputConfig       `toml:"input,omitempty"`
 	Clipboard   *ClipboardConfig   `toml:"clipboard,omitempty"`
 	Network     *NetworkConfig     `toml:"network,omitempty"`
+	Audio       *AudioConfig       `toml:"audio,omitempty"`
 	Keybinds    []KeybindConfig    `toml:"keybinds,omitempty"`
 	WindowRules []WindowRuleConfig `toml:"window_rules,omitempty"`
 	LayerRules  []LayerRuleConfig  `toml:"layer_rules,omitempty"`
@@ -22,6 +23,11 @@ type TOMLConfig struct {
 type ClipboardConfig struct {
 	Enabled *bool `toml:"enabled,omitempty"`
 	History *bool `toml:"history,omitempty"`
+}
+
+type AudioConfig struct {
+	Enabled *bool  `toml:"enabled,omitempty"`
+	Backend string `toml:"backend,omitempty"`
 }
 
 type NetworkConfig struct {

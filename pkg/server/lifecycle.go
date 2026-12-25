@@ -29,11 +29,17 @@ func (s *Server) Close() {
 	if s.network != nil {
 		_ = s.network.Close()
 	}
+	if s.audio != nil {
+		_ = s.audio.Close()
+	}
 }
 
 func (s *Server) StartServices() {
 	if s.network != nil {
 		s.network.Start(s.servicesCtx)
+	}
+	if s.audio != nil {
+		s.audio.Start(s.servicesCtx)
 	}
 	if s.brightness != nil {
 		s.brightness.Warm()

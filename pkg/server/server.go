@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"axctl/pkg/applications"
+	"axctl/pkg/audio"
 	"axctl/pkg/brightness"
 	"axctl/pkg/config"
 	"axctl/pkg/icons"
@@ -49,6 +50,7 @@ type Server struct {
 	clipboardErr  error
 	brightness    *brightness.Service
 	network       *network.Service
+	audio         *audio.Service
 
 	mu           sync.RWMutex
 	overviewOpen *bool
@@ -95,6 +97,8 @@ type Options struct {
 	Brightness     *brightness.Service
 	Network        *network.Service
 	DisableNetwork bool
+	Audio          *audio.Service
+	DisableAudio   bool
 }
 
 func New(bundle ipc.Bundle, path string) *Server {
@@ -143,6 +147,14 @@ func NewWithOptions(bundle ipc.Bundle, path string, opts *Options) *Server {
 			networkSvc = network.NewService(nil)
 		}
 	}
+	audioSvc := opts.Audio
+	if audioSvc == nil {
+		if opts.DisableAudio {
+			audioSvc = audio.NewService(&audio.Options{Disabled: true})
+		} else {
+			audioSvc = audio.NewService(nil)
+		}
+	}
 	s := &Server{
 		bundle:       bundle,
 		socketPath:   path,
@@ -155,9 +167,11 @@ func NewWithOptions(bundle ipc.Bundle, path string, opts *Options) *Server {
 		servicesStop: servicesStop,
 		brightness:   brightnessSvc,
 		network:      networkSvc,
+		audio:        audioSvc,
 	}
 	brightnessSvc.SetOnChange(s.broadcastBrightnessChange)
 	networkSvc.SetOnEvent(s.broadcastNetworkEvent)
+	audioSvc.SetOnEvent(s.broadcastAudioEvent)
 	s.hub = newEventHub(s.cache, s.getOverviewOpen)
 	apps := opts.Applications
 	if apps == nil {

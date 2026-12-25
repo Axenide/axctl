@@ -192,6 +192,18 @@ func mergeConfig(dst, src *TOMLConfig) {
 		}
 	}
 
+	if src.Audio != nil {
+		if dst.Audio == nil {
+			dst.Audio = &AudioConfig{}
+		}
+		if src.Audio.Enabled != nil {
+			dst.Audio.Enabled = src.Audio.Enabled
+		}
+		if src.Audio.Backend != "" {
+			dst.Audio.Backend = src.Audio.Backend
+		}
+	}
+
 	if src.Network != nil {
 		if dst.Network == nil {
 			dst.Network = &NetworkConfig{}
