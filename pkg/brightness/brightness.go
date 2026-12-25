@@ -142,14 +142,15 @@ type Service struct {
 	ddcCoalesce       time.Duration
 	now               func() time.Time
 
-	mu        sync.Mutex
-	enumMu    sync.Mutex
-	devices   []Device
-	devicesAt time.Time
-	enumGen   uint64
-	known     map[string]cacheEntry
-	writers   map[string]*deviceWriter
-	closed    bool
+	mu         sync.Mutex
+	enumMu     sync.Mutex
+	devices    []Device
+	devicesAt  time.Time
+	enumGen    uint64
+	refreshing bool
+	known      map[string]cacheEntry
+	writers    map[string]*deviceWriter
+	closed     bool
 
 	onChangeMu sync.RWMutex
 	onChange   func(monitorKey string, value float64)
@@ -293,10 +294,58 @@ func (s *Service) invalidateEnumeration() {
 	s.mu.Unlock()
 }
 
+// Warm enumerates devices in the background so the first client request
+// does not pay the cold probing cost. The daemon calls it at startup.
+func (s *Service) Warm() {
+	go func() { _, _ = s.enumerated() }()
+}
+
+func (s *Service) cachedDevices() []Device {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return cloneDevices(s.devices)
+}
+
+func (s *Service) refreshAsync() {
+	s.mu.Lock()
+	if s.refreshing || len(s.devices) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	s.refreshing = true
+	s.mu.Unlock()
+	go func() {
+		defer func() {
+			s.mu.Lock()
+			s.refreshing = false
+			s.mu.Unlock()
+		}()
+		_, _ = s.enumerated()
+	}()
+}
+
+// listDevices returns the cached enumeration immediately when one exists
+// (refreshing it in the background once stale), and only blocks on a
+// blocking enumeration when nothing has been discovered yet.
+func (s *Service) listDevices() ([]Device, error) {
+	s.mu.Lock()
+	if len(s.devices) > 0 {
+		stale := s.now().Sub(s.devicesAt) >= s.enumerationTTL
+		devs := cloneDevices(s.devices)
+		s.mu.Unlock()
+		if stale {
+			s.refreshAsync()
+		}
+		return devs, nil
+	}
+	s.mu.Unlock()
+	return s.enumerated()
+}
+
 // List returns every known device with its current normalized value when
 // readable. The result is never nil.
 func (s *Service) List() ([]Device, error) {
-	devs, err := s.enumerated()
+	devs, err := s.listDevices()
 	if err != nil {
 		return []Device{}, err
 	}
@@ -311,6 +360,9 @@ func (s *Service) List() ([]Device, error) {
 
 // ListFiltered returns the devices an RPC filter would select, with values.
 func (s *Service) ListFiltered(name string) ([]Device, error) {
+	if name == "" {
+		return s.List()
+	}
 	targets, err := s.ResolveTargets(name)
 	if err != nil {
 		return nil, err
@@ -324,17 +376,7 @@ func (s *Service) ListFiltered(name string) ([]Device, error) {
 	return targets, nil
 }
 
-// ResolveTargets maps a monitor selector to concrete devices: "" and "all"
-// select everything, "backlight" selects every internal panel, anything
-// else must match a device Name.
-func (s *Service) ResolveTargets(name string) ([]Device, error) {
-	all, err := s.enumerated()
-	if err != nil {
-		return nil, err
-	}
-	if name == "" || name == "all" {
-		return all, nil
-	}
+func selectDevices(all []Device, name string) ([]Device, bool) {
 	if name == "backlight" {
 		var out []Device
 		for _, d := range all {
@@ -342,15 +384,44 @@ func (s *Service) ResolveTargets(name string) ([]Device, error) {
 				out = append(out, d)
 			}
 		}
-		if len(out) == 0 {
-			return nil, fmt.Errorf("no internal backlight devices")
-		}
-		return out, nil
+		return out, len(out) > 0
 	}
 	for _, d := range all {
 		if d.Name == name {
-			return []Device{d}, nil
+			return []Device{d}, true
 		}
+	}
+	return nil, false
+}
+
+// ResolveTargets maps a monitor selector to concrete devices: "" and "all"
+// select everything, "backlight" selects every internal panel, anything
+// else must match a device Name.
+//
+// A selector the cached enumeration can already satisfy is resolved from
+// the cache regardless of its age: slider-rate Set/Get/Adjust calls must
+// never pay a hardware re-probe just because the enumeration TTL expired.
+// A blocking enumeration happens only on a cache miss (nothing discovered
+// yet, or the named device is unknown), and List drives TTL refreshes.
+func (s *Service) ResolveTargets(name string) ([]Device, error) {
+	if name == "" || name == "all" {
+		if cached := s.cachedDevices(); len(cached) > 0 {
+			return cached, nil
+		}
+		return s.enumerated()
+	}
+	if selected, ok := selectDevices(s.cachedDevices(), name); ok {
+		return selected, nil
+	}
+	all, err := s.enumerated()
+	if err != nil {
+		return nil, err
+	}
+	if selected, ok := selectDevices(all, name); ok {
+		return selected, nil
+	}
+	if name == "backlight" {
+		return nil, fmt.Errorf("no internal backlight devices")
 	}
 	return nil, fmt.Errorf("monitor %q not found", name)
 }

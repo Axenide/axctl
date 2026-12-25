@@ -29,9 +29,13 @@ const (
 	hostAddressByte = 0x51
 	ddcWriteAddress = 0x6e
 
-	ddcGetAttempts       = 3
-	ddcProbeAttempts     = 2
-	ddcMaxParallelProbes = 8
+	ddcGetAttempts   = 3
+	ddcProbeAttempts = 1
+	// probeTimeout bounds how long enumeration waits for one bus. Some
+	// adapters block for ~1s per write on non-display buses (observed on
+	// an NVIDIA GPU I2C adapter); without a deadline the slowest bus
+	// would dominate every enumeration.
+	ddcProbeTimeout = 350 * time.Millisecond
 )
 
 // i2cTransport is one open I2C bus speaking to one slave at a time.
@@ -89,29 +93,60 @@ func (t *i2cFileTransport) Close() error { return t.f.Close() }
 // replies, bounded retries with backoff, and scaling against the maximum
 // the monitor itself reports instead of assuming 100.
 type ddcClient struct {
-	dir      string
-	attempts int
-	waitGet  time.Duration
-	waitSet  time.Duration
-	sleep    func(time.Duration)
+	dir          string
+	drmRoot      string
+	attempts     int
+	waitGet      time.Duration
+	waitSet      time.Duration
+	probeTimeout time.Duration
+	sleep        func(time.Duration)
 
 	mu         sync.Mutex
 	maxByBus   map[string]uint16
 	valueByBus map[string]cacheEntry
+	lastTx     map[string]time.Time
 	now        func() time.Time
 }
 
 func newDDCClient(dir string) *ddcClient {
 	return &ddcClient{
-		dir:        dir,
-		attempts:   ddcGetAttempts,
-		waitGet:    40 * time.Millisecond,
-		waitSet:    50 * time.Millisecond,
-		sleep:      time.Sleep,
-		maxByBus:   map[string]uint16{},
-		valueByBus: map[string]cacheEntry{},
-		now:        time.Now,
+		dir:          dir,
+		drmRoot:      "/sys/class/drm",
+		attempts:     ddcGetAttempts,
+		waitGet:      40 * time.Millisecond,
+		waitSet:      50 * time.Millisecond,
+		probeTimeout: ddcProbeTimeout,
+		sleep:        time.Sleep,
+		maxByBus:     map[string]uint16{},
+		valueByBus:   map[string]cacheEntry{},
+		lastTx:       map[string]time.Time{},
+		now:          time.Now,
 	}
+}
+
+// pace waits until at least gap has elapsed since the previous bus
+// transaction on this bus, and recordTx stamps a completed transaction.
+// Pacing before the next transaction (instead of sleeping after a Set)
+// keeps single writes fast while honoring the DDC/CI inter-message gap.
+func (c *ddcClient) pace(bus string, gap time.Duration) {
+	if gap <= 0 {
+		return
+	}
+	c.mu.Lock()
+	last, ok := c.lastTx[bus]
+	c.mu.Unlock()
+	if !ok {
+		return
+	}
+	if remaining := gap - c.now().Sub(last); remaining > 0 {
+		c.sleep(remaining)
+	}
+}
+
+func (c *ddcClient) recordTx(bus string) {
+	c.mu.Lock()
+	c.lastTx[bus] = c.now()
+	c.mu.Unlock()
 }
 
 func ddcChecksumFrame(payload []byte) []byte {
@@ -188,12 +223,13 @@ func (c *ddcClient) cachedMax(bus string) (uint16, bool) {
 // monitors answer with a leading null message or take longer than the
 // spec wait on the first transaction after standby, hence the extra read
 // attempts and retry loop.
-func (c *ddcClient) getVCP(t i2cTransport, vcp byte, attempts int) (vcpReply, error) {
+func (c *ddcClient) getVCP(t i2cTransport, bus string, vcp byte, attempts int) (vcpReply, error) {
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
 			c.sleep(time.Duration(attempt) * 50 * time.Millisecond)
 		}
+		c.pace(bus, c.waitSet)
 		if err := t.SetSlave(i2cSlaveAddressDDC); err != nil {
 			lastErr = err
 			continue
@@ -202,6 +238,7 @@ func (c *ddcClient) getVCP(t i2cTransport, vcp byte, attempts int) (vcpReply, er
 			lastErr = err
 			continue
 		}
+		c.recordTx(bus)
 		c.sleep(c.waitGet)
 		for readAttempt := 0; readAttempt < 3; readAttempt++ {
 			buf := make([]byte, 11)
@@ -221,6 +258,7 @@ func (c *ddcClient) getVCP(t i2cTransport, vcp byte, attempts int) (vcpReply, er
 				lastErr = fmt.Errorf("VCP reply for 0x%02x does not match request 0x%02x", reply.vcp, vcp)
 				continue
 			}
+			c.recordTx(bus)
 			return reply, nil
 		}
 	}
@@ -230,12 +268,13 @@ func (c *ddcClient) getVCP(t i2cTransport, vcp byte, attempts int) (vcpReply, er
 	return vcpReply{}, lastErr
 }
 
-func (c *ddcClient) setVCP(t i2cTransport, vcp byte, value uint16, attempts int) error {
+func (c *ddcClient) setVCP(t i2cTransport, bus string, vcp byte, value uint16, attempts int) error {
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
 			c.sleep(time.Duration(attempt) * 50 * time.Millisecond)
 		}
+		c.pace(bus, c.waitSet)
 		if err := t.SetSlave(i2cSlaveAddressDDC); err != nil {
 			lastErr = err
 			continue
@@ -244,7 +283,7 @@ func (c *ddcClient) setVCP(t i2cTransport, vcp byte, value uint16, attempts int)
 			lastErr = err
 			continue
 		}
-		c.sleep(c.waitSet)
+		c.recordTx(bus)
 		return nil
 	}
 	return lastErr
@@ -264,18 +303,9 @@ func readEDID(t i2cTransport) ([]byte, bool) {
 	if !validEDIDBlock(data) {
 		return nil, false
 	}
-	extensions := int(data[126])
-	full := data
-	if extensions > 0 {
-		if err := t.Write([]byte{0x80}); err != nil {
-			return full, true
-		}
-		ext := make([]byte, 128)
-		if err := t.Read(ext); err == nil && validEDIDBlock(ext) {
-			full = append(full, ext...)
-		}
-	}
-	return full, true
+	// Only the base block is used (model identification); reading
+	// extension blocks would double the bus time for no benefit here.
+	return data, true
 }
 
 func validEDIDBlock(data []byte) bool {
@@ -352,7 +382,7 @@ func (c *ddcClient) probeBus(bus string) (Device, bool) {
 	defer t.Close()
 
 	edid, hasEDID := readEDID(t)
-	reply, vcpErr := c.getVCP(t, vcpBrightness, ddcProbeAttempts)
+	reply, vcpErr := c.getVCP(t, bus, vcpBrightness, ddcProbeAttempts)
 	if !hasEDID && vcpErr != nil {
 		return Device{}, false
 	}
@@ -374,34 +404,115 @@ func (c *ddcClient) probeBus(bus string) (Device, bool) {
 	return d, true
 }
 
-func (c *ddcClient) enumerate() ([]Device, error) {
-	buses := c.busNumbers()
+// drmBuses returns the numeric I2C buses DRM exposes for its connectors
+// (via each connector's `ddc` symlink), sorted numerically. Drivers that
+// do not expose it (for example the proprietary NVIDIA driver) yield an
+// empty list and enumeration falls back to scanning every bus.
+func (c *ddcClient) drmBuses() []string {
+	entries, err := os.ReadDir(c.drmRoot)
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var buses []string
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "card") || !strings.Contains(e.Name(), "-") {
+			continue
+		}
+		link := filepath.Join(c.drmRoot, e.Name(), "ddc")
+		target, err := os.Readlink(link)
+		if err != nil {
+			continue
+		}
+		base := filepath.Base(strings.TrimSuffix(target, "/"))
+		num := strings.TrimPrefix(base, "i2c-")
+		if num == base || seen[num] {
+			continue
+		}
+		if _, err := strconv.Atoi(num); err != nil {
+			continue
+		}
+		seen[num] = true
+		buses = append(buses, num)
+	}
+	sort.Slice(buses, func(i, j int) bool {
+		a, _ := strconv.Atoi(buses[i])
+		b, _ := strconv.Atoi(buses[j])
+		return a < b
+	})
+	return buses
+}
+
+type probeResult struct {
+	idx    int
+	device Device
+	found  bool
+}
+
+// probeAll probes every bus concurrently but stops waiting after
+// probeTimeout: a bus whose driver blocks per-write (some GPU adapters
+// stall ~1s per transaction on non-display pins) must not hold the whole
+// enumeration hostage. Abandoned workers finish whenever their blocking
+// call returns and report to a buffered channel nobody reads.
+func (c *ddcClient) probeAll(buses []string) []Device {
+	if len(buses) == 0 {
+		return []Device{}
+	}
 	results := make([]Device, len(buses))
 	found := make([]bool, len(buses))
-
-	sem := make(chan struct{}, ddcMaxParallelProbes)
-	var wg sync.WaitGroup
+	ch := make(chan probeResult, len(buses))
 	for i, bus := range buses {
-		wg.Add(1)
 		go func(idx int, busNum string) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			if d, ok := c.probeBus(busNum); ok {
-				results[idx] = d
-				found[idx] = true
-			}
+			d, ok := c.probeBus(busNum)
+			ch <- probeResult{idx: idx, device: d, found: ok}
 		}(i, bus)
 	}
-	wg.Wait()
-
+	timer := time.NewTimer(c.probeTimeout)
+	defer timer.Stop()
+	received := 0
+collect:
+	for received < len(buses) {
+		select {
+		case r := <-ch:
+			received++
+			if r.found {
+				results[r.idx] = r.device
+				found[r.idx] = true
+			}
+		case <-timer.C:
+			break collect
+		}
+	}
 	out := []Device{}
 	for i := range buses {
 		if found[i] {
 			out = append(out, results[i])
 		}
 	}
-	return out, nil
+	return out
+}
+
+func (c *ddcClient) enumerate() ([]Device, error) {
+	if drm := c.drmBuses(); len(drm) > 0 {
+		out := c.probeAll(drm)
+		if len(out) > 0 {
+			return out, nil
+		}
+		// DRM knew buses but none answered as a display: scan the rest
+		// before giving up, exactly once.
+		probed := map[string]bool{}
+		for _, b := range drm {
+			probed[b] = true
+		}
+		var rest []string
+		for _, b := range c.busNumbers() {
+			if !probed[b] {
+				rest = append(rest, b)
+			}
+		}
+		return c.probeAll(rest), nil
+	}
+	return c.probeAll(c.busNumbers()), nil
 }
 
 func (c *ddcClient) get(bus string) (float64, error) {
@@ -411,7 +522,7 @@ func (c *ddcClient) get(bus string) (float64, error) {
 		return 0, err
 	}
 	defer t.Close()
-	reply, err := c.getVCP(t, vcpBrightness, c.attempts)
+	reply, err := c.getVCP(t, bus, vcpBrightness, c.attempts)
 	if err != nil {
 		return 0, err
 	}
@@ -433,7 +544,7 @@ func (c *ddcClient) set(bus string, value float64) error {
 	if !known {
 		// Learn the monitor's own scale before writing instead of
 		// assuming a maximum of 100.
-		if reply, gerr := c.getVCP(t, vcpBrightness, c.attempts); gerr == nil && reply.max > 0 {
+		if reply, gerr := c.getVCP(t, bus, vcpBrightness, c.attempts); gerr == nil && reply.max > 0 {
 			c.remember(bus, reply)
 			max = reply.max
 			known = true
@@ -443,7 +554,7 @@ func (c *ddcClient) set(bus string, value float64) error {
 		max = 100
 	}
 	raw := uint16(int(clamp01(value)*float64(max) + 0.5))
-	if err := c.setVCP(t, vcpBrightness, raw, c.attempts); err != nil {
+	if err := c.setVCP(t, bus, vcpBrightness, raw, c.attempts); err != nil {
 		return err
 	}
 	c.mu.Lock()

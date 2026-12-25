@@ -29,6 +29,9 @@ func (s *Server) Close() {
 }
 
 func (s *Server) StartServices() {
+	if s.brightness != nil {
+		s.brightness.Warm()
+	}
 	if s.notifications != nil {
 		events, cancel := s.notifications.Subscribe()
 		if err := s.notifications.Start(); err != nil {
