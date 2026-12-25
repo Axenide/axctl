@@ -277,6 +277,18 @@ full rate without hammering the hardware:
   (backlight sysfs reads are cheap and always fresh), so polling stays cheap;
   a failed apply invalidates the enumeration cache. A hot-plugged display can
   therefore take up to the enumeration TTL to appear.
+
+Enumeration cost is bounded so a slow bus cannot stall the first request:
+the daemon warms the cache in the background at startup, buses DRM maps to
+connectors are probed first when available (full scan otherwise), each bus
+probe is abandoned after 350 ms (some GPU adapters block ~1 s per write on
+non-display pins), and `list` serves the stale cache while refreshing in the
+background once the TTL expires. Targeting a known device never re-probes
+the buses. On the hardware side, the DDC/CI inter-transaction gap is paced
+*before* the next transaction instead of sleeping after a `set`, so a single
+write returns as soon as it is on the bus. Measured on a real DDC monitor:
+cold `list` dropped from ~3.1 s to ~0.33 s, and a `set` issued after several
+idle seconds from ~3.1 s to ~6 ms.
 - `Event.BrightnessChanged` is emitted once per successful hardware apply
   with the absolute value (read back from sysfs for backlight, the accepted
   value for DDC), not per RPC. Closing the daemon flushes pending values
