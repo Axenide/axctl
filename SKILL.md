@@ -41,6 +41,8 @@ axctl monitor list
 axctl media list
 axctl network status
 axctl network devices
+axctl audio status
+axctl audio devices
 ```
 
 Treat window and workspace IDs as opaque strings, even if they look numeric.
@@ -63,6 +65,15 @@ Subscribe before querying initial network state, as with media. See
 radios, or starting a hotspot: permissions follow the owner's Polkit/D-Bus
 policy, saved profiles need no password, and an iwd passphrase for a *new*
 secured network is currently unsupported (no secret agent yet).
+
+For audio, start with `axctl audio status` and `axctl audio devices`.
+Devices are addressed by server name (for example a `bluez_output.…` or
+`alsa_output.…` sink); stream indices are ephemeral, so list streams
+immediately before addressing one. One native Pulse-protocol backend
+covers PulseAudio and PipeWire's `pipewire-pulse`; subscribe before
+querying initial state, as with media/network. See `axctl docs services`
+("Audio") for volume semantics, monitor sources, card profiles, and the
+`pipewire-pulse` suspend limitation.
 
 For the clipboard, start with `axctl clipboard status`. `copy` reads stdin,
 `paste` writes raw bytes, and `history` only lists metadata. Read

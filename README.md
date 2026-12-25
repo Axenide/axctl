@@ -17,6 +17,10 @@ Hyprland, Niri, and Mango via a JSON-RPC API over a Unix socket.
   hotspots — through whichever manager owns each device (NetworkManager,
   iwd, wpa_supplicant, systemd-networkd, or the kernel via netlink), with no
   required stack
+- Provides a universal audio interface (`axctl audio ...`): sinks,
+  sources, per-application streams, cards/profiles/ports, volume, mute,
+  and default devices — through axctl's own native PulseAudio-protocol
+  client (PulseAudio and PipeWire's `pipewire-pulse`)
 - Watches a TOML config file and applies changes live when possible
 
 ## Supported compositors

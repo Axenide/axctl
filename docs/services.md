@@ -387,6 +387,57 @@ control, managing OpenVPN/strongSwan daemons directly, and a built-in secret
 agent for new secured networks (NetworkManager new-network passwords passed
 in the request are supported).
 
+## Audio
+
+`Audio.*` controls the session sound server through its native PulseAudio
+protocol, spoken directly by axctl (pure Go, no subprocesses, no
+`pactl`/`wpctl` dependency; cookie authentication follows the same
+same-user session rules as other Pulse clients). The same protocol is
+implemented by classic PulseAudio and by PipeWire's `pipewire-pulse`, so
+both are covered by the single `pulse` backend. WirePlumber exposes no
+D-Bus control API (its D-Bus modules only cover device reservation,
+logind, portals, notifications, and MPRIS), so axctl never talks to it
+directly; PipeWire sessions without `pipewire-pulse` have no Pulse server
+and report the service as unavailable rather than faking control.
+
+Semantics to know:
+
+- Device identity is the stable server name (`Device.id` equals the name,
+  e.g. `alsa_output.pci-…` or `bluez_output.…`). Stream indices are
+  server-ephemeral: always take them from a fresh `Audio.Streams` result.
+- Volume is linear: `1.0` is 100% (the per-channel `volumes` list also
+  carries the raw value, percent, and dB). Values above `1.0` request
+  server-side boost where the server allows it. Setting a device volume
+  scales its channels proportionally, preserving balance.
+- `default: true` marks the effective default sink/source (the
+  `default.audio.*` metadata under PipeWire). Setting the default writes
+  the user's configured preference (`default.configured.audio.*`), which
+  WirePlumber may then apply asynchronously; re-query to confirm.
+- Sources include sink monitors (names ending in `.monitor`, flagged
+  `"monitor": true`). They can be volume-controlled but are not offered
+  as the default recording source unless explicitly set.
+- Per-application streams (`playback` = sink inputs, `record` =
+  source outputs) support volume, mute, moving to another device, and
+  kill. Moving a stream to the current default sink under
+  `pipewire-pulse` clears its preferred target instead of pinning it.
+- Cards expose profiles (for example Bluetooth A2DP vs HSP) and ports.
+  WirePlumber policies can override a profile asynchronously (for
+  example Bluetooth headset-profile autoswitch when recording starts);
+  the subscription events make the daemon state converge again.
+- Suspend/resume is reported as unsupported under `pipewire-pulse`
+  (its suspend command is a no-op in that direction) and is only
+  honoured by a classic PulseAudio server.
+- One backend owns the whole graph (as with the single-writer rule for
+  network devices): axctl never drives two audio stacks at once.
+  Backend preference is `auto` by default; select with `[audio]`,
+  `AXCTL_AUDIO_BACKEND`, or disable the service with
+  `AXCTL_AUDIO=0` / `[audio] enabled = false`.
+
+Audio changes are emitted as independent-service events (`Event.AudioDeviceChanged`,
+`Event.AudioStreamChanged`, `Event.AudioCardChanged`, `Event.AudioChanged`);
+subscribe first and then query `Audio.Devices`/`Audio.Streams`/`Audio.Cards`
+for current state, as with media players and network.
+
 ## Dark mode
 
 `Darkmode.*` runs `gsettings` on `org.gnome.desktop.interface color-scheme`,

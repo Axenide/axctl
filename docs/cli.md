@@ -251,6 +251,43 @@ documented in [System services](services.md#network). Run
 `axctl network status` first to see which backends are available on the
 machine.
 
+## Audio
+
+```sh
+axctl audio status
+axctl audio capabilities
+axctl audio devices              # sinks + sources
+axctl audio devices sink         # outputs only (source: inputs only)
+axctl audio streams              # per-application streams (playback|record)
+axctl audio cards                # sound cards, profiles, ports
+
+axctl audio sink-volume <device> <level>     # 0..1, 50%, 50, or +0.1/-0.1 to adjust
+axctl audio source-volume <device> <level>
+axctl audio sink-mute <device> <0|1>
+axctl audio source-mute <device> <0|1>
+axctl audio default-sink <device>
+axctl audio default-source <device>
+axctl audio sink-port <device> <port>
+axctl audio source-port <device> <port>
+axctl audio suspend-sink <device> <0|1>      # PulseAudio only; unsupported on pipewire-pulse
+axctl audio suspend-source <device> <0|1>
+
+axctl audio stream-volume <index> <level> [playback|record]
+axctl audio stream-mute <index> <0|1> [playback|record]
+axctl audio stream-move <index> <device> [playback|record]
+axctl audio stream-kill <index> [playback|record]
+
+axctl audio card-profile <card> <profile>
+```
+
+Devices and cards are addressed by the server name returned by
+`axctl audio devices`/`cards` (for example
+`bluez_output.40_58_99_1E_22_07.1`). Stream indices are ephemeral: list
+streams immediately before addressing one. Backend selection, volume
+semantics, and unsupported cases are documented in
+[System services](services.md#audio). Run `axctl audio status` first to
+see whether a PulseAudio-compatible server is reachable.
+
 ## Media players
 
 ```sh

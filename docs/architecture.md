@@ -103,6 +103,11 @@ The data source depends on the operation:
   (single-writer rule); see [System services](services.md#network). Network
   state is not part of the compositor `State.Dump`: subscribe for
   `Event.Network*` events and re-query `Network.*` to resync.
+- Audio device/stream/card queries and controls use axctl's own native
+  PulseAudio-protocol client (`pkg/audio`), which covers PulseAudio and
+  `pipewire-pulse` through one backend; WirePlumber has no D-Bus control
+  API and is never driven directly. Audio events are standalone
+  (`Event.Audio*`) and are not part of `State.Dump`.
 
 The cache is optimized for frequent queries. The server refreshes or patches it
 before broadcasting the corresponding event where possible; the attached state

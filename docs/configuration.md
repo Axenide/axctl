@@ -319,3 +319,21 @@ overrides device ownership: a device managed by NetworkManager (for
 example) is still controlled through NetworkManager. See
 [Network](services.md#network) for backends, permissions, and the
 single-writer rule.
+
+## Audio
+
+The audio service is enabled by default and works without a compositor.
+The `[audio]` section selects the backend by name; when unset, the
+native PulseAudio-protocol backend (`pulse`, covering PulseAudio and
+PipeWire's `pipewire-pulse`) is used. These settings are read at daemon
+startup (like `[network]`); restart the daemon after changing them.
+
+```toml
+[audio]
+enabled = true            # false disables the service entirely
+backend = "auto"          # auto | pulse
+```
+
+The environment variable `AXCTL_AUDIO_BACKEND` provides the same
+preference without editing the file; `AXCTL_AUDIO=0` disables the
+service. See [Audio](services.md#audio) for semantics and limits.

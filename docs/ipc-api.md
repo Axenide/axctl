@@ -256,6 +256,48 @@ Notes:
   `Network.Devices` or `Network.WifiNetworks` to resync (see
   [Events](events.md)).
 
+## Audio
+
+`Audio.*` works without a compositor. The `pulse` backend speaks the
+native PulseAudio protocol directly (classic PulseAudio and
+`pipewire-pulse`); see [System services](services.md#audio) for
+semantics, monitor sources, profile overrides, and the suspend limit.
+
+| Method | Parameters | Result/semantics |
+|---|---|---|
+| `Audio.Status` | `{}` | `{ "state": "available"\|"unavailable"\|"disabled", "disabled": bool, "backend"?, "server"?: ServerInfo, "backends": BackendStatus[], "preferences"? }`. |
+| `Audio.Capabilities` | `{}` | `{ "backends": BackendStatus[], "effective"?, "preferences"? }`. |
+| `Audio.Devices` | `{ "kind"?: "sink"\|"source" }` | `Device[]`: `{ "id", "index", "name", "description"?, "kind": "sink"\|"source", "backend"?, "default", "muted", "volume", "volumes"?: ChannelVolume[], "channels"?, "sample_rate"?, "state"?, "driver"?, "monitor"?, "card_index"?, "active_port"?, "ports"?: Port[], "base_volume"?, "properties"? }`. `id` equals the stable server `name`; omitted `kind` returns sinks followed by sources. `volume` is linear (`1.0` = 100%). |
+| `Audio.Streams` | `{ "kind"?: "playback"\|"record" }` | `Stream[]`: `{ "index", "kind": "playback"\|"record", "backend"?, "name"?, "application"?, "binary"?, "icon"?, "media_name"?, "client_index"?, "device_index"?, "device_name"?, "muted", "corked"?, "has_volume"?, "volume_writable"?, "volume", "volumes"?, "driver"?, "properties"? }`. Indices are server-ephemeral. |
+| `Audio.Cards` | `{}` | `Card[]`: `{ "index", "name", "description"?, "backend"?, "driver"?, "active_profile"?, "profiles"?: Profile[], "ports"?: CardPort[], "properties"? }`. |
+| `Audio.SinkVolume` / `Audio.SourceVolume` | `{ "device": string, "volume"?: number, "delta"?: number }` | Sets the linear volume (scaling channels proportionally) or adjusts it by `delta`. Exactly one of `volume`/`delta`. |
+| `Audio.SinkMute` / `Audio.SourceMute` | `{ "device": string, "muted": bool }` | Mutes/unmutes the device. |
+| `Audio.DefaultSink` / `Audio.DefaultSource` | `{ "device": string }` | Sets the default sink/source (the user's configured preference under PipeWire; applied asynchronously). |
+| `Audio.SinkPort` / `Audio.SourcePort` | `{ "device": string, "port": string }` | Activates a device port. |
+| `Audio.SuspendSink` / `Audio.SuspendSource` | `{ "device": string, "suspended": bool }` | Suspends/resumes the device; unsupported under `pipewire-pulse` (reported, not faked). |
+| `Audio.StreamVolume` | `{ "kind"?: "playback"\|"record", "index": uint, "volume"?: number, "delta"?: number }` | Sets/adjusts a stream's volume; requires a volume-writable stream. |
+| `Audio.StreamMute` | `{ "kind"?, "index": uint, "muted": bool }` | Mutes/unmutes a stream. |
+| `Audio.StreamMove` | `{ "kind"?, "index": uint, "device": string }` | Moves a playback stream to a sink (or recording stream to a source). |
+| `Audio.StreamKill` | `{ "kind"?, "index": uint }` | Kills a stream. |
+| `Audio.CardProfile` | `{ "card": string, "profile": string }` | Activates a sound-card profile. |
+
+Notes:
+
+- `ServerInfo` is `{ "name", "version"?, "protocol"?, "user"?, "host"?,
+  "default_sink"?, "default_source"?, "is_pipewire"?, "backend"? }`.
+- `BackendStatus` is `{ "name", "available", "detail"?, "observer",
+  "watch", "device_control", "stream_control", "card_control",
+  "suspend_control" }` with the single backend name `pulse`.
+- Errors distinguish unsupported (operation or stream volume not
+  writable), unavailable (no server, disabled, unknown backend), not
+  found (device/stream/card target), and permission failures.
+- Changes arrive as `Event.AudioDeviceChanged`,
+  `Event.AudioStreamChanged`, `Event.AudioCardChanged`, or
+  `Event.AudioChanged` with `{ "type", "facility"?, "index"?,
+  "backend"? }` params and no state snapshot. Subscribe first, then
+  query `Audio.Devices`/`Audio.Streams`/`Audio.Cards` to resync (see
+  [Events](events.md)).
+
 ## Media players
 
 `Media.List` takes `{}` and returns an array of session-bus MPRIS player names

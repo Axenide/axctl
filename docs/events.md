@@ -122,6 +122,10 @@ These methods are emitted without a `state` snapshot:
 | `Event.NetworkConnectionChanged` | `{ "type": "connection-changed", ... }`; query `Network.Devices` or `Network.Profiles` again. |
 | `Event.NetworkWifiScanDone` | `{ "type": "wifi-scan-done", ... }`; query `Network.WifiNetworks` for the fresh list. |
 | `Event.NetworkRadioChanged` | `{ "type": "radio-changed", ... }`; query `Network.Radios` again. |
+| `Event.AudioDeviceChanged` | `{ "type": "new"\|"change"\|"remove", "facility": "sink"\|"source"\|"server", "index"?: uint, "backend"?: string }`; query `Audio.Devices` again. A `server` change may be a default sink/source change. |
+| `Event.AudioStreamChanged` | `{ "type": ..., "facility": "sink-input"\|"source-output", "index"?: uint, ... }`; query `Audio.Streams` again. |
+| `Event.AudioCardChanged` | `{ "type": ..., "facility": "card", "index"?: uint, ... }`; query `Audio.Cards` again. |
+| `Event.AudioChanged` | `{ "type": ..., "facility"?: string (for example "client"), ... }`; query `Audio.Status`/`Audio.Devices` again. |
 
 The notification object includes fields such as `id`, `appName`, `summary`,
 `body`, `actions`, `urgency`, `time`, `timeout`, and `popup`; some fields are
@@ -139,6 +143,10 @@ Network events likewise carry no state snapshot and are not replayed.
 Subscribe first, then query `Network.Devices` (and
 `Network.WifiNetworks`/`Network.Profiles` as needed) for current state, and
 re-query after each network event.
+
+Audio events likewise carry no state snapshot and are not replayed.
+Subscribe first, then query `Audio.Devices`, `Audio.Streams`, or
+`Audio.Cards` for current state, and re-query after each audio event.
 
 `State.Dump` does not contain players and the subscription does not replay
 prior media events. To initialize or resync:
