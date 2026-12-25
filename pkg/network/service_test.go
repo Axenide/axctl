@@ -103,6 +103,33 @@ func TestServiceUnsupportedWhenNetworkdOwnsWifi(t *testing.T) {
 	}
 }
 
+type fakeRadioBackend struct {
+	radios []Radio
+	calls  []Radio
+	powers []bool
+}
+
+func (f *fakeRadioBackend) Name() string { return BackendNetworkManager }
+func (f *fakeRadioBackend) Radios(ctx context.Context) ([]Radio, error) {
+	return f.radios, nil
+}
+func (f *fakeRadioBackend) SetRadioPower(ctx context.Context, r Radio, powered bool) error {
+	f.calls = append(f.calls, r)
+	f.powers = append(f.powers, powered)
+	return nil
+}
+
+func TestSetRadioPowerMatchesManagerLevelRadio(t *testing.T) {
+	fake := &fakeRadioBackend{radios: []Radio{{Kind: "wifi", Name: "wifi", Powered: false, Backend: BackendNetworkManager}}}
+	svc := NewService(&Options{Observer: &fakeObserver{}, Backends: []any{fake}})
+	if err := svc.SetRadioPower(context.Background(), "wifi", "wlan0", true); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.calls) != 1 || !fake.powers[0] {
+		t.Fatalf("calls=%+v powers=%v", fake.calls, fake.powers)
+	}
+}
+
 func TestServiceDisabled(t *testing.T) {
 	svc := NewService(&Options{Disabled: true})
 	st, err := svc.Status(context.Background())

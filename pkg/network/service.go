@@ -917,14 +917,26 @@ func (s *Service) SetRadioPower(ctx context.Context, kind, device string, powere
 	kind = strings.ToLower(strings.TrimSpace(kind))
 	pref := s.pref("radio")
 	var fallback *Radio
+	var exact []Radio
+	var wildcard []Radio
 	for i := range radios {
 		r := radios[i]
 		if kind != "" && r.Kind != kind {
 			continue
 		}
-		if device != "" && r.Device != device && r.ID != device && r.Name != device {
+		isExact := device != "" && (r.Device == device || r.ID == device || r.Name == device)
+		isWildcard := device == "" || r.Device == ""
+		if !isExact && !isWildcard {
 			continue
 		}
+		if isExact {
+			exact = append(exact, r)
+		} else {
+			wildcard = append(wildcard, r)
+		}
+	}
+	ordered := append(exact, wildcard...)
+	for _, r := range ordered {
 		if pref != "" && pref != "auto" && r.Backend != pref {
 			if fallback == nil {
 				cp := r
