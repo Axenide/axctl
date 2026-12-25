@@ -198,6 +198,7 @@ func TestFakeSubscribeEventAndCancelClosesChannel(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	events, err := c.Subscribe(ctx, MaskSinkInput)
 	if err != nil {
 		t.Fatal(err)
@@ -238,14 +239,19 @@ func TestFakeCancelledRequestKeepsConnection(t *testing.T) {
 		t.Fatal("connect failed")
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	errCh := make(chan error, 1)
 	go func() {
 		_, err := c.ServerInfo(ctx)
 		errCh <- err
 	}()
 
-	<-s.infoSeen
+	select {
+	case <-s.infoSeen:
+	case <-time.After(5 * time.Second):
+		t.Fatal("fake server never received the info request")
+	}
 	cancel()
 
 	select {

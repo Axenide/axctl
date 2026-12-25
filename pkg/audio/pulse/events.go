@@ -160,18 +160,18 @@ func (c *Client) Subscribe(ctx context.Context, mask Mask) (<-chan Event, error)
 	c.subMu.Lock()
 	prev := c.sub
 	c.sub = s
+	c.mask = mask
 	c.subMu.Unlock()
 
 	if err := c.ack(ctx, cmdSubscribe, func(e *encoder) { e.u32(uint32(mask)) }); err != nil {
 		c.clearSubscription(s)
 		s.close()
+		if prev != nil {
+			prev.close()
+		}
 
 		return nil, err
 	}
-
-	c.subMu.Lock()
-	c.mask = mask
-	c.subMu.Unlock()
 
 	if prev != nil {
 		prev.close()
@@ -186,6 +186,7 @@ func (c *Client) clearSubscription(s *subscription) {
 	c.subMu.Lock()
 	if c.sub == s {
 		c.sub = nil
+		c.mask = 0
 	}
 	c.subMu.Unlock()
 }
