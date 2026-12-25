@@ -19,7 +19,7 @@ const (
 	defaultEnumerationTTL = 5 * time.Second
 	defaultDDCCacheTTL    = 2 * time.Second
 	backlightInterval     = 25 * time.Millisecond
-	ddcInterval           = 90 * time.Millisecond
+	ddcInterval           = 60 * time.Millisecond
 )
 
 // Device describes a brightness-controllable output. Internal panels report
