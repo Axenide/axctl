@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"axctl/pkg/applications"
+	"axctl/pkg/brightness"
 	"axctl/pkg/config"
 	"axctl/pkg/icons"
 	"axctl/pkg/idle"
@@ -45,6 +46,7 @@ type Server struct {
 	mediaErr      error
 	clipboard     *clipboardService
 	clipboardErr  error
+	brightness    *brightness.Service
 
 	mu           sync.RWMutex
 	overviewOpen *bool
@@ -88,6 +90,7 @@ type Options struct {
 	Media         mediaPlayerClient
 	MediaErr      error
 	HasMediaErr   bool
+	Brightness    *brightness.Service
 }
 
 func New(bundle ipc.Bundle, path string) *Server {
@@ -124,6 +127,10 @@ func NewWithOptions(bundle ipc.Bundle, path string, opts *Options) *Server {
 	if keyMon == nil {
 		keyMon = keymon.NewMonitor()
 	}
+	brightnessSvc := opts.Brightness
+	if brightnessSvc == nil {
+		brightnessSvc = brightness.NewService(nil)
+	}
 	s := &Server{
 		bundle:       bundle,
 		socketPath:   path,
@@ -134,7 +141,9 @@ func NewWithOptions(bundle ipc.Bundle, path string, opts *Options) *Server {
 		idleMgr:      idleMgr,
 		servicesCtx:  servicesCtx,
 		servicesStop: servicesStop,
+		brightness:   brightnessSvc,
 	}
+	brightnessSvc.SetOnChange(s.broadcastBrightnessChange)
 	s.hub = newEventHub(s.cache, s.getOverviewOpen)
 	apps := opts.Applications
 	if apps == nil {

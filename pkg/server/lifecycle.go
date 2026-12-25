@@ -23,6 +23,9 @@ func (s *Server) Close() {
 	if s.clipboard != nil {
 		s.clipboard.close()
 	}
+	if s.brightness != nil {
+		s.brightness.Close()
+	}
 }
 
 func (s *Server) StartServices() {

@@ -207,6 +207,7 @@ func usage() {
 	fmt.Println("    adjust <monitor> <+/-0..1> Adjust brightness by delta")
 	fmt.Println("    save [monitor]          Save current brightness to XDG config")
 	fmt.Println("    restore [monitor]       Restore previously saved brightness")
+	fmt.Println("    flush [monitor]         Apply any coalesced pending brightness now")
 }
 
 func runDaemon(customConfigPath string) {

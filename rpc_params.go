@@ -352,6 +352,10 @@ func buildRPCParams(method string, args []string) (map[string]interface{}, bool)
 		if len(args) > 1 {
 			params["monitor"] = args[1]
 		}
+	case "Brightness.Flush":
+		if len(args) > 1 {
+			params["monitor"] = args[1]
+		}
 	case "Application.Search":
 		if len(args) > 1 {
 			params["query"] = strings.Join(args[1:], " ")
