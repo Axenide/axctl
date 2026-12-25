@@ -206,12 +206,15 @@ axctl brightness adjust <monitor> <delta>
 axctl brightness adjust <delta>      # all devices
 axctl brightness save [monitor]
 axctl brightness restore [monitor]
+axctl brightness flush [monitor]
 ```
 
 Brightness is normalized to a value between `0` and `1`; `adjust` accepts a
 positive or negative delta. Common names include `backlight`,
-`backlight-<device>`, and `ddc-<bus>`. See [System services](services.md) for
-permissions, dependencies, and persistence.
+`backlight-<device>`, and `ddc-<bus>`. No external tools are required
+(internal panels use sysfs, external monitors use DDC/CI directly); see
+[System services](services.md) for permissions, the optional fallback tools,
+write coalescing, and persistence.
 
 ## Media players
 

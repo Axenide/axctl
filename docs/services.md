@@ -212,43 +212,75 @@ erasure. See [Configuration](configuration.md#clipboard) and the
 
 ## Brightness
 
-Brightness sources are:
+Brightness is native-first and needs no external tools:
 
-- Internal panels under `/sys/class/backlight`, controlled with
-  `brightnessctl`.
-- External displays detected with `ddcutil detect --brief` and controlled via
-  DDC/CI, VCP code `0x10` (requires `ddcutil` and access to the corresponding
-  I²C device).
+- Internal panels are read and written directly through sysfs
+  (`/sys/class/backlight/<device>/brightness` together with
+  `max_brightness`). Each panel is addressed individually, so multiple
+  internal panels are fully supported.
+- External displays are controlled by speaking DDC/CI directly over
+  `/dev/i2c-*` (VCP code `0x10` for brightness). Enumeration probes the I²C
+  buses in parallel for a valid EDID and/or a valid brightness reply,
+  validates reply checksums, scales values against the maximum the monitor
+  itself reports, follows the spec inter-message waits (40 ms get / 50 ms
+  set), tolerates leading garbage or null replies, retries transient bus
+  failures with backoff, and bounds bus transactions with an I²C timeout.
+- `brightnessctl` and `ddcutil` are only optional fallbacks: they are
+  consulted for an operation when the native path fails (or when native
+  DDC enumeration found no display), and only when installed. Their
+  absence is the normal, supported case — the daemon works with an empty
+  `PATH`, which the tests pin.
 
 Common IDs:
 
 | ID | Meaning |
 |---|---|
 | `backlight-<kernel-device>` | A specific internal panel, for example `backlight-amdgpu_bl1`. |
-| `backlight` | Resolves to all enumerated internal panels in list/set/adjust/save operations; see the limitation below. |
+| `backlight` | Resolves to all enumerated internal panels in list/set/adjust/save operations; `get` resolves to the first panel (sorted by kernel name) and reads that panel. |
 | `ddc-<bus>` | External display associated with the bus, for example `ddc-3`. |
 | `all` or an empty string | All devices for list/set/adjust/save/restore. |
 
-For `Brightness.Get backlight`, axctl resolves the first internal panel, but
-the value comes from `brightnessctl`'s class/default selection and is not
-guaranteed to correspond to that panel. To restore saved internal-panel values,
-use `all` (or omit the monitor) or restore each `backlight-<kernel-device>` ID;
-`restore backlight` is not a group restore.
-Although internal panels are enumerated by kernel-device name, axctl invokes
-`brightnessctl` with the `backlight` class and does not pass an individual
-device name. With multiple internal panels, per-ID selection and readback are
-therefore determined by `brightnessctl`'s default device selection and are not
-guaranteed to distinguish the panels.
+The `kind` field of a device is `"backlight"` or `"ddc"` (changed from the
+historical `"brightnessctl"`/`"ddcutil"` values; device names are unchanged,
+so saved values and scripts addressing devices by name keep working).
+External devices also carry a `model` parsed from EDID when available
+(for example `GSM:59A9`).
 
-Exposed values are fractions from 0 to 1. Internally they are converted to
-percentages; `brightnessctl` does not go below 1% even if 0 is requested, while
-DDC supports 0%. `adjust` clamps the result to 0.05..1. Saved values persist as
+Permissions are the kernel's usual ones and are not bypassed: writing a
+backlight usually requires the `video` group, and opening `/dev/i2c-*`
+requires the `i2c` group. Permission errors say so explicitly.
+
+Exposed values are fractions from 0 to 1. A 0% request to an internal panel
+maps to the smallest nonzero step (ceil of 1% of its range, at least one raw
+unit) so panels dim to their minimum instead of switching off, while DDC
+supports 0%. `adjust` clamps the result to 0.05..1. Saved values persist as
 percentages in `$XDG_CONFIG_HOME/axctl/brightness.tsv` or
 `~/.config/axctl/brightness.tsv`. Restoring an ID requires that it was
-previously saved.
+previously saved; restoring with `all` (or an omitted monitor) restores every
+saved entry, while `restore backlight` is not a group restore.
 
-`Event.BrightnessChanged` events contain the absolute value read after the
-operation, not the requested delta.
+### Coalescing, caching, and events under load
+
+The daemon coalesces rapid writes per device, so shells can drive sliders at
+full rate without hammering the hardware:
+
+- A `set`/`adjust` made while the device is idle applies synchronously and
+  returns the real hardware result.
+- Submissions made during an apply or inside the coalescing interval
+  (25 ms for backlight, 90 ms for DDC) collapse to the latest pending value,
+  which is written once the interval elapses. An accepted coalesced write
+  returns success before the hardware apply; use `Brightness.Flush` to force
+  the pending value now and observe its real result. `adjust` accumulates on
+  the logical latest value, so no delta is lost to coalescing.
+- `get`/`list` answer with the logical latest value while a write is pending
+  or in flight. Enumeration is cached for 5 s and DDC readbacks for 2 s
+  (backlight sysfs reads are cheap and always fresh), so polling stays cheap;
+  a failed apply invalidates the enumeration cache. A hot-plugged display can
+  therefore take up to the enumeration TTL to appear.
+- `Event.BrightnessChanged` is emitted once per successful hardware apply
+  with the absolute value (read back from sysfs for backlight, the accepted
+  value for DDC), not per RPC. Closing the daemon flushes pending values
+  best-effort.
 
 ## Dark mode
 

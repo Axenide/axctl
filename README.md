@@ -183,9 +183,9 @@ axctl system get-compositor
 
 ### Brightness
 
-Manage backlight (internal panels via `brightnessctl`) and external monitors
-(via `ddcutil` over DDC/CI). Values are always in the normalized 0..1 range
-unless otherwise noted.
+Manage backlight (internal panels directly via sysfs) and external monitors
+(directly via DDC/CI over I²C) — no external tools required. Values are always
+in the normalized 0..1 range unless otherwise noted.
 
 ```bash
 axctl brightness list                  # all devices, with current 0..1
@@ -194,6 +194,7 @@ axctl brightness set <monitor> <0..1>  # set one device, or omit for all
 axctl brightness adjust <monitor> <+/-0..1>
 axctl brightness save [monitor]        # snapshot under XDG config dir
 axctl brightness restore [monitor]     # reapply saved values
+axctl brightness flush [monitor]       # apply any coalesced pending value now
 ```
 
 Device names follow the convention `backlight-<kernel-dev>` for internal
@@ -202,12 +203,10 @@ laptop panels (e.g. `backlight-intel_backlight`, `backlight-amdgpu_bl1`) and
 `backlight` as the internal-panel group selector for list, set, adjust, and
 save. To restore saved values, omit the monitor (or pass `all`) to restore all
 saved devices, or use a specific device ID. Saved values persist across reboots
-in `$XDG_CONFIG_HOME/axctl/brightness.tsv`. See the services reference for the
-multi-panel limitation of the current `brightnessctl` calls.
-
-Successful `set`/`adjust` calls emit `Event.BrightnessChanged` notifications
-on the subscribe channel with `{monitor, value}` when the resulting brightness
-can be read back.
+in `$XDG_CONFIG_HOME/axctl/brightness.tsv`. Rapid `set`/`adjust` calls are
+coalesced per device inside the daemon (see the services reference); each
+successful hardware apply emits an `Event.BrightnessChanged` notification on
+the subscribe channel with `{monitor, value}`.
 
 ### Notes on IDs
 

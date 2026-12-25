@@ -192,19 +192,20 @@ process restart.
 | `Brightness.Adjust` | `{ "monitor"?: string, "delta": number }` | Relative delta; applies to all devices if monitor is omitted. |
 | `Brightness.Save` | `{ "monitor"?: string }` | Save the current value; saves all devices if monitor is omitted. |
 | `Brightness.Restore` | `{ "monitor"?: string }` | Restore the saved value; restores all saved devices if monitor is omitted. |
+| `Brightness.Flush` | `{ "monitor"?: string }` | Force any coalesced pending write to the hardware now and return its real result; no-op when nothing is pending. |
 
 Each `BrightnessDevice` is `{ "name": string, "key"?: string, "kind":
-"brightnessctl" | "ddcutil", "bus"?: string, "brightness"?: number }`.
+"backlight" | "ddc", "bus"?: string, "model"?: string, "brightness"?: number }`.
 `brightness` is normalized to 0..1 and is omitted when the current value cannot
 be read; `key` is the canonical monitor identifier used by
-`Event.BrightnessChanged`.
+`Event.BrightnessChanged`, and `model` carries the EDID manufacturer/product
+for external displays when available.
 
-`Brightness.Set` and `Brightness.Adjust` emit `Event.BrightnessChanged` for
-devices whose values could be read back.
-
-Internal-panel IDs are kernel-derived, but the current `brightnessctl` calls
-select by class without passing an individual device name; see [System
-services](services.md) for the resulting multi-panel limitation.
+`Brightness.Set` and `Brightness.Adjust` are coalesced per device inside the
+daemon under rapid succession (see [System services](services.md)):
+`Event.BrightnessChanged` is emitted once per successful hardware apply, and
+`Brightness.Flush` forces a pending value to apply immediately. Internal
+panels are addressed per kernel device, so multiple panels are supported.
 
 ## Media players
 
