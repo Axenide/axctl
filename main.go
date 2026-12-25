@@ -66,7 +66,7 @@ func main() {
 		os.Exit(runMediaCLI(remainingArgs[1:], os.Stdout, os.Stderr))
 	case "clipboard":
 		os.Exit(runClipboardCLI(remainingArgs[1:], os.Stdin, os.Stdout, os.Stderr))
-	case "window", "workspace", "monitor", "layout", "config", "system", "darkmode", "brightness", "overview", "application", "icon", "notification":
+	case "window", "workspace", "monitor", "layout", "config", "system", "darkmode", "brightness", "overview", "application", "icon", "notification", "network":
 		if len(remainingArgs) < 2 {
 			usage()
 			return
@@ -208,6 +208,23 @@ func usage() {
 	fmt.Println("    save [monitor]          Save current brightness to XDG config")
 	fmt.Println("    restore [monitor]       Restore previously saved brightness")
 	fmt.Println("    flush [monitor]         Apply any coalesced pending brightness now")
+	fmt.Println("\n  network <action> [args]")
+	fmt.Println("    status                  Show network backends, effective backend per plane, connectivity")
+	fmt.Println("    capabilities            Show per-backend capabilities")
+	fmt.Println("    devices                 List network devices (merged netlink + manager view)")
+	fmt.Println("    routes                  List routes")
+	fmt.Println("    wifi-networks [device]  List known/accessible Wi-Fi networks (no new scan)")
+	fmt.Println("    wifi-scan [device]      Scan for Wi-Fi networks and list them")
+	fmt.Println("    wifi-connect <ssid> [device] [password]  Connect to a Wi-Fi network (saved profile preferred)")
+	fmt.Println("    wifi-disconnect <device> Disconnect a Wi-Fi device")
+	fmt.Println("    wifi-forget <ssid> [device] Forget a saved Wi-Fi network")
+	fmt.Println("    profiles                List saved connection profiles (Wi-Fi, Ethernet, VPN...)")
+	fmt.Println("    activate <id>           Activate a saved profile by id/uuid/name")
+	fmt.Println("    deactivate <id>         Deactivate an active profile by id/uuid/name")
+	fmt.Println("    radios                  List radios (Wi-Fi/Bluetooth/WWAN)")
+	fmt.Println("    radio-set <kind> <0|1> [device]  Power a radio kind (wifi, bluetooth, wwan) on/off")
+	fmt.Println("    hotspot-start <ssid> [device] [password] Start a Wi-Fi hotspot")
+	fmt.Println("    hotspot-stop <device>   Stop a hotspot by disconnecting its device")
 }
 
 func runDaemon(customConfigPath string) {
@@ -263,6 +280,13 @@ func runDaemon(customConfigPath string) {
 			fmt.Printf("[axctl-config] Error loading config: %v\n", cfgErr)
 		} else {
 			fmt.Printf("[axctl-config] Loaded config from %s\n", configPath)
+			if options := cfg.Network; options != nil {
+				if options.Enabled != nil && !*options.Enabled {
+					srv.DisableNetworkService()
+				} else {
+					srv.ApplyNetworkConfig(options.WifiBackend, options.LinkBackend, options.VpnBackend, options.RadioBackend)
+				}
+			}
 			if options := cfg.Clipboard; options != nil && options.Enabled != nil && *options.Enabled {
 				if err := srv.StartClipboard(options.History != nil && *options.History); err != nil {
 					fmt.Printf("Warning: Failed to start clipboard manager: %v\n", err)

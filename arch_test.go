@@ -32,6 +32,7 @@ var leafServices = map[string]bool{
 	"axctl/pkg/idle":          true,
 	"axctl/pkg/keymon":        true,
 	"axctl/pkg/mpris":         true,
+	"axctl/pkg/network":       true,
 	"axctl/pkg/notifications": true,
 	"axctl/pkg/transport":     true,
 	"axctl/pkg/tray":          true,

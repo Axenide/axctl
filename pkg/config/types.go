@@ -10,6 +10,7 @@ type TOMLConfig struct {
 	General     *GeneralConfig     `toml:"general,omitempty"`
 	Input       *InputConfig       `toml:"input,omitempty"`
 	Clipboard   *ClipboardConfig   `toml:"clipboard,omitempty"`
+	Network     *NetworkConfig     `toml:"network,omitempty"`
 	Keybinds    []KeybindConfig    `toml:"keybinds,omitempty"`
 	WindowRules []WindowRuleConfig `toml:"window_rules,omitempty"`
 	LayerRules  []LayerRuleConfig  `toml:"layer_rules,omitempty"`
@@ -21,6 +22,14 @@ type TOMLConfig struct {
 type ClipboardConfig struct {
 	Enabled *bool `toml:"enabled,omitempty"`
 	History *bool `toml:"history,omitempty"`
+}
+
+type NetworkConfig struct {
+	Enabled      *bool  `toml:"enabled,omitempty"`
+	WifiBackend  string `toml:"wifi_backend,omitempty"`
+	LinkBackend  string `toml:"link_backend,omitempty"`
+	VpnBackend   string `toml:"vpn_backend,omitempty"`
+	RadioBackend string `toml:"radio_backend,omitempty"`
 }
 
 // TargetConfig declares where the generated compositor configuration files

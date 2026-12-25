@@ -392,6 +392,61 @@ func buildRPCParams(method string, args []string) (map[string]interface{}, bool)
 			}
 			params["id"] = id
 		}
+	case "Network.Status", "Network.Capabilities", "Network.Devices", "Network.Routes", "Network.Profiles", "Network.Radios":
+		// No args needed
+	case "Network.WifiNetworks", "Network.WifiScan":
+		if len(args) > 1 {
+			params["device"] = args[1]
+		}
+	case "Network.WifiConnect":
+		if len(args) > 1 {
+			params["ssid"] = args[1]
+		}
+		if len(args) > 2 {
+			params["device"] = args[2]
+		}
+		if len(args) > 3 {
+			params["password"] = args[3]
+		}
+	case "Network.WifiDisconnect":
+		if len(args) > 1 {
+			params["device"] = args[1]
+		}
+	case "Network.WifiForget":
+		if len(args) > 1 {
+			params["ssid"] = args[1]
+		}
+		if len(args) > 2 {
+			params["device"] = args[2]
+		}
+	case "Network.Activate", "Network.Deactivate":
+		if len(args) > 1 {
+			params["id"] = args[1]
+		}
+	case "Network.RadioSet":
+		if len(args) > 1 {
+			params["kind"] = args[1]
+		}
+		if len(args) > 2 {
+			params["powered"] = args[2] == "1" || strings.EqualFold(args[2], "true") || strings.EqualFold(args[2], "on")
+		}
+		if len(args) > 3 {
+			params["device"] = args[3]
+		}
+	case "Network.HotspotStart":
+		if len(args) > 1 {
+			params["ssid"] = args[1]
+		}
+		if len(args) > 2 {
+			params["device"] = args[2]
+		}
+		if len(args) > 3 {
+			params["password"] = args[3]
+		}
+	case "Network.HotspotStop":
+		if len(args) > 1 {
+			params["device"] = args[1]
+		}
 	}
 
 	return params, false

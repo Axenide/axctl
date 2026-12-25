@@ -37,6 +37,7 @@ const (
 	kindIcon
 	kindNotification
 	kindTray
+	kindNetwork
 )
 
 // categoryRoutes is the single method catalog: prefix -> handler kind.
@@ -59,6 +60,7 @@ var categoryRoutes = []struct {
 	{"Icon.", kindIcon},
 	{"Notification.", kindNotification},
 	{"Tray.", kindTray},
+	{"Network.", kindNetwork},
 }
 
 // compositorPrefixes are the route prefixes that require a compositor.
@@ -137,6 +139,8 @@ func (s *Server) dispatchRequest(req Request) (result any, err error, handled bo
 		result, err = s.handleNotifications(action, req.Params)
 	case kindTray:
 		result, err = s.handleTray(action, req.Params)
+	case kindNetwork:
+		result, err = s.handleNetwork(action, req.Params)
 	}
 	return result, err, true, false
 }
@@ -150,5 +154,6 @@ func (s *Server) serviceStatus() map[string]interface{} {
 		"media":         s.media != nil,
 		"notifications": s.notifications != nil && s.notifications.Status() == "available",
 		"tray":          s.tray != nil && s.tray.Status() == "available",
+		"network":       s.network != nil && !s.network.Disabled(),
 	}
 }

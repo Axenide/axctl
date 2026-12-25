@@ -168,6 +168,8 @@ func defaultBackends() []backendEntry {
 	return out
 }
 
+func (s *Service) Disabled() bool { return s.disabled }
+
 func (s *Service) SetPreferences(wifi, link, vpn, radio string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

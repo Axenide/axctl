@@ -26,9 +26,15 @@ func (s *Server) Close() {
 	if s.brightness != nil {
 		s.brightness.Close()
 	}
+	if s.network != nil {
+		_ = s.network.Close()
+	}
 }
 
 func (s *Server) StartServices() {
+	if s.network != nil {
+		s.network.Start(s.servicesCtx)
+	}
 	if s.brightness != nil {
 		s.brightness.Warm()
 	}

@@ -192,6 +192,27 @@ func mergeConfig(dst, src *TOMLConfig) {
 		}
 	}
 
+	if src.Network != nil {
+		if dst.Network == nil {
+			dst.Network = &NetworkConfig{}
+		}
+		if src.Network.Enabled != nil {
+			dst.Network.Enabled = src.Network.Enabled
+		}
+		if src.Network.WifiBackend != "" {
+			dst.Network.WifiBackend = src.Network.WifiBackend
+		}
+		if src.Network.LinkBackend != "" {
+			dst.Network.LinkBackend = src.Network.LinkBackend
+		}
+		if src.Network.VpnBackend != "" {
+			dst.Network.VpnBackend = src.Network.VpnBackend
+		}
+		if src.Network.RadioBackend != "" {
+			dst.Network.RadioBackend = src.Network.RadioBackend
+		}
+	}
+
 	if src.Appearance != nil {
 		if dst.Appearance == nil {
 			dst.Appearance = &AppearanceConfig{}

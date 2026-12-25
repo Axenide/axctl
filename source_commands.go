@@ -14,7 +14,7 @@ import (
 )
 
 //go:embed SKILL.md README.md LICENSE Makefile flake.nix flake.lock go.mod go.sum install.sh *.go docs/*
-//go:embed pkg/applications pkg/brightness pkg/clipboard pkg/config pkg/darkmode pkg/icons pkg/idle pkg/keymon pkg/mpris pkg/notifications pkg/server pkg/tray pkg/transport
+//go:embed pkg/applications pkg/brightness pkg/clipboard pkg/config pkg/darkmode pkg/icons pkg/idle pkg/keymon pkg/mpris pkg/network pkg/notifications pkg/server pkg/tray pkg/transport
 //go:embed pkg/ipc/*.go pkg/ipc/hyprland pkg/ipc/mango pkg/ipc/mock pkg/ipc/niri
 //go:embed pkg/ipc/wayland/client pkg/ipc/wayland/clipboard pkg/ipc/wayland/ext_idle_notify_v1 pkg/ipc/wayland/foreign_toplevel_v1 pkg/ipc/wayland/idle_inhibit_v1 pkg/ipc/wayland/layershell pkg/ipc/wayland/protocols
 var bundledFS embed.FS

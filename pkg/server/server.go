@@ -16,6 +16,7 @@ import (
 	"axctl/pkg/ipc"
 	"axctl/pkg/keymon"
 	"axctl/pkg/mpris"
+	"axctl/pkg/network"
 	"axctl/pkg/notifications"
 	"axctl/pkg/transport"
 	"axctl/pkg/tray"
@@ -47,6 +48,7 @@ type Server struct {
 	clipboard     *clipboardService
 	clipboardErr  error
 	brightness    *brightness.Service
+	network       *network.Service
 
 	mu           sync.RWMutex
 	overviewOpen *bool
@@ -80,17 +82,19 @@ func (ec *eventClient) writeLoop() {
 // field is used as-is and its constructor (and warning) is skipped. The
 // zero Options is therefore equivalent to New.
 type Options struct {
-	IdleManager   *idle.IdleManager
-	DisableIdle   bool
-	IconResolver  *icons.Resolver
-	KeyMonitor    *keymon.Monitor
-	Applications  *applications.Catalog
-	Notifications *notifications.Service
-	Tray          *tray.Service
-	Media         mediaPlayerClient
-	MediaErr      error
-	HasMediaErr   bool
-	Brightness    *brightness.Service
+	IdleManager    *idle.IdleManager
+	DisableIdle    bool
+	IconResolver   *icons.Resolver
+	KeyMonitor     *keymon.Monitor
+	Applications   *applications.Catalog
+	Notifications  *notifications.Service
+	Tray           *tray.Service
+	Media          mediaPlayerClient
+	MediaErr       error
+	HasMediaErr    bool
+	Brightness     *brightness.Service
+	Network        *network.Service
+	DisableNetwork bool
 }
 
 func New(bundle ipc.Bundle, path string) *Server {
@@ -131,6 +135,14 @@ func NewWithOptions(bundle ipc.Bundle, path string, opts *Options) *Server {
 	if brightnessSvc == nil {
 		brightnessSvc = brightness.NewService(nil)
 	}
+	networkSvc := opts.Network
+	if networkSvc == nil {
+		if opts.DisableNetwork {
+			networkSvc = network.NewService(&network.Options{Disabled: true})
+		} else {
+			networkSvc = network.NewService(nil)
+		}
+	}
 	s := &Server{
 		bundle:       bundle,
 		socketPath:   path,
@@ -142,8 +154,10 @@ func NewWithOptions(bundle ipc.Bundle, path string, opts *Options) *Server {
 		servicesCtx:  servicesCtx,
 		servicesStop: servicesStop,
 		brightness:   brightnessSvc,
+		network:      networkSvc,
 	}
 	brightnessSvc.SetOnChange(s.broadcastBrightnessChange)
+	networkSvc.SetOnEvent(s.broadcastNetworkEvent)
 	s.hub = newEventHub(s.cache, s.getOverviewOpen)
 	apps := opts.Applications
 	if apps == nil {
