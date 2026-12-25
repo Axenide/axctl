@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -108,7 +109,7 @@ func TestGetVCPSkipsGarbageReply(t *testing.T) {
 	bad := ddcReplyBytes(0, 0x10, 100, 10)
 	bad[len(bad)-1] ^= 0xff
 	fake.reads[i2cSlaveAddressDDC] = [][]byte{bad, ddcReplyBytes(0, 0x10, 100, 60)}
-	reply, err := c.getVCP(fake, 0x10, 1)
+	reply, err := c.getVCP(fake, "3", 0x10, 1)
 	if err != nil {
 		t.Fatalf("getVCP: %v", err)
 	}
@@ -122,7 +123,7 @@ func TestGetVCPRetriesTransientErrors(t *testing.T) {
 	fake := newFakeI2C()
 	fake.writeErrsRemaining = 2
 	fake.reads[i2cSlaveAddressDDC] = [][]byte{ddcReplyBytes(0, 0x10, 100, 25)}
-	reply, err := c.getVCP(fake, 0x10, 3)
+	reply, err := c.getVCP(fake, "3", 0x10, 3)
 	if err != nil {
 		t.Fatalf("getVCP: %v", err)
 	}
@@ -138,7 +139,7 @@ func TestGetVCPUnsupportedFeature(t *testing.T) {
 	c := fastDDCClient(t.TempDir())
 	fake := newFakeI2C()
 	fake.reads[i2cSlaveAddressDDC] = [][]byte{ddcReplyBytes(1, 0x10, 100, 0)}
-	if _, err := c.getVCP(fake, 0x10, 1); err == nil {
+	if _, err := c.getVCP(fake, "3", 0x10, 1); err == nil {
 		t.Errorf("expected unsupported feature error")
 	}
 }
@@ -257,5 +258,129 @@ func TestDDCGetAndSetWithoutTools(t *testing.T) {
 	last := fake.writes[len(fake.writes)-1]
 	if !bytes.Equal(last, buildSetVCPFrame(0x10, 75)) {
 		t.Errorf("set frame = % x, want raw 75", last)
+	}
+}
+
+type blockingI2C struct {
+	*fakeI2C
+	release    chan struct{}
+	blockSlave int
+	finished   chan struct{}
+	once       sync.Once
+}
+
+func (b *blockingI2C) Write(data []byte) error {
+	if b.slave == b.blockSlave {
+		<-b.release
+		return fmt.Errorf("released")
+	}
+	return b.fakeI2C.Write(data)
+}
+
+func (b *blockingI2C) Close() error {
+	b.once.Do(func() { close(b.finished) })
+	return nil
+}
+
+func TestProbeDeadlineAbandonsSlowBus(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"i2c-3", "i2c-9"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	display := newFakeI2C()
+	display.reads[i2cSlaveAddressEDID] = [][]byte{makeEDIDBlock(0x1E6D, 0x23EA)}
+	display.reads[i2cSlaveAddressDDC] = [][]byte{ddcReplyBytes(0, 0x10, 100, 60)}
+	release := make(chan struct{})
+	slow := &blockingI2C{fakeI2C: newFakeI2C(), release: release, blockSlave: i2cSlaveAddressEDID, finished: make(chan struct{})}
+	origOpen := openI2CBus
+	openI2CBus = func(path string) (i2cTransport, error) {
+		if filepath.Base(path) == "i2c-9" {
+			return slow, nil
+		}
+		return display, nil
+	}
+	// LIFO: release and wait for the abandoned worker before restoring
+	// the seam it reads.
+	t.Cleanup(func() { openI2CBus = origOpen })
+	t.Cleanup(func() { close(release); <-slow.finished })
+
+	c := fastDDCClient(dir)
+	c.probeTimeout = 80 * time.Millisecond
+	start := time.Now()
+	devs, err := c.enumerate()
+	if err != nil {
+		t.Fatalf("enumerate: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Errorf("enumerate took %v; slow bus must be abandoned at the probe deadline", elapsed)
+	}
+	if len(devs) != 1 || devs[0].Name != "ddc-3" {
+		t.Errorf("devices = %v, want only ddc-3", devs)
+	}
+}
+
+func TestEnumeratePrefersDRMBuses(t *testing.T) {
+	drmDir := t.TempDir()
+	connector := filepath.Join(drmDir, "card1-HDMI-A-1")
+	if err := os.MkdirAll(connector, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("i2c-3", filepath.Join(connector, "ddc")); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"i2c-3", "i2c-9"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	display := newFakeI2C()
+	display.reads[i2cSlaveAddressEDID] = [][]byte{makeEDIDBlock(0x1E6D, 0x23EA)}
+	display.reads[i2cSlaveAddressDDC] = [][]byte{ddcReplyBytes(0, 0x10, 100, 60)}
+	opened := map[string]bool{}
+	origOpen := openI2CBus
+	openI2CBus = func(path string) (i2cTransport, error) {
+		opened[filepath.Base(path)] = true
+		return display, nil
+	}
+	t.Cleanup(func() { openI2CBus = origOpen })
+
+	c := fastDDCClient(dir)
+	c.drmRoot = drmDir
+	devs, err := c.enumerate()
+	if err != nil {
+		t.Fatalf("enumerate: %v", err)
+	}
+	if len(devs) != 1 || devs[0].Name != "ddc-3" {
+		t.Errorf("devices = %v, want only ddc-3", devs)
+	}
+	if opened["i2c-9"] {
+		t.Errorf("i2c-9 must not be probed when DRM already mapped the display bus")
+	}
+}
+
+func TestSetPacingBeforeNextTransaction(t *testing.T) {
+	c := fastDDCClient(t.TempDir())
+	c.waitSet = 50 * time.Millisecond
+	var sleeps []time.Duration
+	c.sleep = func(d time.Duration) { sleeps = append(sleeps, d) }
+	fake := newFakeI2C()
+
+	if err := c.setVCP(fake, "3", 0x10, 50, 1); err != nil {
+		t.Fatalf("first setVCP: %v", err)
+	}
+	if len(sleeps) != 0 {
+		t.Errorf("first set must not sleep after writing, got sleeps %v", sleeps)
+	}
+	if err := c.setVCP(fake, "3", 0x10, 60, 1); err != nil {
+		t.Fatalf("second setVCP: %v", err)
+	}
+	if len(sleeps) != 1 || sleeps[0] < 40*time.Millisecond {
+		t.Errorf("second set must pace ~50ms before writing, got sleeps %v", sleeps)
+	}
+	if len(fake.writes) != 2 {
+		t.Errorf("writes = %d, want 2", len(fake.writes))
 	}
 }

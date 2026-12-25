@@ -281,15 +281,24 @@ func TestEnumerationCacheTTL(t *testing.T) {
 		t.Errorf("enumerate calls = %d, want 1 (cached)", calls)
 	}
 
+	// List returns the stale cache immediately and refreshes in the
+	// background; wait for the refresh to land.
 	clock.Advance(2 * time.Minute)
 	if _, err := svc.List(); err != nil {
 		t.Fatalf("list 3: %v", err)
 	}
-	dd.mu.Lock()
-	calls = dd.enumCalls
-	dd.mu.Unlock()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		dd.mu.Lock()
+		calls = dd.enumCalls
+		dd.mu.Unlock()
+		if calls >= 2 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	if calls != 2 {
-		t.Errorf("enumerate calls after TTL = %d, want 2", calls)
+		t.Errorf("enumerate calls after TTL refresh = %d, want 2", calls)
 	}
 	svc.Close()
 }
@@ -362,4 +371,52 @@ func TestCloseFlushesPending(t *testing.T) {
 	if got := bl.hardwareValue(dev.Name); got != 0.85 {
 		t.Errorf("hardware after Close = %v, want flushed 0.85", got)
 	}
+}
+
+func TestResolveKnownDeviceSkipsReenumeration(t *testing.T) {
+	clock := &fakeClock{t: time.Unix(1_700_000_000, 0)}
+	dev := Device{Name: "ddc-3", Key: "ddc-3", Kind: KindDDC, Bus: "3"}
+	svc, _, dd := newFakeService(clock, nil, []Device{dev})
+	dd.values[dev.Name] = 0.5
+	svc.enumerationTTL = time.Minute
+	svc.ddcCacheTTL = time.Hour
+
+	if _, err := svc.List(); err != nil {
+		t.Fatalf("initial list: %v", err)
+	}
+
+	// Enumeration TTL expired: targeting a known device must resolve
+	// from cache without paying a hardware re-probe.
+	clock.Advance(2 * time.Minute)
+	if err := svc.Set(dev.Name, 0.6); err != nil {
+		t.Fatalf("set known device: %v", err)
+	}
+	if _, err := svc.Get(dev.Name); err != nil {
+		t.Fatalf("get known device: %v", err)
+	}
+	dd.mu.Lock()
+	calls := dd.enumCalls
+	dd.mu.Unlock()
+	if calls != 1 {
+		t.Errorf("enumerate calls = %d, want 1 (known-device resolve must reuse cache)", calls)
+	}
+
+	// List still drives the TTL refresh, in the background.
+	if _, err := svc.List(); err != nil {
+		t.Fatalf("list after TTL: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		dd.mu.Lock()
+		calls = dd.enumCalls
+		dd.mu.Unlock()
+		if calls >= 2 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if calls != 2 {
+		t.Errorf("enumerate calls after List refresh = %d, want 2", calls)
+	}
+	svc.Close()
 }
