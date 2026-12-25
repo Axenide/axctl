@@ -7,6 +7,7 @@ if [[ -f /etc/os-release ]]; then
 		if command -v nix >/dev/null 2>&1; then
 			echo "NixOS detected; installing via nix profile."
 			nix profile add github:Axenide/axctl
+			echo "Brightness permissions on NixOS: add 'video' and 'i2c' to users.users.<name>.extraGroups and set hardware.i2c.enable = true, then log out and back in."
 			exit 0
 		fi
 		echo "NixOS detected but nix command is unavailable."
@@ -18,6 +19,7 @@ if [[ -f /etc/NIXOS ]]; then
 	if command -v nix >/dev/null 2>&1; then
 		echo "NixOS detected; installing via nix profile."
 		nix profile add github:Axenide/axctl
+		echo "Brightness permissions on NixOS: add 'video' and 'i2c' to users.users.<name>.extraGroups and set hardware.i2c.enable = true, then log out and back in."
 		exit 0
 	fi
 	echo "NixOS detected but nix command is unavailable."
@@ -32,41 +34,72 @@ if [[ "$os" != "Linux" ]]; then
 	exit 1
 fi
 
-ensure_input_group() {
-	local target
+target_user() {
 	if [[ $EUID -eq 0 ]]; then
-		target="${SUDO_USER:-}"
+		printf '%s' "${SUDO_USER:-}"
 	else
-		target="$USER"
-	fi
-	if [[ -z "$target" || "$target" == "root" ]]; then
-		return 0
-	fi
-	if id -nG "$target" 2>/dev/null | tr ' ' '\n' | grep -qwx input; then
-		return 0
-	fi
-	local sudo=""
-	if [[ $EUID -ne 0 ]]; then
-		if ! command -v sudo >/dev/null 2>&1; then
-			echo "Warning: cannot add $target to the 'input' group (sudo unavailable)."
-			echo "Modifier-alone binds (e.g. Super alone) need it — see the README."
-			return 0
-		fi
-		sudo="sudo"
-	fi
-	if ! getent group input >/dev/null 2>&1; then
-		$sudo groupadd --system input
-	fi
-	if $sudo usermod -aG input "$target" 2>/dev/null; then
-		echo "Added $target to the 'input' group (needed for modifier-alone binds)."
-		echo "Log out and back in for the change to take effect."
-	else
-		echo "Warning: could not add $target to the 'input' group."
-		echo "Modifier-alone binds (e.g. Super alone) need it — see the README."
+		printf '%s' "${USER:-}"
 	fi
 }
 
-ensure_input_group
+privilege_prefix() {
+	if [[ $EUID -eq 0 ]]; then
+		return 0
+	fi
+	if command -v sudo >/dev/null 2>&1; then
+		printf 'sudo'
+		return 0
+	fi
+	return 1
+}
+
+ensure_group() {
+	local group="$1" reason="$2"
+	local target
+	target="$(target_user)"
+	if [[ -z "$target" || "$target" == "root" ]]; then
+		return 0
+	fi
+	if id -nG "$target" 2>/dev/null | tr ' ' '\n' | grep -qwx "$group"; then
+		return 0
+	fi
+	local sudo=""
+	if ! sudo="$(privilege_prefix)"; then
+		echo "Warning: cannot add $target to the '$group' group (sudo unavailable)."
+		echo "$reason — see the README."
+		return 0
+	fi
+	if ! getent group "$group" >/dev/null 2>&1; then
+		$sudo groupadd --system "$group"
+	fi
+	if $sudo usermod -aG "$group" "$target" 2>/dev/null; then
+		echo "Added $target to the '$group' group ($reason)."
+		echo "Log out and back in for the change to take effect."
+	else
+		echo "Warning: could not add $target to the '$group' group."
+		echo "$reason — see the README."
+	fi
+	return 0
+}
+
+apply_current_device_groups() {
+	local sudo=""
+	if ! sudo="$(privilege_prefix)"; then
+		return 0
+	fi
+	if getent group i2c >/dev/null 2>&1 && compgen -G "/dev/i2c-*" >/dev/null; then
+		$sudo chgrp i2c /dev/i2c-* 2>/dev/null || true
+	fi
+	if getent group video >/dev/null 2>&1 && compgen -G "/sys/class/backlight/*/brightness" >/dev/null; then
+		$sudo chgrp video /sys/class/backlight/*/brightness 2>/dev/null || true
+	fi
+	return 0
+}
+
+ensure_group input "needed for modifier-alone binds"
+ensure_group video "needed to set internal-panel brightness via sysfs"
+ensure_group i2c "needed for external-monitor brightness over DDC/CI (/dev/i2c-*)"
+apply_current_device_groups
 
 case "$arch" in
 x86_64)
