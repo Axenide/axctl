@@ -28,7 +28,7 @@
               "-X"
               "main.Version=0.0.21"
             ];
-            vendorHash = "sha256-aF1l/9CL2hV2ZLn7OGKoWLC3r/+KU/41/4DXTlEgVSc=";
+            vendorHash = "sha256-+yHeNKAQEErCn2UhTyc2TK+m9SDP5bFatM+stf+Je+g=";
           };
         });
 

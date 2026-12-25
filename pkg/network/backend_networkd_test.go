@@ -16,7 +16,8 @@ func (f *fakeNetworkd) ListLinks(ctx context.Context) ([]networkdLinkEntry, erro
 func (f *fakeNetworkd) GetAll(ctx context.Context, path dbus.ObjectPath) (map[string]dbus.Variant, error) {
 	return map[string]dbus.Variant{
 		"OperationalState":    dbus.MakeVariant("routable"),
-		"AdministrativeState": dbus.MakeVariant("on"),
+		"OnlineState":         dbus.MakeVariant("online"),
+		"AdministrativeState": dbus.MakeVariant("configured"),
 	}, nil
 }
 

@@ -145,16 +145,10 @@ func (b *networkdBackend) ListDevices(ctx context.Context) ([]Device, error) {
 		}
 		if props, err := api.GetAll(ctx, l.Path); err == nil {
 			op := strings.ToLower(propString(props, "OperationalState"))
-			admin := strings.ToLower(propString(props, "AdministrativeState"))
+			online := strings.ToLower(propString(props, "OnlineState"))
 			d.State = op
-			if admin == "off" || admin == "disabled" {
-				d.State = "down"
-			}
-			d.Connected = op == "online" || op == "routable"
-			d.Up = admin == "on" || admin == "up" || admin == "unmanaged" || admin != "off"
-			if admin == "on" {
-				d.Up = true
-			}
+			d.Connected = online == "online" || op == "routable"
+			d.Up = op != "off" && op != "missing"
 		}
 		out = append(out, d)
 	}

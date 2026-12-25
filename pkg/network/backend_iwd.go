@@ -12,7 +12,7 @@ import (
 
 const (
 	iwdDest         = "net.connman.iwd"
-	iwdRootPath     = dbus.ObjectPath("/net/connman/iwd")
+	iwdRootPath     = dbus.ObjectPath("/")
 	iwdDeviceIface  = "net.connman.iwd.Device"
 	iwdStationIface = "net.connman.iwd.Station"
 	iwdNetworkIface = "net.connman.iwd.Network"
