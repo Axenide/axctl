@@ -256,6 +256,9 @@ func (b *nmBackend) ListDevices(ctx context.Context) ([]Device, error) {
 		if d.ID == "" {
 			d.ID = string(path)
 		}
+		if strings.Contains(strings.ToLower(d.Driver), "bluez") {
+			d.Kind = KindBluetooth
+		}
 		activePath := propPath(props, "ActiveConnection")
 		if activePath != "/" && activePath != "" {
 			b.enrichActive(ctx, api, activePath, &d)

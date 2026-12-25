@@ -504,16 +504,19 @@ func mergeDevices(base, overlay []Device, owner string) []Device {
 	for _, d := range overlay {
 		idx := findDeviceIndex(base, d)
 		if idx < 0 {
-			if d.Backend == "" {
+			if d.Backend == "" && (d.Managed || d.Connected) {
 				d.Backend = owner
 			}
 			base = append(base, d)
 			continue
 		}
 		b := &base[idx]
-		if b.Backend == "" {
+		if b.Backend == "" && (d.Managed || d.Connected) {
 			b.Backend = owner
 			copyControllerFields(b, d)
+		}
+		if b.State == "" {
+			b.State = d.State
 		}
 		if d.Managed {
 			b.Managed = true
