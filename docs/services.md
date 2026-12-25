@@ -267,7 +267,8 @@ full rate without hammering the hardware:
 - A `set`/`adjust` made while the device is idle applies synchronously and
   returns the real hardware result.
 - Submissions made during an apply or inside the coalescing interval
-  (25 ms for backlight, 90 ms for DDC) collapse to the latest pending value,
+  (25 ms for backlight, 60 ms for DDC — just above the 50 ms DDC/CI
+  inter-transaction gap the client paces) collapse to the latest pending value,
   which is written once the interval elapses. An accepted coalesced write
   returns success before the hardware apply; use `Brightness.Flush` to force
   the pending value now and observe its real result. `adjust` accumulates on
