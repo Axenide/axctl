@@ -66,7 +66,7 @@ func main() {
 		os.Exit(runMediaCLI(remainingArgs[1:], os.Stdout, os.Stderr))
 	case "clipboard":
 		os.Exit(runClipboardCLI(remainingArgs[1:], os.Stdin, os.Stdout, os.Stderr))
-	case "window", "workspace", "monitor", "layout", "config", "system", "darkmode", "brightness", "overview", "application", "icon", "notification", "network":
+	case "window", "workspace", "monitor", "layout", "config", "system", "darkmode", "brightness", "overview", "application", "icon", "notification", "network", "audio":
 		if len(remainingArgs) < 2 {
 			usage()
 			return
@@ -225,6 +225,27 @@ func usage() {
 	fmt.Println("    radio-set <kind> <0|1> [device]  Power a radio kind (wifi, bluetooth, wwan) on/off")
 	fmt.Println("    hotspot-start <ssid> [device] [password] Start a Wi-Fi hotspot")
 	fmt.Println("    hotspot-stop <device>   Stop a hotspot by disconnecting its device")
+	fmt.Println("\n  audio <action> [args]")
+	fmt.Println("    status                  Show audio backend and server (default sink/source)")
+	fmt.Println("    capabilities            Show audio backend capabilities")
+	fmt.Println("    devices [sink|source]   List output (sink) and input (source) devices")
+	fmt.Println("    streams [playback|record] List per-application streams")
+	fmt.Println("    cards                   List sound cards with profiles and ports")
+	fmt.Println("    sink-volume <device> <level>   Set/adjust (+/-) sink volume (0..1, %, or >1 as percent)")
+	fmt.Println("    source-volume <device> <level> Set/adjust (+/-) source volume")
+	fmt.Println("    sink-mute <device> <0|1>  Mute/unmute a sink")
+	fmt.Println("    source-mute <device> <0|1> Mute/unmute a source")
+	fmt.Println("    default-sink <device>   Set default output device")
+	fmt.Println("    default-source <device> Set default input device")
+	fmt.Println("    sink-port <device> <port>    Activate a sink port")
+	fmt.Println("    source-port <device> <port>  Activate a source port")
+	fmt.Println("    suspend-sink <device> <0|1>  Suspend/resume a sink (PulseAudio only)")
+	fmt.Println("    suspend-source <device> <0|1> Suspend/resume a source (PulseAudio only)")
+	fmt.Println("    stream-volume <index> <level> [playback|record] Set/adjust stream volume")
+	fmt.Println("    stream-mute <index> <0|1> [playback|record] Mute/unmute a stream")
+	fmt.Println("    stream-move <index> <device> [playback|record] Move a stream to a device")
+	fmt.Println("    stream-kill <index> [playback|record] Kill a stream")
+	fmt.Println("    card-profile <card> <profile> Activate a sound-card profile")
 }
 
 func runDaemon(customConfigPath string) {
@@ -285,6 +306,13 @@ func runDaemon(customConfigPath string) {
 					srv.DisableNetworkService()
 				} else {
 					srv.ApplyNetworkConfig(options.WifiBackend, options.LinkBackend, options.VpnBackend, options.RadioBackend)
+				}
+			}
+			if options := cfg.Audio; options != nil {
+				if options.Enabled != nil && !*options.Enabled {
+					srv.DisableAudioService()
+				} else {
+					srv.ApplyAudioConfig(options.Backend)
 				}
 			}
 			if options := cfg.Clipboard; options != nil && options.Enabled != nil && *options.Enabled {

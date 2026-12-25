@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -447,7 +448,145 @@ func buildRPCParams(method string, args []string) (map[string]interface{}, bool)
 		if len(args) > 1 {
 			params["device"] = args[1]
 		}
+	case "Audio.Status", "Audio.Capabilities", "Audio.Cards":
+		// No args needed
+	case "Audio.Devices", "Audio.Streams":
+		if len(args) > 1 {
+			params["kind"] = args[1]
+		}
+	case "Audio.SinkVolume", "Audio.SourceVolume":
+		if len(args) > 1 {
+			params["device"] = args[1]
+		}
+		if len(args) > 2 {
+			key, value, ok := parseAudioLevel(args[2])
+			if !ok {
+				fmt.Printf("Error: invalid volume level %q (use 0..1, percent, or +/-delta)\n", args[2])
+				return params, true
+			}
+			params[key] = value
+		}
+	case "Audio.SinkMute", "Audio.SourceMute":
+		if len(args) > 1 {
+			params["device"] = args[1]
+		}
+		if len(args) > 2 {
+			params["muted"] = parseBoolArg(args[2])
+		}
+	case "Audio.DefaultSink", "Audio.DefaultSource":
+		if len(args) > 1 {
+			params["device"] = args[1]
+		}
+	case "Audio.SinkPort", "Audio.SourcePort":
+		if len(args) > 1 {
+			params["device"] = args[1]
+		}
+		if len(args) > 2 {
+			params["port"] = args[2]
+		}
+	case "Audio.SuspendSink", "Audio.SuspendSource":
+		if len(args) > 1 {
+			params["device"] = args[1]
+		}
+		if len(args) > 2 {
+			params["suspended"] = parseBoolArg(args[2])
+		}
+	case "Audio.StreamVolume":
+		if len(args) > 1 {
+			index, err := strconv.ParseUint(args[1], 10, 32)
+			if err != nil {
+				fmt.Printf("Error: invalid stream index %q\n", args[1])
+				return params, true
+			}
+			params["index"] = index
+		}
+		if len(args) > 2 {
+			key, value, ok := parseAudioLevel(args[2])
+			if !ok {
+				fmt.Printf("Error: invalid volume level %q (use 0..1, percent, or +/-delta)\n", args[2])
+				return params, true
+			}
+			params[key] = value
+		}
+		if len(args) > 3 {
+			params["kind"] = args[3]
+		}
+	case "Audio.StreamMute":
+		if len(args) > 1 {
+			index, err := strconv.ParseUint(args[1], 10, 32)
+			if err != nil {
+				fmt.Printf("Error: invalid stream index %q\n", args[1])
+				return params, true
+			}
+			params["index"] = index
+		}
+		if len(args) > 2 {
+			params["muted"] = parseBoolArg(args[2])
+		}
+		if len(args) > 3 {
+			params["kind"] = args[3]
+		}
+	case "Audio.StreamMove":
+		if len(args) > 1 {
+			index, err := strconv.ParseUint(args[1], 10, 32)
+			if err != nil {
+				fmt.Printf("Error: invalid stream index %q\n", args[1])
+				return params, true
+			}
+			params["index"] = index
+		}
+		if len(args) > 2 {
+			params["device"] = args[2]
+		}
+		if len(args) > 3 {
+			params["kind"] = args[3]
+		}
+	case "Audio.StreamKill":
+		if len(args) > 1 {
+			index, err := strconv.ParseUint(args[1], 10, 32)
+			if err != nil {
+				fmt.Printf("Error: invalid stream index %q\n", args[1])
+				return params, true
+			}
+			params["index"] = index
+		}
+		if len(args) > 2 {
+			params["kind"] = args[2]
+		}
+	case "Audio.CardProfile":
+		if len(args) > 1 {
+			params["card"] = args[1]
+		}
+		if len(args) > 2 {
+			params["profile"] = args[2]
+		}
 	}
 
 	return params, false
+}
+
+func parseBoolArg(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "on", "yes":
+		return true
+	}
+	return false
+}
+
+func parseAudioLevel(raw string) (string, float64, bool) {
+	if strings.HasPrefix(raw, "+") || strings.HasPrefix(raw, "-") {
+		value, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			return "", 0, false
+		}
+		return "delta", value, true
+	}
+	value, err := strconv.ParseFloat(strings.TrimSuffix(raw, "%"), 64)
+	if err != nil {
+		return "", 0, false
+	}
+	if strings.HasSuffix(raw, "%") || value > 1 {
+		value /= 100
+	}
+	return "volume", value, true
 }
