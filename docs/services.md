@@ -405,7 +405,8 @@ Semantics to know:
 - Device identity is the stable server name (`Device.id` equals the name,
   e.g. `alsa_output.pci-…` or `bluez_output.…`). Stream indices are
   server-ephemeral: always take them from a fresh `Audio.Streams` result.
-- Volume is linear: `1.0` is 100% (the per-channel `volumes` list also
+- Volume is a fraction of normal volume: `1.0` is 100% (the `pactl`
+  percent divided by 100; the per-channel `volumes` list also
   carries the raw value, percent, and dB). Values above `1.0` request
   server-side boost where the server allows it. Setting a device volume
   scales its channels proportionally, preserving balance.

@@ -154,6 +154,13 @@ func convertPorts(ports []pulse.Port) []Port {
 	return out
 }
 
+func volumeFraction(vol pulse.CVolume) float64 {
+	if len(vol) == 0 {
+		return 0
+	}
+	return float64(uint32(vol.Avg())) / float64(pulse.VolumeNorm)
+}
+
 func deviceFromSink(s pulse.Sink, isDefault bool) Device {
 	return Device{
 		ID:          s.Name,
@@ -164,7 +171,7 @@ func deviceFromSink(s pulse.Sink, isDefault bool) Device {
 		Backend:     "pulse",
 		Default:     isDefault,
 		Muted:       s.Mute,
-		Volume:      s.Volume.Avg().Linear(),
+		Volume:      volumeFraction(s.Volume),
 		Volumes:     channelVolumes(s.Volume, s.ChannelMap),
 		Channels:    deviceChannels(s.ChannelMap, s.Volume),
 		SampleRate:  s.SampleSpec.Rate,
@@ -188,7 +195,7 @@ func deviceFromSource(s pulse.Source, isDefault bool) Device {
 		Backend:     "pulse",
 		Default:     isDefault,
 		Muted:       s.Mute,
-		Volume:      s.Volume.Avg().Linear(),
+		Volume:      volumeFraction(s.Volume),
 		Volumes:     channelVolumes(s.Volume, s.ChannelMap),
 		Channels:    deviceChannels(s.ChannelMap, s.Volume),
 		SampleRate:  s.SampleSpec.Rate,
@@ -233,7 +240,7 @@ func streamFromSinkInput(s pulse.SinkInput, deviceNames map[uint32]string) Strea
 		Corked:         s.Corked,
 		HasVolume:      s.HasVolume,
 		VolumeWritable: s.VolumeWritable,
-		Volume:         s.Volume.Avg().Linear(),
+		Volume:         volumeFraction(s.Volume),
 		Volumes:        channelVolumes(s.Volume, s.ChannelMap),
 		Driver:         s.Driver,
 		Properties:     copyProps(s.Properties),
@@ -257,7 +264,7 @@ func streamFromSourceOutput(s pulse.SourceOutput, deviceNames map[uint32]string)
 		Corked:         s.Corked,
 		HasVolume:      s.HasVolume,
 		VolumeWritable: s.VolumeWritable,
-		Volume:         s.Volume.Avg().Linear(),
+		Volume:         volumeFraction(s.Volume),
 		Volumes:        channelVolumes(s.Volume, s.ChannelMap),
 		Driver:         s.Driver,
 		Properties:     copyProps(s.Properties),
@@ -413,25 +420,33 @@ func (b *pulseBackend) Watch(ctx context.Context, emit func(Event)) error {
 }
 
 func scaleCVolume(cur pulse.CVolume, target float64) pulse.CVolume {
+	targetValue := target * float64(pulse.VolumeNorm)
 	if len(cur) == 0 {
-		return pulse.CVolume{pulse.VolumeFromLinear(target)}
+		return pulse.CVolume{clampPulseVolume(targetValue)}
 	}
 
-	avg := cur.Avg().Linear()
+	avg := float64(uint32(cur.Avg()))
 	out := make(pulse.CVolume, len(cur))
 	for i, v := range cur {
 		var nv float64
 		if avg > 0 {
-			nv = v.Linear() * target / avg
+			nv = float64(uint32(v)) * targetValue / avg
 		} else {
-			nv = target
+			nv = targetValue
 		}
-		if nv < 0 {
-			nv = 0
-		}
-		out[i] = pulse.VolumeFromLinear(nv)
+		out[i] = clampPulseVolume(nv)
 	}
 	return out
+}
+
+func clampPulseVolume(v float64) pulse.Volume {
+	if v <= 0 {
+		return 0
+	}
+	if v >= float64(pulse.VolumeMax) {
+		return pulse.VolumeMax
+	}
+	return pulse.Volume(uint32(v))
 }
 
 func (b *pulseBackend) SetDeviceVolume(ctx context.Context, kind DeviceKind, name string, volume float64) error {
