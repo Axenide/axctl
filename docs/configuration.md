@@ -294,3 +294,28 @@ without writing a history. History needs the desktop session's Secret Service
 keyring; it is never written without a key. These two settings are read only
 at daemon startup. See [Clipboard](services.md#clipboard) for limits and
 interactions with other clipboard managers.
+
+## Network
+
+The network service is enabled by default and works without a compositor.
+The `[network]` section selects backends per plane; all values are optional
+and default to automatic resolution. These settings are read at daemon
+startup (like `[clipboard]`); restart the daemon after changing them.
+
+```toml
+[network]
+enabled = true            # false disables the service entirely
+wifi_backend = "auto"     # auto | networkmanager | iwd | wpa_supplicant | netlink
+link_backend = "auto"     # auto | networkmanager | systemd-networkd | netlink
+vpn_backend = "auto"      # auto | networkmanager
+radio_backend = "auto"    # auto | networkmanager | iwd | rfkill
+```
+
+The environment variables `AXCTL_NETWORK_WIFI_BACKEND`,
+`AXCTL_NETWORK_LINK_BACKEND`, `AXCTL_NETWORK_VPN_BACKEND`, and
+`AXCTL_NETWORK_RADIO_BACKEND` provide the same preferences without editing
+the file; `AXCTL_NETWORK=0` disables the service. A preference never
+overrides device ownership: a device managed by NetworkManager (for
+example) is still controlled through NetworkManager. See
+[Network](services.md#network) for backends, permissions, and the
+single-writer rule.

@@ -207,6 +207,55 @@ daemon under rapid succession (see [System services](services.md)):
 `Brightness.Flush` forces a pending value to apply immediately. Internal
 panels are addressed per kernel device, so multiple panels are supported.
 
+## Network
+
+`Network.*` works without a compositor. Devices are merged from the kernel
+observer (netlink) and any manager that reports them; each device's
+`backend` field names the backend that *controls* it (empty when no manager
+owns it), and `managed` mirrors the owner's claim. See
+[System services](services.md#network) for backend semantics, ownership, and
+permissions.
+
+| Method | Parameters | Result/semantics |
+|---|---|---|
+| `Network.Status` | `{}` | `{ "state": "available"\|"unavailable"\|"disabled", "backends": BackendStatus[], "connectivity"?: string, "effective"?: {plane: backend}, "preferences"?: {plane: string} }`. |
+| `Network.Capabilities` | `{}` | `{ "backends": BackendStatus[], "effective"?, "preferences"? }` — same backend view as `Status` without the connectivity probe. |
+| `Network.Devices` | `{}` | `Device[]` sorted by name: `{ "id", "name", "kind": "wifi"\|"ethernet"\|"bluetooth"\|"wwan"\|"bond"\|"bridge"\|"tunnel"\|"loopback"\|"other", "backend"?, "managed", "state"?, "connected", "up", "carrier", "mac"?, "mtu"?, "addresses"?, "gateway"?, "dns"?, "ssid"?, "bssid"?, "signal"?, "frequency_mhz"?, "powered"?, "driver"? }`. `signal` is 0–100 when known. |
+| `Network.Routes` | `{}` | `Route[]`: `{ "destination": string ("default" or CIDR), "gateway"?, "device"?, "metric"? }` from the kernel. |
+| `Network.WifiNetworks` | `{ "device"?: string }` | `AccessPoint[]` known without a new scan: `{ "device", "ssid", "bssid"?, "signal", "signal_dbm"?, "frequency_mhz"?, "security"?, "saved", "connected", "hidden" }` (`security` is coarse, e.g. `open`, `wpa-psk`, `wpa2-psk`, `psk`, `wpa-eap`, `wep`, `unknown`). |
+| `Network.WifiScan` | `{ "device"?: string }` | Triggers a scan through the device's controller (or nl80211 where permitted) and returns the resulting `AccessPoint[]`. Permission failures are reported as errors. |
+| `Network.WifiConnect` | `{ "device"?, "ssid"?, "bssid"?, "password"?, "hidden"? }` | Connects through the owning backend. Saved profiles are activated without a password; a password creates/uses a new connection and is passed to the backend, never stored by axctl. `ssid` or `bssid` is required. |
+| `Network.WifiDisconnect` | `{ "device": string }` | Disconnects the device through its owner. |
+| `Network.WifiForget` | `{ "device"?: string, "ssid": string }` | Removes the saved network (`ssid` may also be a saved profile id/uuid where the backend supports it). |
+| `Network.Profiles` | `{}` | Saved connection profiles from profile backends: `{ "id", "uuid"?, "name", "type", "backend", "device"?, "active" }` (Wi-Fi, Ethernet, VPN, WireGuard, …). |
+| `Network.Activate` | `{ "id": string }` | Activates a profile by `id`, `uuid`, or `name` (for example a VPN). |
+| `Network.Deactivate` | `{ "id": string }` | Deactivates an active profile by `id`, `uuid`, or `name`. |
+| `Network.Radios` | `{}` | `Radio[]`: `{ "kind": "wifi"\|"bluetooth"\|"wwan"\|…, "name"?, "device"?, "powered", "hard_blocked"?, "backend" }`. |
+| `Network.RadioSet` | `{ "kind"?: string, "device"?: string, "powered": bool }` | Powers the matching radio (kind and/or device) through its controlling backend. |
+| `Network.HotspotStart` | `{ "device"?, "ssid", "password"? }` | Starts a Wi-Fi access point on the device through its owner (NetworkManager shared connection or iwd AP mode). |
+| `Network.HotspotStop` | `{ "device": string }` | Stops the hotspot by disconnecting the device. |
+
+Notes:
+
+- Device parameters (`device`) accept a device `id`, interface name (for
+  example `wlan0`), or backend reference. Omitting `device` in Wi-Fi calls
+  selects the (single) Wi-Fi device when one exists.
+- `BackendStatus` is `{ "name", "available", "detail"?, "observer",
+  "controller", "wifi_control", "profile_control", "radio_control",
+  "hotspot" }` with backend names `netlink`, `networkmanager`, `iwd`,
+  `wpa_supplicant`, `systemd-networkd`, and `rfkill`.
+- Errors distinguish unsupported (`… not supported by the available network
+  backends` / backend cannot control this device), unavailable (service or
+  backend absent/disabled), not found, and permission failures. A device
+  owned by systemd-networkd or by the kernel observer alone cannot be used
+  for Wi-Fi connect/scan control; that is reported, not faked.
+- Changes arrive as `Event.NetworkDeviceChanged`,
+  `Event.NetworkConnectionChanged`, `Event.NetworkWifiScanDone`, or
+  `Event.NetworkRadioChanged` with `{ "type", "device"?, "backend"? }`
+  params and no state snapshot. Subscribe first, then query
+  `Network.Devices` or `Network.WifiNetworks` to resync (see
+  [Events](events.md)).
+
 ## Media players
 
 `Media.List` takes `{}` and returns an array of session-bus MPRIS player names

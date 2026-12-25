@@ -118,6 +118,10 @@ These methods are emitted without a `state` snapshot:
 | `Event.MediaPlayerRemoved` | `{ "player": string }` when a player name disappears. If a name changes owner, axctl emits removed then added. |
 | `Event.MediaPlayerChanged` | `{ "player": string, "changed"?: object, "invalidated"?: string[] }`, with MPRIS Player property names. |
 | `Event.MediaSeeked` | `{ "player": string, "position": number }` when a player emits `Seeked`; `position` is in seconds. |
+| `Event.NetworkDeviceChanged` | `{ "type": "device-changed", "device"?: string, "backend"?: string }`; query `Network.Devices` or `Network.Routes` again. Emitted on netlink link/address changes and manager device/property changes. |
+| `Event.NetworkConnectionChanged` | `{ "type": "connection-changed", ... }`; query `Network.Devices` or `Network.Profiles` again. |
+| `Event.NetworkWifiScanDone` | `{ "type": "wifi-scan-done", ... }`; query `Network.WifiNetworks` for the fresh list. |
+| `Event.NetworkRadioChanged` | `{ "type": "radio-changed", ... }`; query `Network.Radios` again. |
 
 The notification object includes fields such as `id`, `appName`, `summary`,
 `body`, `actions`, `urgency`, `time`, `timeout`, and `popup`; some fields are
@@ -130,6 +134,11 @@ Media events identify the exact instance name returned by `Media.List`.
 `canSeek` in `Media.Info`). If a property appears in `invalidated`, query the
 relevant `Media.*` method for its current value. Use `Media.Info` for
 capabilities. There are no periodic playback-position updates.
+
+Network events likewise carry no state snapshot and are not replayed.
+Subscribe first, then query `Network.Devices` (and
+`Network.WifiNetworks`/`Network.Profiles` as needed) for current state, and
+re-query after each network event.
 
 `State.Dump` does not contain players and the subscription does not replay
 prior media events. To initialize or resync:

@@ -34,8 +34,8 @@ Environment variables and socket discovery:
 
 `System.GetCompositor` returns `hyprland`, `niri`, `mango`, or `unknown`.
 If no compositor is found, the daemon can still provide independent services
-such as the application catalog, icon resolution, and MPRIS media controls.
-Methods that require a compositor will return an error.
+such as the application catalog, icon resolution, MPRIS media controls, and
+the network service. Methods that require a compositor will return an error.
 
 ## axctl socket and authorization
 
@@ -96,6 +96,13 @@ The data source depends on the operation:
 - The opt-in clipboard manager uses a separate Wayland connection and
   discovers clipboard support from advertised protocols, not the selected
   compositor adapter. History writes are separate from clipboard ownership.
+- Network device/route queries merge the kernel observer (rtnetlink/nl80211,
+  read-only for an unprivileged daemon) with the managers present on the
+  system bus (NetworkManager, iwd, systemd-networkd) or the wpa_supplicant
+  control socket. Each device is controlled only through its owning backend
+  (single-writer rule); see [System services](services.md#network). Network
+  state is not part of the compositor `State.Dump`: subscribe for
+  `Event.Network*` events and re-query `Network.*` to resync.
 
 The cache is optimized for frequent queries. The server refreshes or patches it
 before broadcasting the corresponding event where possible; the attached state

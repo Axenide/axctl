@@ -216,6 +216,41 @@ positive or negative delta. Common names include `backlight`,
 [System services](services.md) for permissions, the optional fallback tools,
 write coalescing, and persistence.
 
+## Network
+
+```sh
+axctl network status
+axctl network capabilities
+axctl network devices
+axctl network routes
+
+axctl network wifi-networks [device]          # known networks, no new scan
+axctl network wifi-scan [device]              # scan, then list
+axctl network wifi-connect <ssid> [device] [password]
+axctl network wifi-disconnect <device>
+axctl network wifi-forget <ssid> [device]
+
+axctl network profiles
+axctl network activate <id>
+axctl network deactivate <id>
+
+axctl network radios
+axctl network radio-set <wifi|bluetooth|wwan> <0|1> [device]
+
+axctl network hotspot-start <ssid> [device] [password]
+axctl network hotspot-stop <device>
+```
+
+Devices are addressed by interface name (for example `wlan0`) or by the
+`id` returned by `axctl network devices`. Connecting to an already-saved
+network does not need a password; the optional password is passed to the
+owning manager (NetworkManager or wpa_supplicant), not stored by axctl.
+Which backend controls each device, permissions, backend selection
+(`[network]` config / `AXCTL_NETWORK_*_BACKEND`), and unsupported cases are
+documented in [System services](services.md#network). Run
+`axctl network status` first to see which backends are available on the
+machine.
+
 ## Media players
 
 ```sh

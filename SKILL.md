@@ -39,6 +39,8 @@ axctl window list
 axctl workspace list
 axctl monitor list
 axctl media list
+axctl network status
+axctl network devices
 ```
 
 Treat window and workspace IDs as opaque strings, even if they look numeric.
@@ -51,6 +53,16 @@ For MPRIS players, use `axctl media info --all` for identity and capabilities,
 `axctl media metadata --all` for track metadata, and `--player NAME` to target
 a control. For an integration, subscribe before querying initial state.
 See `axctl docs cli`, `axctl docs ipc-api`, and `axctl docs events`.
+
+For networking, start with `axctl network status` and `axctl network devices`.
+The service is backend-agnostic: it observes via netlink and controls each
+device only through its current owner (NetworkManager first, then iwd,
+wpa_supplicant, systemd-networkd, rfkill), never two managers at once.
+Subscribe before querying initial network state, as with media. See
+`axctl docs services` ("Network") before connecting, forgetting, toggling
+radios, or starting a hotspot: permissions follow the owner's Polkit/D-Bus
+policy, saved profiles need no password, and an iwd passphrase for a *new*
+secured network is currently unsupported (no secret agent yet).
 
 For the clipboard, start with `axctl clipboard status`. `copy` reads stdin,
 `paste` writes raw bytes, and `history` only lists metadata. Read

@@ -12,6 +12,11 @@ Hyprland, Niri, and Mango via a JSON-RPC API over a Unix socket.
 - Exposes a single JSON-RPC interface over a local Unix socket
 - Provides a CLI for window and workspace management, configuration, and system
   helpers
+- Provides a universal network interface (`axctl network ...`): devices,
+  routes, Wi-Fi scan/connect/forget, saved profiles incl. VPN, radios, and
+  hotspots — through whichever manager owns each device (NetworkManager,
+  iwd, wpa_supplicant, systemd-networkd, or the kernel via netlink), with no
+  required stack
 - Watches a TOML config file and applies changes live when possible
 
 ## Supported compositors

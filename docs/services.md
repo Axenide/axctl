@@ -300,6 +300,93 @@ idle seconds from ~3.1 s to ~6 ms.
   value for DDC), not per RPC. Closing the daemon flushes pending values
   best-effort.
 
+## Network
+
+The network service is a universal, backend-agnostic view of the machine's
+connectivity. You are not forced into one networking stack: axctl observes
+through the kernel and, when present, talks to whichever manager already owns
+each device. The daemon starts and answers queries even when no manager is
+running; only the operations that need a controller are then reported as
+unsupported or unavailable.
+
+Design rules:
+
+- **Observation is universal and needs no privileges.** Interfaces, addresses,
+  routes, and cached Wi-Fi scan results are read natively over rtnetlink and
+  nl80211. This works with no NetworkManager, iwd, or wpa_supplicant running,
+  and with an empty `PATH` (no `ip`/`iw`/`nmcli` binaries are required).
+- **One writer per resource.** The service first resolves which backend owns
+  a device (for example, NetworkManager `Managed=yes`, or a matching
+  systemd-networkd unit) and only then writes through that owner. It never
+  drives two managers against the same interface at once: if NetworkManager
+  manages a Wi-Fi device, axctl uses NetworkManager and does not also talk to
+  iwd or wpa_supplicant underneath it.
+- **Capabilities are narrow and honest.** Each backend implements only the
+  planes it can really perform (Wi-Fi control, saved profiles, radios,
+  hotspot, device listing). `Network.Status` and `Network.Capabilities`
+  report availability, per-backend capabilities, the effective backend per
+  plane, and any configured preference. Unsupported operations return an
+  explicit error instead of fake success.
+
+Supported backends:
+
+| Backend | Transport | Can do | Notes |
+|---|---|---|---|
+| Kernel netlink (`netlink`) | rtnetlink / nl80211 sockets | List devices, addresses, routes; cached Wi-Fi access points; link/address change events | Read-only for an unprivileged daemon: writes need `CAP_NET_ADMIN`, which axctl does not assume and never escalates to (no sudo/pkexec). nl80211 alone cannot join WPA/WPA2/WPA3/EAP networks. |
+| NetworkManager (`networkmanager`) | System D-Bus | Devices, Wi-Fi scan/connect/disconnect/forget, saved profiles (Ethernet, Wi-Fi, VPN, WireGuard), activation, Wi-Fi radios, hotspot (shared connection), connectivity state | Primary controller when present. Permissions follow NetworkManager's Polkit policy for the active session; a headless daemon without a Polkit agent may be denied some actions. If NetworkManager drives iwd as its Wi-Fi backend, axctl still talks to NetworkManager. |
+| iwd (`iwd`) | System D-Bus | Wi-Fi devices, scan, connect to open or already-known networks, forget known networks, device power, access-point (hotspot) mode | Standalone Wi-Fi controller when NetworkManager is absent. Access is by iwd's D-Bus group policy (commonly `wheel`/`netdev`), not Polkit. Connecting to a *new* secured network needs a passphrase agent, which axctl does not provide yet (see below). |
+| wpa_supplicant (`wpa_supplicant`) | Control socket (`/run/wpa_supplicant/<iface>`, configurable) | Wi-Fi scan/connect/disconnect/forget at layer 2 | Only used when no manager above it owns the device and the socket is accessible (often root-only on stock installs). It does not configure IP addresses; pair it with systemd-networkd or another L3 provider. |
+| systemd-networkd (`systemd-networkd`) | System D-Bus | Read-only: managed links and their operational/administrative state | networkd configuration is declarative (`.network`/`.netdev` files); axctl does not scan for or join Wi-Fi and does not edit those files. |
+| rfkill (`rfkill`) | `/sys/class/rfkill` + `/dev/rfkill` | List radios; power Wi-Fi/Bluetooth/WWAN radios when the device node ACL allows it | Fallback radio control when no manager reports the radio. |
+
+What you can do through the `Network.*` methods (see the
+[IPC API](ipc-api.md) and [CLI reference](cli.md)): list devices and routes,
+list or scan Wi-Fi networks, connect/disconnect/forget Wi-Fi, list and
+activate/deactivate saved profiles (including VPN and WireGuard connections
+managed by NetworkManager), list radios and set their power, and start/stop a
+Wi-Fi hotspot. WWAN/cellular and Bluetooth PAN devices appear in device
+lists when a manager exposes them (NetworkManager via ModemManager/BlueZ);
+axctl does not drive ModemManager or BlueZ directly while another manager
+owns the device.
+
+Secrets and permissions:
+
+- axctl runs as your normal user. Network writes go through the owning
+  manager's own authorization (Polkit for NetworkManager, D-Bus group policy
+  for iwd, socket permissions for wpa_supplicant). If that authorization
+  fails, the error says so; axctl never invokes sudo or pkexec.
+- Wi-Fi passwords are optional parameters. Connecting to an already-saved
+  network never needs one. A password given for a new network is handed to
+  the owning backend over D-Bus (NetworkManager) or its local control socket
+  (wpa_supplicant) — never through a command-line tool's argv — and axctl
+  does not store it. With iwd, a new secured network currently fails with an
+  explicit "needs a secret agent" error because axctl does not register an
+  iwd agent yet; use NetworkManager or wpa_supplicant, or provision the
+  network with `iwctl` first.
+- The axctl socket itself is same-UID only (see
+  [Architecture](architecture.md)); it is not a security boundary between
+  hostile processes of the same user. Treat Wi-Fi passwords sent over IPC
+  accordingly and prefer saved profiles.
+
+Backend selection: by default the effective backend per plane is resolved
+automatically (NetworkManager first, then iwd, wpa_supplicant,
+systemd-networkd, and finally kernel/rfkill fallbacks). You can override the
+preference per plane in the `[network]` TOML section or with the
+`AXCTL_NETWORK_WIFI_BACKEND`, `AXCTL_NETWORK_LINK_BACKEND`,
+`AXCTL_NETWORK_VPN_BACKEND`, and `AXCTL_NETWORK_RADIO_BACKEND` environment
+variables (`auto` is the default). An override never overrides ownership: a
+device managed by another backend is still controlled by its owner.
+
+Disable the service completely with `AXCTL_NETWORK=0` or `[network]
+enabled = false`. Network changes are emitted as independent-service events
+(`Event.NetworkDeviceChanged`, `Event.NetworkConnectionChanged`,
+`Event.NetworkWifiScanDone`, `Event.NetworkRadioChanged`); subscribe first
+and then query `Network.Devices`/`Network.WifiNetworks` for current state,
+as with media players. Not yet supported: ConnMan, direct ModemManager/BlueZ
+control, managing OpenVPN/strongSwan daemons directly, and a built-in secret
+agent for new secured networks (NetworkManager new-network passwords passed
+in the request are supported).
+
 ## Dark mode
 
 `Darkmode.*` runs `gsettings` on `org.gnome.desktop.interface color-scheme`,
