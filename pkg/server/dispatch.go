@@ -40,6 +40,7 @@ const (
 	kindNetwork
 	kindAudio
 	kindBluetooth
+	kindScreenshot
 )
 
 // categoryRoutes is the single method catalog: prefix -> handler kind.
@@ -65,6 +66,7 @@ var categoryRoutes = []struct {
 	{"Network.", kindNetwork},
 	{"Audio.", kindAudio},
 	{"Bluetooth.", kindBluetooth},
+	{"Screenshot.", kindScreenshot},
 }
 
 // compositorPrefixes are the route prefixes that require a compositor.
@@ -149,6 +151,8 @@ func (s *Server) dispatchRequest(req Request) (result any, err error, handled bo
 		result, err = s.handleAudio(action, req.Params)
 	case kindBluetooth:
 		result, err = s.handleBluetooth(action, req.Params)
+	case kindScreenshot:
+		result, err = s.handleScreenshot(action, req.Params)
 	}
 	return result, err, true, false
 }
@@ -165,5 +169,6 @@ func (s *Server) serviceStatus() map[string]interface{} {
 		"network":       s.network != nil && !s.network.Disabled(),
 		"audio":         s.audio != nil && !s.audio.Disabled(),
 		"bluetooth":     s.bluetooth != nil && !s.bluetooth.Disabled(),
+		"screenshot":    s.screenshot != nil,
 	}
 }

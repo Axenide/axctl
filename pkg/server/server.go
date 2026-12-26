@@ -20,6 +20,7 @@ import (
 	"axctl/pkg/mpris"
 	"axctl/pkg/network"
 	"axctl/pkg/notifications"
+	"axctl/pkg/screenshot"
 	"axctl/pkg/transport"
 	"axctl/pkg/tray"
 )
@@ -50,6 +51,7 @@ type Server struct {
 	clipboard     *clipboardService
 	clipboardErr  error
 	brightness    *brightness.Service
+	screenshot    *screenshot.Service
 	network       *network.Service
 	audio         *audio.Service
 	bluetooth     *bluetooth.Service
@@ -97,6 +99,7 @@ type Options struct {
 	MediaErr         error
 	HasMediaErr      bool
 	Brightness       *brightness.Service
+	Screenshot       *screenshot.Service
 	Network          *network.Service
 	DisableNetwork   bool
 	Audio            *audio.Service
@@ -143,6 +146,10 @@ func NewWithOptions(bundle ipc.Bundle, path string, opts *Options) *Server {
 	if brightnessSvc == nil {
 		brightnessSvc = brightness.NewService(nil)
 	}
+	screenshotSvc := opts.Screenshot
+	if screenshotSvc == nil {
+		screenshotSvc = screenshot.NewService()
+	}
 	networkSvc := opts.Network
 	if networkSvc == nil {
 		if opts.DisableNetwork {
@@ -178,6 +185,7 @@ func NewWithOptions(bundle ipc.Bundle, path string, opts *Options) *Server {
 		servicesCtx:  servicesCtx,
 		servicesStop: servicesStop,
 		brightness:   brightnessSvc,
+		screenshot:   screenshotSvc,
 		network:      networkSvc,
 		audio:        audioSvc,
 		bluetooth:    bluetoothSvc,

@@ -66,6 +66,8 @@ func main() {
 		os.Exit(runMediaCLI(remainingArgs[1:], os.Stdout, os.Stderr))
 	case "clipboard":
 		os.Exit(runClipboardCLI(remainingArgs[1:], os.Stdin, os.Stdout, os.Stderr))
+	case "screenshot":
+		os.Exit(runScreenshotCLI(remainingArgs[1:], os.Stdout, os.Stderr))
 	case "bluetooth":
 		os.Exit(handleBluetoothCLI(remainingArgs[1:], os.Stdin, os.Stdout, os.Stderr))
 	case "window", "workspace", "monitor", "layout", "config", "system", "darkmode", "brightness", "overview", "application", "icon", "notification", "network", "audio":
@@ -140,6 +142,7 @@ func usage() {
 	fmt.Println("    dismiss <id>            Dismiss an active notification")
 	fmt.Println("\n  media <action> [args]     List, inspect, and control MPRIS players (see media --help)")
 	fmt.Println("  clipboard <action>       Copy, paste, and query clipboard history (see clipboard --help)")
+	fmt.Println("  screenshot capture       Capture a monitor, window, region, or all outputs as PNG (see screenshot --help)")
 	fmt.Println("\n  monitor <action> [args]")
 	fmt.Println("    list                    List all monitors")
 	fmt.Println("    focus <id>              Focus monitor")
