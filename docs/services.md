@@ -280,7 +280,10 @@ a CPU candidate (`libx264`, `libx265`, `libsvtav1`/`libaom-av1`, or
 `libvpx-vp9`); `gpu` fails honestly when no GPU encoder is available, and
 `cpu` uses the first available CPU candidate. Raw RGBA frames are then
 piped to ffmpeg's stdin as `rawvideo` with wall-clock timestamps and
-resampled by its `fps` filter; VAAPI encoders add
+resampled by its `fps` filter (ffmpeg runs with `-nostdin` so its
+interactive stdin handling cannot steal pipe bytes, and frames are queued
+through a bounded writer so a stalled ffmpeg can never wedge the capture
+loop — excess frames are dropped instead); VAAPI encoders add
 `-vaapi_device /dev/dri/renderD128` and an `fps=<n>,format=nv12,hwupload`
 filter. A frame whose dimensions differ from the validated size, or a
 failed write to ffmpeg, stops the session with an error, which the stop
