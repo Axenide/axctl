@@ -513,15 +513,17 @@ needs the bundle to resolve window geometry and fails honestly without one.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `Screenshot.Capture` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "output"?: string, "overlayCursor"?: bool, "clipboard"?: bool }` | `{ "width": int, "height": int, "format": "png", "monitor": string, "outputs": string[], "path"?: string, "data"?: string, "windowId"?: string, "clipboard"?: bool }`. |
+| `Screenshot.Capture` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "output"?: string, "overlayCursor"?: bool, "clipboard"?: bool }` | `{ "width": int, "height": int, "format": "png", "monitor": string, "outputs": string[], "path"?: string, "data"?: string, "windowId"?: string, "windowCapture"?: "surface"\|"crop", "clipboard"?: bool }`. |
 
 `mode` defaults to `"monitor"`. In monitor mode, `monitor` is `""` or
 `"focused"` for the focused monitor (resolved through the compositor
 monitor list; without a compositor this fails with `no supported compositor
 is available`), or a monitor ID or name; with no compositor bundle a literal
 selector is passed through to the capture service unchanged. In window
-mode, `windowId` defaults to the active window; the capture is a crop of
-the window's logical geometry (including occluding windows), the result
+mode, `windowId` defaults to the active window; the capture is the window's
+own surface when the compositor offers ext image capture
+(`windowCapture: "surface"`), otherwise a crop of the window's logical
+geometry including occluding windows (`windowCapture: "crop"`). The result
 carries `windowId`, and `monitor` is the window's monitor. Region mode
 requires a nested `region` object with positive `width`/`height`; the
 region is intersected with the outputs. All-outputs mode stitches every

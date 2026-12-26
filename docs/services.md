@@ -217,16 +217,25 @@ The screenshot service captures outputs over Wayland with
 through `wl_shm`; the result is encoded as PNG only. It opens its own
 Wayland connection for the capture, so monitor, region, and all-outputs
 captures work even when axctl detected no compositor; window mode
-additionally needs the compositor bundle to resolve the window geometry.
+additionally needs the compositor bundle to resolve the window geometry,
+and tries a real surface capture first (see below).
 
 Semantics to know:
 
 - Per-output frames are captured **sequentially**, not as an atomic
   multi-output snapshot: a frame from one output can be newer than a frame
   from another. The same applies across the outputs a region spans.
-- `window` mode is an **output-region crop** of the window's logical
-  geometry, not a capture of the window's own surface: occluding windows
-  inside that rectangle are included in the image.
+- `window` mode first tries a **real surface capture** via
+  `ext-image-copy-capture-v1` +
+  `ext_foreign_toplevel_image_capture_source_manager_v1` (direct Wayland:
+  no portal, no PipeWire, no selection dialog). The toplevel is matched by
+  identifier, else app_id+title; an ambiguous match falls back. If the
+  compositor does not offer the protocol, the session stops, or the window
+  is on a hidden workspace and delivers no frame, capture falls back to an
+  **output-region crop** of the window's logical geometry (including
+  occluding windows). The result's `windowCapture` field reports `surface`
+  or `crop`. On Hyprland 0.57.2, `create_source` currently closes the client
+  connection, so window captures there use the crop fallback.
 - Rotated and flipped outputs are remapped to their logical orientation on
   a best-effort basis before cropping and stitching.
 - When the compositor does not advertise

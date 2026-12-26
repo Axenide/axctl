@@ -477,8 +477,11 @@ when the name is taken), and the result is printed as JSON. `--output PATH`
 writes there instead (a leading `~/` is expanded; the directory must already
 exist). `--output -` writes only the raw PNG bytes to stdout. `--clipboard`
 also copies the PNG as `image/png`, and `--cursor` overlays the cursor.
-Window mode is an output-region crop of the window's geometry, so it can
-include occluding windows. Run `axctl screenshot --help` for the full flags.
+Window mode captures the window's own surface when the compositor advertises
+`ext-image-copy-capture` (reported as `"windowCapture": "surface"`); otherwise
+it falls back to an output-region crop of the window's geometry, which can
+include occluding windows (`"crop"`). Run `axctl screenshot --help` for the
+full flags.
 
 ## Applications and icons
 
