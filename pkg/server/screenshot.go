@@ -14,28 +14,30 @@ import (
 	"axctl/pkg/screenshot"
 )
 
-func (s *Server) handleScreenshot(action string, raw json.RawMessage) (any, error) {
-	if action != "Capture" {
-		return nil, fmt.Errorf("method not found")
-	}
-	if s.screenshot == nil {
-		return nil, fmt.Errorf("screenshot service unavailable")
-	}
-	var p struct {
-		Mode          string           `json:"mode"`
-		Monitor       string           `json:"monitor"`
-		WindowID      string           `json:"windowId"`
-		Region        *screenshot.Rect `json:"region"`
-		Output        string           `json:"output"`
-		OverlayCursor bool             `json:"overlayCursor"`
-		Clipboard     bool             `json:"clipboard"`
-	}
+type screenshotParams struct {
+	Mode          string           `json:"mode"`
+	Monitor       string           `json:"monitor"`
+	WindowID      string           `json:"windowId"`
+	Region        *screenshot.Rect `json:"region"`
+	Output        string           `json:"output"`
+	OverlayCursor bool             `json:"overlayCursor"`
+	Clipboard     bool             `json:"clipboard"`
+	FPS           *int             `json:"fps"`
+	IntervalMs    *int             `json:"intervalMs"`
+	SessionID     string           `json:"sessionId"`
+}
+
+func parseScreenshotParams(raw json.RawMessage) (screenshotParams, error) {
+	var p screenshotParams
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &p); err != nil {
-			return nil, fmt.Errorf("invalid params: %v", err)
+			return p, fmt.Errorf("invalid params: %v", err)
 		}
 	}
+	return p, nil
+}
 
+func (s *Server) resolveScreenshotRequest(p screenshotParams) (screenshot.Request, string, string, error) {
 	var req screenshot.Request
 	req.OverlayCursor = p.OverlayCursor
 	var windowID, windowMonitorID string
@@ -44,14 +46,15 @@ func (s *Server) handleScreenshot(action string, raw json.RawMessage) (any, erro
 	case "", "monitor":
 		monitor, err := s.resolveScreenshotMonitor(p.Monitor)
 		if err != nil {
-			return nil, err
+			return req, "", "", err
 		}
 		req.Mode = screenshot.ModeMonitor
 		req.Monitor = monitor
+		windowMonitorID = monitor
 	case "window":
 		id, monitorID, title, appID, region, hidden, err := s.resolveScreenshotWindow(p.WindowID)
 		if err != nil {
-			return nil, err
+			return req, "", "", err
 		}
 		windowID = id
 		windowMonitorID = monitorID
@@ -63,17 +66,50 @@ func (s *Server) handleScreenshot(action string, raw json.RawMessage) (any, erro
 		req.Region = region
 	case "region":
 		if p.Region == nil {
-			return nil, errors.New("region is required for region mode")
+			return req, "", "", errors.New("region is required for region mode")
 		}
 		if p.Region.Width <= 0 || p.Region.Height <= 0 {
-			return nil, errors.New("region width and height must be positive")
+			return req, "", "", errors.New("region width and height must be positive")
 		}
 		req.Mode = screenshot.ModeRegion
 		req.Region = *p.Region
 	case "all":
 		req.Mode = screenshot.ModeAll
 	default:
-		return nil, fmt.Errorf("unknown screenshot mode %q", p.Mode)
+		return req, "", "", fmt.Errorf("unknown screenshot mode %q", p.Mode)
+	}
+	return req, windowID, windowMonitorID, nil
+}
+
+func (s *Server) handleScreenshot(action string, raw json.RawMessage) (any, error) {
+	switch action {
+	case "Capture", "RecordStart", "RecordStop", "StreamStart", "StreamStop":
+	default:
+		return nil, fmt.Errorf("method not found")
+	}
+	p, err := parseScreenshotParams(raw)
+	if err != nil {
+		return nil, err
+	}
+	switch action {
+	case "RecordStop":
+		return s.handleScreenshotRecordStop(p)
+	case "StreamStop":
+		return s.handleScreenshotStreamStop(p)
+	}
+	if s.screenshot == nil {
+		return nil, fmt.Errorf("screenshot service unavailable")
+	}
+	switch action {
+	case "RecordStart":
+		return s.handleScreenshotRecordStart(p)
+	case "StreamStart":
+		return s.handleScreenshotStreamStart(p)
+	}
+
+	req, windowID, windowMonitorID, err := s.resolveScreenshotRequest(p)
+	if err != nil {
+		return nil, err
 	}
 
 	result, err := s.screenshot.Capture(req)

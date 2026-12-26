@@ -52,9 +52,14 @@ type Server struct {
 	clipboardErr  error
 	brightness    *brightness.Service
 	screenshot    *screenshot.Service
-	network       *network.Service
-	audio         *audio.Service
-	bluetooth     *bluetooth.Service
+
+	screenshotMu       sync.Mutex
+	screenshotSessions map[string]*activeScreenshotSession
+	screenshotCounter  uint64
+
+	network   *network.Service
+	audio     *audio.Service
+	bluetooth *bluetooth.Service
 
 	mu           sync.RWMutex
 	overviewOpen *bool
