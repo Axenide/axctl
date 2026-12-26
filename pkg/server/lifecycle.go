@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"fmt"
+	"time"
 )
 
 func (s *Server) Close() {
@@ -32,6 +34,9 @@ func (s *Server) Close() {
 	if s.audio != nil {
 		_ = s.audio.Close()
 	}
+	if s.bluetooth != nil {
+		_ = s.bluetooth.Close()
+	}
 }
 
 func (s *Server) StartServices() {
@@ -40,6 +45,16 @@ func (s *Server) StartServices() {
 	}
 	if s.audio != nil {
 		s.audio.Start(s.servicesCtx)
+	}
+	if s.bluetooth != nil {
+		s.bluetooth.Start(s.servicesCtx)
+		if !s.bluetooth.Disabled() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if st, err := s.bluetooth.Status(ctx); err == nil && st.State == "unavailable" {
+				fmt.Printf("Warning: Bluetooth service unavailable: %s (BlueZ bluetooth.service is required on the system bus; other services are unaffected)\n", st.Detail)
+			}
+			cancel()
+		}
 	}
 	if s.brightness != nil {
 		s.brightness.Warm()

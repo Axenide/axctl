@@ -204,6 +204,18 @@ func mergeConfig(dst, src *TOMLConfig) {
 		}
 	}
 
+	if src.Bluetooth != nil {
+		if dst.Bluetooth == nil {
+			dst.Bluetooth = &BluetoothConfig{}
+		}
+		if src.Bluetooth.Enabled != nil {
+			dst.Bluetooth.Enabled = src.Bluetooth.Enabled
+		}
+		if src.Bluetooth.AgentCapability != nil {
+			dst.Bluetooth.AgentCapability = src.Bluetooth.AgentCapability
+		}
+	}
+
 	if src.Network != nil {
 		if dst.Network == nil {
 			dst.Network = &NetworkConfig{}

@@ -10,6 +10,7 @@ import (
 
 	"axctl/pkg/applications"
 	"axctl/pkg/audio"
+	"axctl/pkg/bluetooth"
 	"axctl/pkg/brightness"
 	"axctl/pkg/config"
 	"axctl/pkg/icons"
@@ -51,6 +52,7 @@ type Server struct {
 	brightness    *brightness.Service
 	network       *network.Service
 	audio         *audio.Service
+	bluetooth     *bluetooth.Service
 
 	mu           sync.RWMutex
 	overviewOpen *bool
@@ -84,21 +86,23 @@ func (ec *eventClient) writeLoop() {
 // field is used as-is and its constructor (and warning) is skipped. The
 // zero Options is therefore equivalent to New.
 type Options struct {
-	IdleManager    *idle.IdleManager
-	DisableIdle    bool
-	IconResolver   *icons.Resolver
-	KeyMonitor     *keymon.Monitor
-	Applications   *applications.Catalog
-	Notifications  *notifications.Service
-	Tray           *tray.Service
-	Media          mediaPlayerClient
-	MediaErr       error
-	HasMediaErr    bool
-	Brightness     *brightness.Service
-	Network        *network.Service
-	DisableNetwork bool
-	Audio          *audio.Service
-	DisableAudio   bool
+	IdleManager      *idle.IdleManager
+	DisableIdle      bool
+	IconResolver     *icons.Resolver
+	KeyMonitor       *keymon.Monitor
+	Applications     *applications.Catalog
+	Notifications    *notifications.Service
+	Tray             *tray.Service
+	Media            mediaPlayerClient
+	MediaErr         error
+	HasMediaErr      bool
+	Brightness       *brightness.Service
+	Network          *network.Service
+	DisableNetwork   bool
+	Audio            *audio.Service
+	DisableAudio     bool
+	Bluetooth        *bluetooth.Service
+	DisableBluetooth bool
 }
 
 func New(bundle ipc.Bundle, path string) *Server {
@@ -155,6 +159,14 @@ func NewWithOptions(bundle ipc.Bundle, path string, opts *Options) *Server {
 			audioSvc = audio.NewService(nil)
 		}
 	}
+	bluetoothSvc := opts.Bluetooth
+	if bluetoothSvc == nil {
+		if opts.DisableBluetooth {
+			bluetoothSvc = bluetooth.NewService(&bluetooth.Options{Disabled: true})
+		} else {
+			bluetoothSvc = bluetooth.NewService(nil)
+		}
+	}
 	s := &Server{
 		bundle:       bundle,
 		socketPath:   path,
@@ -168,10 +180,12 @@ func NewWithOptions(bundle ipc.Bundle, path string, opts *Options) *Server {
 		brightness:   brightnessSvc,
 		network:      networkSvc,
 		audio:        audioSvc,
+		bluetooth:    bluetoothSvc,
 	}
 	brightnessSvc.SetOnChange(s.broadcastBrightnessChange)
 	networkSvc.SetOnEvent(s.broadcastNetworkEvent)
 	audioSvc.SetOnEvent(s.broadcastAudioEvent)
+	bluetoothSvc.SetOnEvent(s.broadcastBluetoothEvent)
 	s.hub = newEventHub(s.cache, s.getOverviewOpen)
 	apps := opts.Applications
 	if apps == nil {
