@@ -514,6 +514,10 @@ needs the bundle to resolve window geometry and fails honestly without one.
 | Method | Parameters | Result |
 | --- | --- | --- |
 | `Screenshot.Capture` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "output"?: string, "overlayCursor"?: bool, "clipboard"?: bool }` | `{ "width": int, "height": int, "format": "png", "monitor": string, "outputs": string[], "path"?: string, "data"?: string, "windowId"?: string, "windowCapture"?: "surface"\|"crop", "clipboard"?: bool }`. |
+| `Screenshot.RecordStart` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "output"?: string, "overlayCursor"?: bool, "fps"?: int }` | `{ "sessionId": string, "path": string, "width": int, "height": int, "fps": int, "format": string }`. |
+| `Screenshot.RecordStop` | `{ "sessionId": string }` | `{ "sessionId": string, "path": string, "width": int, "height": int, "frames": int, "bytes": int, "format": string }`. |
+| `Screenshot.StreamStart` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "overlayCursor"?: bool, "intervalMs"?: int }` | `{ "sessionId": string }`. |
+| `Screenshot.StreamStop` | `{ "sessionId": string }` | `{ "sessionId": string }`. |
 
 `mode` defaults to `"monitor"`. In monitor mode, `monitor` is `""` or
 `"focused"` for the focused monitor (resolved through the compositor
@@ -539,6 +543,53 @@ result carries `"clipboard": true`; a clipboard failure after a successful
 capture is an error. When the compositor does not advertise
 `zwlr_screencopy_manager_v1`, the call fails with `ErrNotSupported` instead
 of a faked image.
+
+The target fields (`mode`, `monitor`, `windowId`, `region`,
+`overlayCursor`) mean the same for `Screenshot.RecordStart` and
+`Screenshot.StreamStart` as for `Screenshot.Capture`.
+
+`Screenshot.RecordStart` starts a persistent recording session and encodes
+with an `ffmpeg` subprocess (required; its absence is reported as
+`ffmpeg not found in PATH`). The output format is validated from the
+`output` extension before any capture: `.mp4`, `.mov`, and `.mkv` use
+libx264, `.webm` uses VP9, other extensions fail with an unsupported-format
+error, and an empty `output` defaults to an `axctl-record-<YYYYMMDD-HHMMSS>.mp4`
+file under `$XDG_VIDEOS_DIR` or `~/Videos`. `fps` defaults to 30 and must be
+between 1 and 120. The target is captured once to validate it and learn its
+dimensions; continuous frames are then piped as raw RGBA to ffmpeg and
+resampled with its `fps` filter. The result carries the `sessionId`, the
+final `path`, the validated `width`/`height`, the effective `fps`, and the
+`format` (extension without dot).
+
+`Screenshot.RecordStop` stops the recording session, finalizes the file
+with ffmpeg, and returns its `path`, dimensions, `frames` written, `bytes`
+on disk, and `format`. If finalization failed (for example a frame-size
+mismatch stopped the session, or ffmpeg reported an error), the call
+returns that error after cleanup instead of a result. An unknown session
+ID — including an ID belonging to a stream — fails with a not-found error.
+
+`Screenshot.StreamStart` starts a persistent streaming session.
+`intervalMs` defaults to 100 and must be between 0 and 5000; frames are
+delivered at most once per interval in addition to the compositor's
+damage-driven delivery. The result carries only the `sessionId`.
+`Screenshot.StreamStop` stops the session and echoes its `sessionId`; an
+unknown session ID — including an ID belonging to a recording — fails with
+a not-found error.
+
+Stream frames arrive as `Event.ScreenshotFrame` standalone notifications
+(no state snapshot) with params `{ "sessionId": string, "windowId": string,
+"monitor": string, "width": int, "height": int, "format": "jpeg",
+"source": string, "time": int, "data": string }`, where `width`/`height`
+are the thumbnail dimensions (the frame downscaled to fit 480px on its
+longest side), `time` is the frame time in Unix milliseconds, and `data` is
+the base64-encoded JPEG thumbnail. `windowId` is set in window mode and
+`monitor` carries the resolved monitor (the window's monitor in window
+mode); both are empty strings when not applicable. A fatal session error
+(including a known-hidden window that cannot be captured) ends the stream
+with an `Event.ScreenshotStreamEnded` standalone notification carrying
+`{ "sessionId": string, "error": string }` and removes the session, so a
+later `Screenshot.StreamStop` for it reports not found. Subscribe first,
+then start the stream (see [Events](events.md)).
 
 ## Applications, icons, and service status
 

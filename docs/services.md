@@ -247,6 +247,39 @@ Semantics to know:
   `ipc.ErrNotSupported` (`feature not supported on this compositor: ...`)
   instead of a faked image.
 - The cursor is excluded unless `overlayCursor` (CLI: `--cursor`) is set.
+- **Continuous sessions** (`Screenshot.RecordStart`/`Screenshot.StreamStart`)
+  keep the capture source open in the daemon instead of taking one frame.
+  Frames are damage-driven: the compositor delivers a new frame when the
+  captured content changes, and a session's `MinInterval` additionally
+  throttles delivery to at most one frame per interval (recording uses
+  `1/fps`; streaming uses `intervalMs`). Sessions are stopped explicitly
+  through their stop methods and stopped when the daemon closes; a stream
+  that fails fatally is removed, while a failed recording is kept until its
+  stop call so the stop can report the error and the file statistics.
+
+Recording encodes with an `ffmpeg` subprocess — the only external-tool
+dependency of this service, used for encoding only. When `ffmpeg` is not in
+`PATH`, recording fails honestly with `ffmpeg not found in PATH` instead of
+faking a file. The requested target is still captured once first to validate
+it (including the hidden-window error below) and to learn its pixel
+dimensions, then raw RGBA frames are piped to ffmpeg's stdin as `rawvideo`
+with wall-clock timestamps and resampled by its `fps` filter. The format is
+derived from the output extension before any capture: `.mp4`, `.mov`, and
+`.mkv` encode libx264 and `.webm` encodes VP9 (both `yuv420p`); other
+extensions are rejected. A frame whose dimensions differ from the validated
+size, or a failed write to ffmpeg, stops the session with an error, which the
+stop call then reports. Daemon exit stops sessions and closes ffmpeg's stdin,
+so ffmpeg finalizes the container on shutdown.
+
+Streaming broadcasts each frame as `Event.ScreenshotFrame` carrying a JPEG
+thumbnail downscaled to fit 480px on its longest side (see
+[Screenshot IPC](ipc-api.md#screenshot)). A fatal session error broadcasts
+`Event.ScreenshotStreamEnded` and removes the session. Hidden-window
+semantics follow one-shot capture above: `ext-image-copy-capture` sessions
+deliver no frames while the window is on a hidden workspace, so the last
+preview frame stands; window sessions use the output-region crop fallback
+only when the window is visible, and a known-hidden window fails honestly
+instead of cropping whatever is on screen at its coordinates.
 
 By default the PNG is written to `$XDG_PICTURES_DIR`, or `~/Pictures` when
 that is unset, as `axctl-<YYYYMMDD-HHMMSS>.png` (with `-1`, `-2`, ... added

@@ -483,6 +483,45 @@ it falls back to an output-region crop of the window's geometry, which can
 include occluding windows (`"crop"`). Run `axctl screenshot --help` for the
 full flags.
 
+Record video to a file instead of a single PNG:
+
+```sh
+axctl screenshot record
+axctl screenshot record --monitor DP-1 --output ~/clip.mp4
+axctl screenshot record --window --fps 15 --output ~/clip.webm
+```
+
+`record` accepts the same mutually exclusive target flags as `capture`
+(`--monitor`, `--window`, `--region`, `--all`; default focused monitor) plus
+`--cursor`, `--output PATH`, and `--fps N` (default 30). It prints a message
+to stderr naming the output path and session, then waits: Ctrl+C (SIGINT) or
+SIGTERM stops the recording, the daemon finalizes the file, and the result is
+printed as JSON to stdout. `ffmpeg` is required; when it is not found in
+`PATH`, the command fails honestly with that error. The container and codec
+are derived from the `--output` extension (`.mp4`, `.mov`, and `.mkv` use
+libx264; `.webm` uses VP9); with no `--output`, an
+`axctl-record-<YYYYMMDD-HHMMSS>.mp4` file is written to `$XDG_VIDEOS_DIR`, or
+`~/Videos` when that is unset. Frames are delivered at the compositor's pace
+and resampled by ffmpeg's `fps` filter to the requested rate, duplicating or
+dropping frames as needed.
+
+Stream continuous preview frames for shells such as Ambxst:
+
+```sh
+axctl screenshot stream-start
+axctl screenshot stream-stop stream-1
+axctl screenshot stream-stop --session stream-1
+```
+
+`stream-start` accepts the same target flags as `capture` plus `--cursor` and
+`--interval-ms N` (default 100; 0 to 5000). It starts a persistent session
+and prints `{ "sessionId": ... }` as JSON. Preview frames arrive as
+`Event.ScreenshotFrame` notifications on an `axctl subscribe` connection (see
+[Notifications and events](#notifications-and-events)); subscribe first, then
+start the stream. `stream-stop` takes the session ID as `--session ID`,
+`--session=ID`, or one bare positional argument and prints
+`{ "sessionId": ... }` as JSON.
+
 ## Applications and icons
 
 ```sh
