@@ -207,6 +207,10 @@ func TestScreenshotCLIRecordParse(t *testing.T) {
 			map[string]any{"mode": "monitor", "fps": 30, "encoder": "cpu", "codec": "hevc"}},
 		{"encoder auto codec vp9 with fps", []string{"record", "--fps", "24", "--encoder=auto", "--codec=vp9", "--output", "/tmp/clip.webm"},
 			map[string]any{"mode": "monitor", "output": "/tmp/clip.webm", "fps": 24, "encoder": "auto", "codec": "vp9"}},
+		{"source portal", []string{"record", "--window", "--source", "portal"},
+			map[string]any{"mode": "window", "fps": 30, "encoder": "auto", "codec": "h264", "source": "portal"}},
+		{"source native equals form", []string{"record", "--source=native"},
+			map[string]any{"mode": "monitor", "fps": 30, "encoder": "auto", "codec": "h264", "source": "native"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := parseScreenshotArgs(tc.args)
@@ -231,6 +235,8 @@ func TestScreenshotCLIStreamStartParse(t *testing.T) {
 		{"interval equals form", []string{"stream-start", "--interval-ms=50"}, map[string]any{"mode": "monitor", "intervalMs": 50}},
 		{"monitor cursor", []string{"stream-start", "--monitor=DP-1", "--cursor"},
 			map[string]any{"mode": "monitor", "monitor": "DP-1", "intervalMs": 100, "overlayCursor": true}},
+		{"source portal window", []string{"stream-start", "--window", "--source=portal"},
+			map[string]any{"mode": "window", "intervalMs": 100, "source": "portal"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := parseScreenshotArgs(tc.args)
@@ -241,6 +247,20 @@ func TestScreenshotCLIStreamStartParse(t *testing.T) {
 				t.Fatalf("parseScreenshotArgs(%v) = %#v; want %#v", tc.args, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestScreenshotCLISourceErrors(t *testing.T) {
+	for _, args := range [][]string{
+		{"record", "--source", "bogus"},
+		{"record", "--source=portal", "--source", "native"},
+		{"record", "--source"},
+		{"capture", "--source", "portal"},
+		{"stream-start", "--source="},
+	} {
+		if _, err := parseScreenshotArgs(args); err == nil {
+			t.Errorf("parseScreenshotArgs(%v) should fail", args)
+		}
 	}
 }
 

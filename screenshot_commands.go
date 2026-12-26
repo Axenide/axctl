@@ -51,7 +51,7 @@ capture:
 record:
   record [--monitor SEL | --window [ID] | --region X,Y,W,H | --all]
          [--cursor] [--output PATH] [--fps N] [--encoder auto|gpu|cpu]
-         [--codec h264|hevc|av1|vp9]
+         [--codec h264|hevc|av1|vp9] [--source native|portal]
 
   Record video with ffmpeg (required). The container is derived from the
   --output extension (.mp4, .mov, .mkv, .webm). --codec defaults to h264
@@ -62,15 +62,18 @@ record:
   recording is written as axctl-record-<YYYYMMDD-HHMMSS>.mp4
   to $XDG_VIDEOS_DIR, or ~/Videos when that is unset. --fps defaults to 30.
   Press Ctrl+C (SIGINT) or send SIGTERM to stop and finalize the recording;
-  the result is then printed as JSON.
+  the result is then printed as JSON. --source defaults to native; portal
+  captures through xdg-desktop-portal/PipeWire (a selection dialog may
+  appear the first time; gst-launch-1.0 is required) and supports only
+  --monitor and --window, where the dialog selection is authoritative.
 
 stream-start:
   stream-start [--monitor SEL | --window [ID] | --region X,Y,W,H | --all]
-               [--cursor] [--interval-ms N]
+               [--cursor] [--interval-ms N] [--source native|portal]
 
   Start a continuous stream session. Subscribe with axctl subscribe to
   receive Event.ScreenshotFrame notifications carrying JPEG thumbnails.
-  --interval-ms defaults to 100.
+  --interval-ms defaults to 100. --source portal behaves as for record.
 
 stream-stop:
   stream-stop (--session ID | ID)
@@ -200,6 +203,7 @@ type screenshotFlagOptions struct {
 	defaultEncoder    bool
 	allowCodec        bool
 	defaultCodec      bool
+	allowSource       bool
 }
 
 func parseScreenshotArgs(args []string) (map[string]any, error) {
@@ -210,9 +214,9 @@ func parseScreenshotArgs(args []string) (map[string]any, error) {
 	case "capture":
 		return parseScreenshotTargetArgs(args[1:], screenshotFlagOptions{allowOutput: true, allowClipboard: true})
 	case "record":
-		return parseScreenshotTargetArgs(args[1:], screenshotFlagOptions{allowOutput: true, allowFPS: true, defaultFPS: true, allowEncoder: true, defaultEncoder: true, allowCodec: true, defaultCodec: true})
+		return parseScreenshotTargetArgs(args[1:], screenshotFlagOptions{allowOutput: true, allowFPS: true, defaultFPS: true, allowEncoder: true, defaultEncoder: true, allowCodec: true, defaultCodec: true, allowSource: true})
 	case "stream-start":
-		return parseScreenshotTargetArgs(args[1:], screenshotFlagOptions{allowIntervalMs: true, defaultIntervalMs: true})
+		return parseScreenshotTargetArgs(args[1:], screenshotFlagOptions{allowIntervalMs: true, defaultIntervalMs: true, allowSource: true})
 	case "stream-stop":
 		return parseScreenshotStreamStopArgs(args[1:])
 	default:
@@ -248,6 +252,7 @@ func parseScreenshotTargetArgs(values []string, opts screenshotFlagOptions) (map
 	seenIntervalMs := false
 	seenEncoder := false
 	seenCodec := false
+	seenSource := false
 
 	splitFlag := func(token string) (name, value string, hasValue bool) {
 		if idx := strings.Index(token, "="); idx >= 0 {
@@ -473,6 +478,26 @@ func parseScreenshotTargetArgs(values []string, opts screenshotFlagOptions) (map
 				return nil, fmt.Errorf("invalid --codec %q (must be h264, hevc, av1, or vp9)", v)
 			}
 			params["codec"] = v
+		case "--source":
+			if !opts.allowSource {
+				return nil, fmt.Errorf("unknown flag %s", token)
+			}
+			if seenSource {
+				return nil, fmt.Errorf("--source may only be specified once")
+			}
+			seenSource = true
+			v, rest, err := stringFlagValue("--source", values, value, hasValue)
+			if err != nil {
+				return nil, err
+			}
+			values = rest
+			v = strings.ToLower(v)
+			switch v {
+			case "native", "portal":
+			default:
+				return nil, fmt.Errorf("invalid --source %q (must be native, or portal)", v)
+			}
+			params["source"] = v
 		default:
 			if strings.HasPrefix(token, "-") {
 				return nil, fmt.Errorf("unknown flag %s", token)
