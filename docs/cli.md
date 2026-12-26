@@ -489,20 +489,27 @@ Record video to a file instead of a single PNG:
 axctl screenshot record
 axctl screenshot record --monitor DP-1 --output ~/clip.mp4
 axctl screenshot record --window --fps 15 --output ~/clip.webm
+axctl screenshot record --encoder gpu --codec av1 --output ~/clip.mp4
+axctl screenshot record --encoder=cpu --codec=hevc --output ~/clip.mp4
 ```
 
 `record` accepts the same mutually exclusive target flags as `capture`
 (`--monitor`, `--window`, `--region`, `--all`; default focused monitor) plus
-`--cursor`, `--output PATH`, and `--fps N` (default 30). It prints a message
-to stderr naming the output path and session, then waits: Ctrl+C (SIGINT) or
-SIGTERM stops the recording, the daemon finalizes the file, and the result is
-printed as JSON to stdout. `ffmpeg` is required; when it is not found in
-`PATH`, the command fails honestly with that error. The container and codec
-are derived from the `--output` extension (`.mp4`, `.mov`, and `.mkv` use
-libx264; `.webm` uses VP9); with no `--output`, an
-`axctl-record-<YYYYMMDD-HHMMSS>.mp4` file is written to `$XDG_VIDEOS_DIR`, or
-`~/Videos` when that is unset. Frames are delivered at the compositor's pace
-and resampled by ffmpeg's `fps` filter to the requested rate, duplicating or
+`--cursor`, `--output PATH`, `--fps N` (default 30), `--encoder auto|gpu|cpu`
+(default `auto`), and `--codec h264|hevc|av1|vp9` (default `h264`). It prints
+a message to stderr naming the output path and session, then waits: Ctrl+C
+(SIGINT) or SIGTERM stops the recording, the daemon finalizes the file, and
+the result is printed as JSON to stdout. `ffmpeg` is required; when it is not
+found in `PATH`, the command fails honestly with that error. The container is
+derived from the `--output` extension (`.mp4`, `.mov`, `.mkv`, `.webm`):
+`vp9` is only supported in webm/mkv output and `hevc` is not supported in
+webm output, while `h264` and `av1` work in every supported container; with
+no `--output`, an `axctl-record-<YYYYMMDD-HHMMSS>.mp4` file is written to
+`$XDG_VIDEOS_DIR`, or `~/Videos` when that is unset. `--encoder auto` prefers
+a GPU encoder (NVENC/VAAPI) when ffmpeg offers one and otherwise falls back
+to a CPU encoder; `--encoder gpu` errors honestly if no GPU encoder is
+available in ffmpeg. Frames are delivered at the compositor's pace and
+resampled by ffmpeg's `fps` filter to the requested rate, duplicating or
 dropping frames as needed.
 
 Stream continuous preview frames for shells such as Ambxst:

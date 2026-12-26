@@ -514,8 +514,8 @@ needs the bundle to resolve window geometry and fails honestly without one.
 | Method | Parameters | Result |
 | --- | --- | --- |
 | `Screenshot.Capture` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "output"?: string, "overlayCursor"?: bool, "clipboard"?: bool }` | `{ "width": int, "height": int, "format": "png", "monitor": string, "outputs": string[], "path"?: string, "data"?: string, "windowId"?: string, "windowCapture"?: "surface"\|"crop", "clipboard"?: bool }`. |
-| `Screenshot.RecordStart` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "output"?: string, "overlayCursor"?: bool, "fps"?: int }` | `{ "sessionId": string, "path": string, "width": int, "height": int, "fps": int, "format": string }`. |
-| `Screenshot.RecordStop` | `{ "sessionId": string }` | `{ "sessionId": string, "path": string, "width": int, "height": int, "frames": int, "bytes": int, "format": string }`. |
+| `Screenshot.RecordStart` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "output"?: string, "overlayCursor"?: bool, "fps"?: int, "encoder"?: "auto"\|"gpu"\|"cpu", "codec"?: "h264"\|"hevc"\|"av1"\|"vp9" }` | `{ "sessionId": string, "path": string, "width": int, "height": int, "fps": int, "format": string, "codec": string, "encoder": string }`. |
+| `Screenshot.RecordStop` | `{ "sessionId": string }` | `{ "sessionId": string, "path": string, "width": int, "height": int, "frames": int, "bytes": int, "format": string, "encoder": string }`. |
 | `Screenshot.StreamStart` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "overlayCursor"?: bool, "intervalMs"?: int }` | `{ "sessionId": string }`. |
 | `Screenshot.StreamStop` | `{ "sessionId": string }` | `{ "sessionId": string }`. |
 
@@ -551,19 +551,29 @@ The target fields (`mode`, `monitor`, `windowId`, `region`,
 `Screenshot.RecordStart` starts a persistent recording session and encodes
 with an `ffmpeg` subprocess (required; its absence is reported as
 `ffmpeg not found in PATH`). The output format is validated from the
-`output` extension before any capture: `.mp4`, `.mov`, and `.mkv` use
-libx264, `.webm` uses VP9, other extensions fail with an unsupported-format
-error, and an empty `output` defaults to an `axctl-record-<YYYYMMDD-HHMMSS>.mp4`
-file under `$XDG_VIDEOS_DIR` or `~/Videos`. `fps` defaults to 30 and must be
-between 1 and 120. The target is captured once to validate it and learn its
-dimensions; continuous frames are then piped as raw RGBA to ffmpeg and
-resampled with its `fps` filter. The result carries the `sessionId`, the
-final `path`, the validated `width`/`height`, the effective `fps`, and the
-`format` (extension without dot).
+`output` extension before any capture (`.mp4`, `.mov`, `.mkv`, `.webm`;
+other extensions fail with an unsupported-format error, and an empty
+`output` defaults to an `axctl-record-<YYYYMMDD-HHMMSS>.mp4` file under
+`$XDG_VIDEOS_DIR` or `~/Videos`). `fps` defaults to 30 and must be between
+1 and 120. `codec` defaults to `"h264"` (also `"hevc"`, `"av1"`, `"vp9"`):
+`vp9` requires webm/mkv output and `hevc` is not supported in webm output,
+while `h264` and `av1` work in every supported container. `encoder`
+defaults to `"auto"` (also `"gpu"`, `"cpu"`): after capturing the target
+once to validate it and learn its dimensions, the daemon probes
+`ffmpeg -hide_banner -encoders` and selects an encoder ffmpeg actually
+offers — `auto` prefers GPU (NVENC/VAAPI), otherwise CPU; `gpu` fails
+honestly when no GPU encoder is available; `cpu` uses the first available
+CPU encoder. Continuous frames are then piped as raw RGBA to ffmpeg and
+resampled with its `fps` filter (VAAPI uses `-vaapi_device
+/dev/dri/renderD128` and an `fps=<n>,format=nv12,hwupload` filter). The
+result carries the `sessionId`, the final `path`, the validated
+`width`/`height`, the effective `fps`, the `format` (extension without
+dot), the `codec`, and the selected `encoder` name.
 
 `Screenshot.RecordStop` stops the recording session, finalizes the file
 with ffmpeg, and returns its `path`, dimensions, `frames` written, `bytes`
-on disk, and `format`. If finalization failed (for example a frame-size
+on disk, `format`, and `encoder`. If finalization failed (for example a
+frame-size
 mismatch stopped the session, or ffmpeg reported an error), the call
 returns that error after cleanup instead of a result. An unknown session
 ID — including an ID belonging to a stream — fails with a not-found error.

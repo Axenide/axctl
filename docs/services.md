@@ -260,15 +260,30 @@ Semantics to know:
 Recording encodes with an `ffmpeg` subprocess — the only external-tool
 dependency of this service, used for encoding only. When `ffmpeg` is not in
 `PATH`, recording fails honestly with `ffmpeg not found in PATH` instead of
-faking a file. The requested target is still captured once first to validate
-it (including the hidden-window error below) and to learn its pixel
-dimensions, then raw RGBA frames are piped to ffmpeg's stdin as `rawvideo`
-with wall-clock timestamps and resampled by its `fps` filter. The format is
-derived from the output extension before any capture: `.mp4`, `.mov`, and
-`.mkv` encode libx264 and `.webm` encodes VP9 (both `yuv420p`); other
-extensions are rejected. A frame whose dimensions differ from the validated
-size, or a failed write to ffmpeg, stops the session with an error, which the
-stop call then reports. Daemon exit stops sessions and closes ffmpeg's stdin,
+faking a file. The container (`format`) is derived from the output extension
+before any capture (`.mp4`, `.mov`, `.mkv`, `.webm`; other extensions are
+rejected), and the requested codec/encoder preference is validated at the
+same time: `codec` is `h264` (default), `hevc`, `av1`, or `vp9`, and
+`encoder` is `auto` (default), `gpu`, or `cpu`. The codec/container matrix
+is: `h264` and `av1` in every supported container, `hevc` only in
+mp4/mov/mkv (never webm), and `vp9` only in webm/mkv. The requested target
+is still captured once first to validate it (including the hidden-window
+error below) and to learn its pixel dimensions, then the daemon probes
+`ffmpeg -hide_banner -encoders` once and selects an encoder from what
+ffmpeg actually offers, additionally probe-encoding one frame with each
+GPU candidate (listed-but-broken encoders, e.g. a missing `libcuda`, are
+skipped): `auto` prefers a working GPU candidate
+(`h264_nvenc`/`h264_vaapi`, `hevc_nvenc`/`hevc_vaapi`,
+`av1_nvenc`/`av1_vaapi`, or `vp9_vaapi` for vp9) and otherwise falls back to
+a CPU candidate (`libx264`, `libx265`, `libsvtav1`/`libaom-av1`, or
+`libvpx-vp9`); `gpu` fails honestly when no GPU encoder is available, and
+`cpu` uses the first available CPU candidate. Raw RGBA frames are then
+piped to ffmpeg's stdin as `rawvideo` with wall-clock timestamps and
+resampled by its `fps` filter; VAAPI encoders add
+`-vaapi_device /dev/dri/renderD128` and an `fps=<n>,format=nv12,hwupload`
+filter. A frame whose dimensions differ from the validated size, or a
+failed write to ffmpeg, stops the session with an error, which the stop
+call then reports. Daemon exit stops sessions and closes ffmpeg's stdin,
 so ffmpeg finalizes the container on shutdown.
 
 Streaming broadcasts each frame as `Event.ScreenshotFrame` carrying a JPEG
