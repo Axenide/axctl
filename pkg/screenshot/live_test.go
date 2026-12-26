@@ -29,3 +29,38 @@ func TestScreenshotLive(t *testing.T) {
 	}
 	t.Logf("outputs=%v size=%dx%d png=%d bytes", res.Outputs, res.Width, res.Height, len(res.PNG))
 }
+
+func TestScreenshotLiveWindowSurface(t *testing.T) {
+	if os.Getenv("AXCTL_SCREENSHOT_LIVE") == "" {
+		t.Skip("set AXCTL_SCREENSHOT_LIVE=1 to run against the live compositor")
+	}
+	conn, err := connectSurface()
+	if err != nil {
+		t.Fatalf("connect surface: %v", err)
+	}
+	if len(conn.handles) == 0 {
+		conn.close()
+		t.Skip("compositor advertises no toplevels")
+	}
+	target := conn.handles[0]
+	conn.close()
+
+	res, err := NewService().Capture(Request{
+		Mode:        ModeWindow,
+		WindowID:    target.identifier,
+		WindowAppID: target.appID,
+		WindowTitle: target.title,
+		Region:      Rect{X: 0, Y: 0, Width: 320, Height: 200},
+	})
+	if err != nil {
+		t.Fatalf("window capture: %v", err)
+	}
+	img, err := png.Decode(bytes.NewReader(res.PNG))
+	if err != nil {
+		t.Fatalf("decode png: %v", err)
+	}
+	if img.Bounds().Dx() != res.Width || img.Bounds().Dy() != res.Height {
+		t.Fatalf("png size %v != result %dx%d", img.Bounds(), res.Width, res.Height)
+	}
+	t.Logf("window %q (%s) source=%s size=%dx%d", target.title, target.appID, res.WindowSource, res.Width, res.Height)
+}

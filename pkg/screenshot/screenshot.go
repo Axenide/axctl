@@ -20,6 +20,7 @@ const (
 	ModeMonitor Mode = iota
 	ModeRegion
 	ModeAll
+	ModeWindow
 )
 
 type Rect struct {
@@ -33,15 +34,19 @@ type Request struct {
 	Mode          Mode
 	Monitor       string
 	Region        Rect
+	WindowID      string
+	WindowTitle   string
+	WindowAppID   string
 	OverlayCursor bool
 }
 
 type Result struct {
-	PNG     []byte
-	Width   int
-	Height  int
-	Monitor string
-	Outputs []string
+	PNG          []byte
+	Width        int
+	Height       int
+	Monitor      string
+	Outputs      []string
+	WindowSource string
 }
 
 const captureTimeout = 15 * time.Second
@@ -66,13 +71,21 @@ func (s *Service) Capture(req Request) (*Result, error) {
 		if req.Monitor == "" {
 			return nil, fmt.Errorf("monitor name is required")
 		}
-	case ModeRegion:
+	case ModeRegion, ModeWindow:
 		if req.Region.Width <= 0 || req.Region.Height <= 0 {
 			return nil, fmt.Errorf("region width and height must be positive")
 		}
 	case ModeAll:
 	default:
 		return nil, fmt.Errorf("unknown capture mode %d", req.Mode)
+	}
+
+	windowSource := ""
+	if req.Mode == ModeWindow {
+		windowSource = "crop"
+		if img, serr := captureWindowSurface(req.WindowID, req.WindowAppID, req.WindowTitle, req.OverlayCursor); serr == nil {
+			return encodeResult(img, "", nil, "surface")
+		}
 	}
 
 	conn, err := connect(req.OverlayCursor)
@@ -98,23 +111,28 @@ func (s *Service) Capture(req Request) (*Result, error) {
 		if err != nil {
 			return nil, err
 		}
-	case ModeRegion:
+	case ModeRegion, ModeWindow:
 		img, outputs, err = composeRegion(conn.frames, req.Region)
 		if err != nil {
 			return nil, err
 		}
 	}
 
+	return encodeResult(img, monitor, outputs, windowSource)
+}
+
+func encodeResult(img *image.RGBA, monitor string, outputs []string, windowSource string) (*Result, error) {
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
 		return nil, fmt.Errorf("encode png: %w", err)
 	}
 	return &Result{
-		PNG:     buf.Bytes(),
-		Width:   img.Bounds().Dx(),
-		Height:  img.Bounds().Dy(),
-		Monitor: monitor,
-		Outputs: outputs,
+		PNG:          buf.Bytes(),
+		Width:        img.Bounds().Dx(),
+		Height:       img.Bounds().Dy(),
+		Monitor:      monitor,
+		Outputs:      outputs,
+		WindowSource: windowSource,
 	}, nil
 }
 
@@ -271,14 +289,7 @@ func logicalDimension(physical, scale int) int {
 }
 
 func (c *connection) pumpUntil(done func() bool) error {
-	_ = c.display.Context().SetReadDeadline(time.Now().Add(captureTimeout))
-	defer func() { _ = c.display.Context().SetReadDeadline(time.Time{}) }()
-	for !done() {
-		if err := c.display.Context().GetDispatch()(); err != nil {
-			return fmt.Errorf("wayland dispatch: %v", err)
-		}
-	}
-	return nil
+	return pumpDisplay(c.display, done, captureTimeout)
 }
 
 func (c *connection) captureOutput(output *client.Output, transform int32) (*image.RGBA, error) {
