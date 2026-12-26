@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"testing"
+	"time"
 )
 
 func TestScreenshotLive(t *testing.T) {
@@ -63,4 +64,30 @@ func TestScreenshotLiveWindowSurface(t *testing.T) {
 		t.Fatalf("png size %v != result %dx%d", img.Bounds(), res.Width, res.Height)
 	}
 	t.Logf("window %q (%s) source=%s size=%dx%d", target.title, target.appID, res.WindowSource, res.Width, res.Height)
+}
+
+func TestScreenshotLiveSessionRegion(t *testing.T) {
+	if os.Getenv("AXCTL_SCREENSHOT_LIVE") == "" {
+		t.Skip("set AXCTL_SCREENSHOT_LIVE=1 to run against the live compositor")
+	}
+	frames := make(chan Frame, 4)
+	sess, err := NewService().StartSession(Request{
+		Mode:   ModeRegion,
+		Region: Rect{X: 0, Y: 0, Width: 320, Height: 200},
+	}, func(f Frame) { frames <- f }, func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case f := <-frames:
+		if f.Image.Bounds().Dx() != 320 || f.Image.Bounds().Dy() != 200 {
+			t.Fatalf("frame size = %v", f.Image.Bounds())
+		}
+		t.Logf("frame source=%s time=%v", f.Source, f.Time)
+	case <-time.After(10 * time.Second):
+		t.Fatal("no frame within 10s")
+	}
+	if err := sess.Stop(); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
 }

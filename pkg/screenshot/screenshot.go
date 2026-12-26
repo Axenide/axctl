@@ -2,6 +2,7 @@ package screenshot
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/png"
@@ -39,6 +40,7 @@ type Request struct {
 	WindowAppID   string
 	WindowHidden  bool
 	OverlayCursor bool
+	MinInterval   time.Duration
 }
 
 type Result struct {
@@ -148,12 +150,22 @@ func encodeResult(img *image.RGBA, monitor string, outputs []string, windowSourc
 	}, nil
 }
 
+type outputState struct {
+	proxy     *client.Output
+	name      string
+	logical   Rect
+	scale     int
+	transform int32
+}
+
 type connection struct {
-	display       *client.Display
-	shm           *client.Shm
-	manager       *screencopy.ZwlrScreencopyManagerV1
-	frames        []outputFrame
-	overlayCursor int32
+	display        *client.Display
+	shm            *client.Shm
+	manager        *screencopy.ZwlrScreencopyManagerV1
+	managerVersion uint32
+	outputs        []outputState
+	frames         []outputFrame
+	overlayCursor  int32
 }
 
 func (c *connection) close() {
@@ -177,7 +189,7 @@ func (c *connection) frameByName(name string) (outputFrame, bool) {
 	return outputFrame{}, false
 }
 
-func connect(overlayCursor bool) (*connection, error) {
+func enumerateConnection(overlayCursor bool) (*connection, error) {
 	display, err := client.Connect("")
 	if err != nil {
 		return nil, fmt.Errorf("wayland connect failed: %v", err)
@@ -239,6 +251,7 @@ func connect(overlayCursor bool) (*connection, error) {
 			if ver > 2 {
 				ver = 2
 			}
+			conn.managerVersion = ver
 			conn.manager = screencopy.NewZwlrScreencopyManagerV1(display.Context())
 			registry.Bind(e.Name, e.Interface, ver, conn.manager)
 		}
@@ -274,8 +287,9 @@ func connect(overlayCursor bool) (*connection, error) {
 		if scale <= 0 {
 			scale = 1
 		}
-		frame := outputFrame{
-			name: st.name,
+		conn.outputs = append(conn.outputs, outputState{
+			proxy: st.proxy,
+			name:  st.name,
 			logical: Rect{
 				X:      int(st.x),
 				Y:      int(st.y),
@@ -284,14 +298,29 @@ func connect(overlayCursor bool) (*connection, error) {
 			},
 			scale:     scale,
 			transform: st.transform,
-		}
-		img, err := conn.captureOutput(st.proxy, st.transform)
+		})
+	}
+	return conn, nil
+}
+
+func connect(overlayCursor bool) (*connection, error) {
+	conn, err := enumerateConnection(overlayCursor)
+	if err != nil {
+		return nil, err
+	}
+	for _, out := range conn.outputs {
+		img, err := conn.captureOutput(context.Background(), out.proxy, out.transform, false)
 		if err != nil {
 			conn.close()
 			return nil, err
 		}
-		frame.img = img
-		conn.frames = append(conn.frames, frame)
+		conn.frames = append(conn.frames, outputFrame{
+			name:      out.name,
+			logical:   out.logical,
+			scale:     out.scale,
+			transform: out.transform,
+			img:       img,
+		})
 	}
 	return conn, nil
 }
@@ -300,11 +329,7 @@ func logicalDimension(physical, scale int) int {
 	return (physical + scale/2) / scale
 }
 
-func (c *connection) pumpUntil(done func() bool) error {
-	return pumpDisplay(c.display, done, captureTimeout)
-}
-
-func (c *connection) captureOutput(output *client.Output, transform int32) (*image.RGBA, error) {
+func (c *connection) captureOutput(ctx context.Context, output *client.Output, transform int32, withDamage bool) (*image.RGBA, error) {
 	frame, err := c.manager.CaptureOutput(c.overlayCursor, output)
 	if err != nil {
 		return nil, fmt.Errorf("screencopy capture: %v", err)
@@ -327,7 +352,7 @@ func (c *connection) captureOutput(output *client.Output, transform int32) (*ima
 	frame.SetReadyHandler(func(screencopy.ZwlrScreencopyFrameV1ReadyEvent) { ready = true })
 	frame.SetFailedHandler(func(screencopy.ZwlrScreencopyFrameV1FailedEvent) { failed = true })
 
-	if err := c.pumpUntil(func() bool { return bufInfo != nil || failed }); err != nil {
+	if err := pumpDisplayCtx(ctx, c.display, func() bool { return bufInfo != nil || failed }); err != nil {
 		return nil, err
 	}
 	if failed {
@@ -360,10 +385,16 @@ func (c *connection) captureOutput(output *client.Output, transform int32) (*ima
 	}
 	defer func() { _ = buffer.Destroy() }()
 
-	if err := frame.Copy(buffer); err != nil {
-		return nil, fmt.Errorf("screencopy copy failed: %v", err)
+	var copyErr error
+	if withDamage && c.managerVersion >= 2 {
+		copyErr = frame.CopyWithDamage(buffer)
+	} else {
+		copyErr = frame.Copy(buffer)
 	}
-	if err := c.pumpUntil(func() bool { return ready || failed }); err != nil {
+	if copyErr != nil {
+		return nil, fmt.Errorf("screencopy copy failed: %v", copyErr)
+	}
+	if err := pumpDisplayCtx(ctx, c.display, func() bool { return ready || failed }); err != nil {
 		return nil, err
 	}
 	if failed {

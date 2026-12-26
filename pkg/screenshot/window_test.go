@@ -49,6 +49,19 @@ func TestMatchToplevelAmbiguousTitle(t *testing.T) {
 	}
 }
 
+func TestStartSessionValidation(t *testing.T) {
+	svc := NewService()
+	if _, err := svc.StartSession(Request{Mode: ModeMonitor}, func(Frame) {}, nil); err == nil {
+		t.Fatal("monitor mode without monitor must fail")
+	}
+	if _, err := svc.StartSession(Request{Mode: ModeAll}, nil, nil); err == nil {
+		t.Fatal("nil frame callback must fail")
+	}
+	if _, err := svc.StartSession(Request{Mode: Mode(99)}, func(Frame) {}, nil); err == nil {
+		t.Fatal("unknown mode must fail")
+	}
+}
+
 func TestWindowHiddenError(t *testing.T) {
 	boom := errors.New("boom")
 	if err := windowHiddenError(Request{WindowHidden: true}, boom); err == nil {
