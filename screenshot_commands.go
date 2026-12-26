@@ -50,11 +50,16 @@ capture:
 
 record:
   record [--monitor SEL | --window [ID] | --region X,Y,W,H | --all]
-         [--cursor] [--output PATH] [--fps N]
+         [--cursor] [--output PATH] [--fps N] [--encoder auto|gpu|cpu]
+         [--codec h264|hevc|av1|vp9]
 
-  Record video with ffmpeg (required). The format is derived from the
-  --output extension: .mp4, .mov, and .mkv use libx264; .webm uses VP9.
-  With no --output, the recording is written as axctl-record-<YYYYMMDD-HHMMSS>.mp4
+  Record video with ffmpeg (required). The container is derived from the
+  --output extension (.mp4, .mov, .mkv, .webm). --codec defaults to h264
+  (vp9 only in webm/mkv output; hevc is not supported in webm output).
+  --encoder defaults to auto: auto prefers a GPU encoder (NVENC/VAAPI)
+  when ffmpeg offers one and otherwise falls back to a CPU encoder;
+  gpu fails if no GPU encoder is available. With no --output, the
+  recording is written as axctl-record-<YYYYMMDD-HHMMSS>.mp4
   to $XDG_VIDEOS_DIR, or ~/Videos when that is unset. --fps defaults to 30.
   Press Ctrl+C (SIGINT) or send SIGTERM to stop and finalize the recording;
   the result is then printed as JSON.
@@ -191,6 +196,10 @@ type screenshotFlagOptions struct {
 	defaultFPS        bool
 	allowIntervalMs   bool
 	defaultIntervalMs bool
+	allowEncoder      bool
+	defaultEncoder    bool
+	allowCodec        bool
+	defaultCodec      bool
 }
 
 func parseScreenshotArgs(args []string) (map[string]any, error) {
@@ -201,7 +210,7 @@ func parseScreenshotArgs(args []string) (map[string]any, error) {
 	case "capture":
 		return parseScreenshotTargetArgs(args[1:], screenshotFlagOptions{allowOutput: true, allowClipboard: true})
 	case "record":
-		return parseScreenshotTargetArgs(args[1:], screenshotFlagOptions{allowOutput: true, allowFPS: true, defaultFPS: true})
+		return parseScreenshotTargetArgs(args[1:], screenshotFlagOptions{allowOutput: true, allowFPS: true, defaultFPS: true, allowEncoder: true, defaultEncoder: true, allowCodec: true, defaultCodec: true})
 	case "stream-start":
 		return parseScreenshotTargetArgs(args[1:], screenshotFlagOptions{allowIntervalMs: true, defaultIntervalMs: true})
 	case "stream-stop":
@@ -219,6 +228,12 @@ func parseScreenshotTargetArgs(values []string, opts screenshotFlagOptions) (map
 	if opts.defaultIntervalMs {
 		params["intervalMs"] = 100
 	}
+	if opts.defaultEncoder {
+		params["encoder"] = "auto"
+	}
+	if opts.defaultCodec {
+		params["codec"] = "h264"
+	}
 	mode := ""
 	setMode := func(m string) error {
 		if mode != "" {
@@ -231,6 +246,8 @@ func parseScreenshotTargetArgs(values []string, opts screenshotFlagOptions) (map
 	seenOutput := false
 	seenFPS := false
 	seenIntervalMs := false
+	seenEncoder := false
+	seenCodec := false
 
 	splitFlag := func(token string) (name, value string, hasValue bool) {
 		if idx := strings.Index(token, "="); idx >= 0 {
@@ -266,6 +283,21 @@ func parseScreenshotTargetArgs(values []string, opts screenshotFlagOptions) (map
 			return 0, values, fmt.Errorf("%s requires an integer value", flag)
 		}
 		return n, values, nil
+	}
+	stringFlagValue := func(flag string, values []string, value string, hasValue bool) (string, []string, error) {
+		if !hasValue {
+			if len(values) < 2 || values[1] == "" {
+				return "", values, fmt.Errorf("%s requires a value", flag)
+			}
+			value = values[1]
+			values = values[2:]
+		} else {
+			if value == "" {
+				return "", values, fmt.Errorf("%s requires a value", flag)
+			}
+			values = values[1:]
+		}
+		return value, values, nil
 	}
 
 	for len(values) > 0 {
@@ -401,6 +433,46 @@ func parseScreenshotTargetArgs(values []string, opts screenshotFlagOptions) (map
 			}
 			values = rest
 			params["intervalMs"] = n
+		case "--encoder":
+			if !opts.allowEncoder {
+				return nil, fmt.Errorf("unknown flag %s", token)
+			}
+			if seenEncoder {
+				return nil, fmt.Errorf("--encoder may only be specified once")
+			}
+			seenEncoder = true
+			v, rest, err := stringFlagValue("--encoder", values, value, hasValue)
+			if err != nil {
+				return nil, err
+			}
+			values = rest
+			v = strings.ToLower(v)
+			switch v {
+			case "auto", "gpu", "cpu":
+			default:
+				return nil, fmt.Errorf("invalid --encoder %q (must be auto, gpu, or cpu)", v)
+			}
+			params["encoder"] = v
+		case "--codec":
+			if !opts.allowCodec {
+				return nil, fmt.Errorf("unknown flag %s", token)
+			}
+			if seenCodec {
+				return nil, fmt.Errorf("--codec may only be specified once")
+			}
+			seenCodec = true
+			v, rest, err := stringFlagValue("--codec", values, value, hasValue)
+			if err != nil {
+				return nil, err
+			}
+			values = rest
+			v = strings.ToLower(v)
+			switch v {
+			case "h264", "hevc", "av1", "vp9":
+			default:
+				return nil, fmt.Errorf("invalid --codec %q (must be h264, hevc, av1, or vp9)", v)
+			}
+			params["codec"] = v
 		default:
 			if strings.HasPrefix(token, "-") {
 				return nil, fmt.Errorf("unknown flag %s", token)

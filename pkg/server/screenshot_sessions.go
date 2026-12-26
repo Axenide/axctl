@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -31,15 +32,17 @@ type activeScreenshotSession struct {
 	readyOnce    sync.Once
 	failErr      error
 
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stderr *bytes.Buffer
-	path   string
-	format string
-	width  int
-	height int
-	fps    int
-	frames atomic.Int64
+	cmd     *exec.Cmd
+	stdin   io.WriteCloser
+	stderr  *bytes.Buffer
+	path    string
+	format  string
+	codec   string
+	encoder string
+	width   int
+	height  int
+	fps     int
+	frames  atomic.Int64
 
 	finalizeOnce sync.Once
 	finalizeErr  error
@@ -166,26 +169,131 @@ func (a *activeScreenshotSession) finalizeRecording(causeErr error) {
 	})
 }
 
-func recordCodecArgs(ext string) []string {
-	switch strings.ToLower(strings.TrimPrefix(ext, ".")) {
-	case "webm":
-		return []string{"-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-b:v", "0", "-crf", "32"}
+func probeVideoEncoder(name string) bool {
+	var args []string
+	if strings.HasSuffix(name, "_vaapi") {
+		args = []string{"-hide_banner", "-loglevel", "error", "-vaapi_device", "/dev/dri/renderD128", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=1", "-frames:v", "1", "-vf", "format=nv12,hwupload", "-c:v", name, "-f", "null", "-"}
+	} else {
+		args = []string{"-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=1", "-frames:v", "1", "-c:v", name, "-pix_fmt", "yuv420p", "-f", "null", "-"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "ffmpeg", args...).Run() == nil
+}
+
+func parseFFmpegEncoders(output string) map[string]bool {
+	encoders := make(map[string]bool)
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[1] == "=" {
+			continue
+		}
+		encoders[fields[1]] = true
+	}
+	return encoders
+}
+
+func selectVideoEncoder(codec, pref string, available map[string]bool) (string, bool, error) {
+	return chooseVideoEncoder(codec, pref, available, nil)
+}
+
+func chooseVideoEncoder(codec, pref string, available map[string]bool, probe func(string) bool) (string, bool, error) {
+	codec = strings.ToLower(strings.TrimSpace(codec))
+	if codec == "" {
+		codec = "h264"
+	}
+	pref = strings.ToLower(strings.TrimSpace(pref))
+	if pref == "" {
+		pref = "auto"
+	}
+	gpuCandidates := map[string][]string{
+		"h264": {"h264_nvenc", "h264_vaapi"},
+		"hevc": {"hevc_nvenc", "hevc_vaapi"},
+		"av1":  {"av1_nvenc", "av1_vaapi"},
+		"vp9":  {"vp9_vaapi"},
+	}
+	cpuCandidates := map[string][]string{
+		"h264": {"libx264"},
+		"hevc": {"libx265"},
+		"av1":  {"libsvtav1", "libaom-av1"},
+		"vp9":  {"libvpx-vp9"},
+	}
+	pick := func(candidates []string) (string, bool) {
+		for _, name := range candidates {
+			if available[name] && (probe == nil || probe(name)) {
+				return name, true
+			}
+		}
+		return "", false
+	}
+	switch pref {
+	case "gpu":
+		if name, ok := pick(gpuCandidates[codec]); ok {
+			return name, true, nil
+		}
+		return "", false, fmt.Errorf("no GPU encoder available for %s in ffmpeg (nvenc/vaapi not found)", codec)
+	case "cpu":
+		if name, ok := pick(cpuCandidates[codec]); ok {
+			return name, false, nil
+		}
+		return "", false, fmt.Errorf("no CPU encoder available for %s in ffmpeg", codec)
+	case "auto":
+		if name, ok := pick(gpuCandidates[codec]); ok {
+			return name, true, nil
+		}
+		if name, ok := pick(cpuCandidates[codec]); ok {
+			return name, false, nil
+		}
+		return "", false, fmt.Errorf("no encoder available for %s in ffmpeg", codec)
 	default:
-		return []string{"-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast"}
+		return "", false, fmt.Errorf("unsupported recording encoder %q (supported: auto, gpu, cpu)", pref)
 	}
 }
 
-func recordFFmpegArgs(width, height, fps int, path, ext string) []string {
-	args := []string{
-		"-hide_banner", "-loglevel", "error", "-y",
+func recordCodecArgs(codec, encoderName string) []string {
+	switch encoderName {
+	case "h264_nvenc", "hevc_nvenc", "av1_nvenc":
+		return []string{"-c:v", encoderName, "-pix_fmt", "yuv420p", "-preset", "p4"}
+	case "libx264":
+		return []string{"-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast"}
+	case "libx265":
+		return []string{"-c:v", "libx265", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-tag:v", "hvc1"}
+	case "libsvtav1":
+		return []string{"-c:v", "libsvtav1", "-pix_fmt", "yuv420p", "-crf", "32"}
+	case "libaom-av1":
+		return []string{"-c:v", "libaom-av1", "-pix_fmt", "yuv420p", "-b:v", "0", "-crf", "32"}
+	case "libvpx-vp9":
+		return []string{"-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-b:v", "0", "-crf", "32"}
+	default:
+		if strings.HasSuffix(encoderName, "_vaapi") {
+			return []string{"-c:v", encoderName}
+		}
+		if strings.HasSuffix(encoderName, "_nvenc") {
+			return []string{"-c:v", encoderName, "-pix_fmt", "yuv420p", "-preset", "p4"}
+		}
+		return []string{"-c:v", encoderName, "-pix_fmt", "yuv420p"}
+	}
+}
+
+func recordFFmpegArgs(width, height, fps int, path, codec, encoderName string) []string {
+	isVAAPI := strings.HasSuffix(encoderName, "_vaapi")
+	args := []string{"-hide_banner", "-loglevel", "error", "-y"}
+	if isVAAPI {
+		args = append(args, "-vaapi_device", "/dev/dri/renderD128")
+	}
+	filter := fmt.Sprintf("fps=%d", fps)
+	if isVAAPI {
+		filter = fmt.Sprintf("fps=%d,format=nv12,hwupload", fps)
+	}
+	args = append(args,
 		"-f", "rawvideo", "-pix_fmt", "rgba",
 		"-s", fmt.Sprintf("%dx%d", width, height),
 		"-use_wallclock_as_timestamps", "1",
 		"-i", "-",
 		"-an",
-		"-vf", fmt.Sprintf("fps=%d", fps),
-	}
-	args = append(args, recordCodecArgs(ext)...)
+		"-vf", filter,
+	)
+	args = append(args, recordCodecArgs(codec, encoderName)...)
 	args = append(args, path)
 	return args
 }
@@ -235,11 +343,6 @@ func thumbnailJPEG(img *image.RGBA, maxDim int) ([]byte, int, int, error) {
 }
 
 func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
-	req, windowID, monitor, err := s.resolveScreenshotRequest(p)
-	if err != nil {
-		return nil, err
-	}
-
 	ext := ".mp4"
 	if p.Output != "" {
 		ext = strings.ToLower(filepath.Ext(p.Output))
@@ -251,12 +354,42 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 	}
 	format := strings.TrimPrefix(ext, ".")
 
+	codec := strings.ToLower(strings.TrimSpace(p.Codec))
+	if codec == "" {
+		codec = "h264"
+	}
+	switch codec {
+	case "h264", "hevc", "av1", "vp9":
+	default:
+		return nil, fmt.Errorf("unsupported recording codec %q (supported: h264, hevc, av1, vp9)", codec)
+	}
+	encoderPref := strings.ToLower(strings.TrimSpace(p.Encoder))
+	if encoderPref == "" {
+		encoderPref = "auto"
+	}
+	switch encoderPref {
+	case "auto", "gpu", "cpu":
+	default:
+		return nil, fmt.Errorf("unsupported recording encoder %q (supported: auto, gpu, cpu)", encoderPref)
+	}
+	if codec == "vp9" && format != "webm" && format != "mkv" {
+		return nil, errors.New("codec vp9 requires webm or mkv output")
+	}
+	if codec == "hevc" && format == "webm" {
+		return nil, errors.New("codec hevc is not supported in webm output")
+	}
+
 	fps := 30
 	if p.FPS != nil {
 		fps = *p.FPS
 	}
 	if fps < 1 || fps > 120 {
 		return nil, fmt.Errorf("invalid fps %d (must be between 1 and 120)", fps)
+	}
+
+	req, windowID, monitor, err := s.resolveScreenshotRequest(p)
+	if err != nil {
+		return nil, err
 	}
 
 	probeReq := req
@@ -275,6 +408,15 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 		return nil, errors.New("ffmpeg not found in PATH")
 	}
 
+	encodersOut, err := exec.Command(ffmpegPath, "-hide_banner", "-encoders").Output()
+	if err != nil {
+		return nil, fmt.Errorf("ffmpeg encoders: %w", err)
+	}
+	encoderName, _, err := chooseVideoEncoder(codec, encoderPref, parseFFmpegEncoders(string(encodersOut)), probeVideoEncoder)
+	if err != nil {
+		return nil, err
+	}
+
 	path, err := expandRecordOutputPath(p.Output, ext)
 	if err != nil {
 		return nil, err
@@ -286,6 +428,8 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 		monitor:      monitor,
 		path:         path,
 		format:       format,
+		codec:        codec,
+		encoder:      encoderName,
 		width:        width,
 		height:       height,
 		fps:          fps,
@@ -295,7 +439,7 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 	}
 	id := s.registerScreenshotSession(entry)
 
-	cmd := exec.Command(ffmpegPath, recordFFmpegArgs(width, height, fps, path, ext)...)
+	cmd := exec.Command(ffmpegPath, recordFFmpegArgs(width, height, fps, path, codec, encoderName)...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		entry.markSessionReady()
@@ -361,6 +505,8 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 		"height":    height,
 		"fps":       fps,
 		"format":    format,
+		"codec":     codec,
+		"encoder":   encoderName,
 	}, nil
 }
 
@@ -419,6 +565,7 @@ func (s *Server) handleScreenshotRecordStop(p screenshotParams) (any, error) {
 		"frames":    entry.frames.Load(),
 		"bytes":     size,
 		"format":    entry.format,
+		"encoder":   entry.encoder,
 	}
 	if entry.finalizeErr != nil {
 		return nil, entry.finalizeErr

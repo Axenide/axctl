@@ -24,6 +24,8 @@ type screenshotParams struct {
 	Clipboard     bool             `json:"clipboard"`
 	FPS           *int             `json:"fps"`
 	IntervalMs    *int             `json:"intervalMs"`
+	Encoder       string           `json:"encoder"`
+	Codec         string           `json:"codec"`
 	SessionID     string           `json:"sessionId"`
 }
 
