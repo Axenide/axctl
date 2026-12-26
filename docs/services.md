@@ -231,9 +231,13 @@ Semantics to know:
   no portal, no PipeWire, no selection dialog). The toplevel is matched by
   identifier, else app_id+title; an ambiguous match falls back. If the
   compositor does not offer the protocol, the session stops, or the window
-  is on a hidden workspace and delivers no frame, capture falls back to an
-  **output-region crop** of the window's logical geometry (including
-  occluding windows). The result's `windowCapture` field reports `surface`
+  is on a hidden workspace and delivers no frame (damage-driven
+  implementations, including niri's, only deliver frames for visible
+  windows), capture falls back to an **output-region crop** of the window's
+  logical geometry (including occluding windows) — except when the window
+  is known not to be on the active workspace (or is hidden), where it fails
+  with an error instead of returning a crop of whatever is currently on
+  screen at those coordinates. The result's `windowCapture` field reports `surface`
   or `crop`. On Hyprland 0.57.2, `create_source` currently closes the client
   connection, so window captures there use the crop fallback.
 - Rotated and flipped outputs are remapped to their logical orientation on
