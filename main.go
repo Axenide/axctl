@@ -66,6 +66,8 @@ func main() {
 		os.Exit(runMediaCLI(remainingArgs[1:], os.Stdout, os.Stderr))
 	case "clipboard":
 		os.Exit(runClipboardCLI(remainingArgs[1:], os.Stdin, os.Stdout, os.Stderr))
+	case "bluetooth":
+		os.Exit(handleBluetoothCLI(remainingArgs[1:], os.Stdin, os.Stdout, os.Stderr))
 	case "window", "workspace", "monitor", "layout", "config", "system", "darkmode", "brightness", "overview", "application", "icon", "notification", "network", "audio":
 		if len(remainingArgs) < 2 {
 			usage()
@@ -246,6 +248,34 @@ func usage() {
 	fmt.Println("    stream-move <index> <device> [playback|record] Move a stream to a device")
 	fmt.Println("    stream-kill <index> [playback|record] Kill a stream")
 	fmt.Println("    card-profile <card> <profile> Activate a sound-card profile")
+	fmt.Println("\n  bluetooth <action> [args] (see bluetooth --help)")
+	fmt.Println("    status                  Show Bluetooth backend and adapters")
+	fmt.Println("    capabilities            Show Bluetooth backend capabilities")
+	fmt.Println("    adapters                List Bluetooth adapters")
+	fmt.Println("    adapter-set [--adapter ID] [--alias NAME] [--powered|--unpowered] [--discoverable|--no-discoverable] [--pairable|--no-pairable] [--connectable|--no-connectable] [--discoverable-timeout SEC] [--pairable-timeout SEC]")
+	fmt.Println("                            Set adapter properties")
+	fmt.Println("    power on|off [--adapter ID]  Power an adapter on or off")
+	fmt.Println("    discoverable on|off [--adapter ID] Set adapter discoverable on or off")
+	fmt.Println("    pairable on|off [--adapter ID] Set adapter pairable on or off")
+	fmt.Println("    scan [--adapter ID] [--duration SEC] [--transport auto|bredr|le] [--uuid UUID] Scan for devices")
+	fmt.Println("    discovery-start [--adapter ID] [--transport auto|bredr|le] [--uuid UUID] Start discovery")
+	fmt.Println("    discovery-stop [--adapter ID] Stop discovery")
+	fmt.Println("    discovery-filters [--adapter ID] List supported discovery filters")
+	fmt.Println("    devices [--adapter ID]  List devices (all adapters if ID omitted)")
+	fmt.Println("    device <ADDRESS> [--adapter ID] Get one device")
+	fmt.Println("    pair <ADDRESS> [--adapter ID] Pair with a device (interactive)")
+	fmt.Println("    cancel-pairing <ADDRESS> [--adapter ID] Cancel pairing")
+	fmt.Println("    connect <ADDRESS> [--adapter ID] Connect a device")
+	fmt.Println("    disconnect <ADDRESS> [--adapter ID] Disconnect a device")
+	fmt.Println("    connect-profile <ADDRESS> <UUID> [--adapter ID] Connect a profile")
+	fmt.Println("    disconnect-profile <ADDRESS> <UUID> [--adapter ID] Disconnect a profile")
+	fmt.Println("    remove <ADDRESS> [--adapter ID] Remove a device (alias: unpair)")
+	fmt.Println("    trust <ADDRESS> on|off [--adapter ID] Trust or untrust a device")
+	fmt.Println("    block <ADDRESS> on|off [--adapter ID] Block or unblock a device")
+	fmt.Println("    alias <ADDRESS> <NAME> [--adapter ID] Set a device alias")
+	fmt.Println("    pairing-pending         List pending pairing prompts")
+	fmt.Println("    pairing-reply <ID> [--pin PIN|--passkey N|--accept|--reject] Reply to a pairing prompt")
+	fmt.Println("    pairing-cancel <ID>     Cancel a pairing prompt")
 }
 
 func runDaemon(customConfigPath string) {
@@ -313,6 +343,13 @@ func runDaemon(customConfigPath string) {
 					srv.DisableAudioService()
 				} else {
 					srv.ApplyAudioConfig(options.Backend)
+				}
+			}
+			if options := cfg.Bluetooth; options != nil {
+				if options.Enabled != nil && !*options.Enabled {
+					srv.DisableBluetoothService()
+				} else {
+					srv.ApplyBluetoothConfig(*options)
 				}
 			}
 			if options := cfg.Clipboard; options != nil && options.Enabled != nil && *options.Enabled {
