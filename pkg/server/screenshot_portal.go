@@ -450,10 +450,22 @@ func (pc *portalCapture) Stop() error {
 			_ = pc.cmd.Process.Signal(os.Interrupt)
 			select {
 			case <-pc.done:
-			case <-time.After(3 * time.Second):
-				_ = pc.cmd.Process.Kill()
+			case <-time.After(1 * time.Second):
 			}
-			_ = pc.cmd.Wait()
+			_ = pc.cmd.Process.Kill()
+			select {
+			case <-pc.done:
+			case <-time.After(3 * time.Second):
+			}
+			waitCh := make(chan struct{})
+			go func() {
+				_ = pc.cmd.Wait()
+				close(waitCh)
+			}()
+			select {
+			case <-waitCh:
+			case <-time.After(5 * time.Second):
+			}
 		}
 		if pc.sessionPath != "" {
 			pc.client.closeSession(pc.sessionPath)

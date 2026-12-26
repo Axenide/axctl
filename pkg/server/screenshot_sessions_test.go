@@ -185,22 +185,22 @@ func TestScreenshotRecordFFmpegArgs(t *testing.T) {
 		{
 			"mp4 libx264",
 			1280, 720, 30, "/tmp/clip.mp4", "h264", "libx264",
-			[]string{"-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "1280x720", "-use_wallclock_as_timestamps", "1", "-i", "-", "-an", "-vf", "fps=30", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "/tmp/clip.mp4"},
+			[]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "1280x720", "-use_wallclock_as_timestamps", "1", "-i", "-", "-an", "-vf", "fps=30", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "/tmp/clip.mp4"},
 		},
 		{
 			"webm vp9",
 			640, 480, 15, "/tmp/clip.webm", "vp9", "libvpx-vp9",
-			[]string{"-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "640x480", "-use_wallclock_as_timestamps", "1", "-i", "-", "-an", "-vf", "fps=15", "-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-b:v", "0", "-crf", "32", "/tmp/clip.webm"},
+			[]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "640x480", "-use_wallclock_as_timestamps", "1", "-i", "-", "-an", "-vf", "fps=15", "-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-b:v", "0", "-crf", "32", "/tmp/clip.webm"},
 		},
 		{
 			"vaapi",
 			1280, 720, 30, "/tmp/clip.mp4", "h264", "h264_vaapi",
-			[]string{"-hide_banner", "-loglevel", "error", "-y", "-vaapi_device", "/dev/dri/renderD128", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "1280x720", "-use_wallclock_as_timestamps", "1", "-i", "-", "-an", "-vf", "fps=30,format=nv12,hwupload", "-c:v", "h264_vaapi", "/tmp/clip.mp4"},
+			[]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-vaapi_device", "/dev/dri/renderD128", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "1280x720", "-use_wallclock_as_timestamps", "1", "-i", "-", "-an", "-vf", "fps=30,format=nv12,hwupload", "-c:v", "h264_vaapi", "/tmp/clip.mp4"},
 		},
 		{
 			"nvenc",
 			1920, 1080, 30, "/tmp/clip.mp4", "hevc", "hevc_nvenc",
-			[]string{"-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "1920x1080", "-use_wallclock_as_timestamps", "1", "-i", "-", "-an", "-vf", "fps=30", "-c:v", "hevc_nvenc", "-pix_fmt", "yuv420p", "-preset", "p4", "/tmp/clip.mp4"},
+			[]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "1920x1080", "-use_wallclock_as_timestamps", "1", "-i", "-", "-an", "-vf", "fps=30", "-c:v", "hevc_nvenc", "-pix_fmt", "yuv420p", "-preset", "p4", "/tmp/clip.mp4"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

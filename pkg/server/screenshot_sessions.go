@@ -37,17 +37,19 @@ type activeScreenshotSession struct {
 	readyOnce    sync.Once
 	failErr      error
 
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	stderr  *bytes.Buffer
-	path    string
-	format  string
-	codec   string
-	encoder string
-	width   int
-	height  int
-	fps     int
-	frames  atomic.Int64
+	cmd        *exec.Cmd
+	stdin      io.WriteCloser
+	stderr     *bytes.Buffer
+	frameCh    chan []byte
+	writerDone chan struct{}
+	path       string
+	format     string
+	codec      string
+	encoder    string
+	width      int
+	height     int
+	fps        int
+	frames     atomic.Int64
 
 	finalizeOnce sync.Once
 	finalizeErr  error
@@ -144,18 +146,48 @@ func (a *activeScreenshotSession) stopAfterFailure() {
 	a.finalizeRecording(cause)
 }
 
+func (a *activeScreenshotSession) recordWriterLoop() {
+	defer close(a.writerDone)
+	for frame := range a.frameCh {
+		if _, err := a.stdin.Write(frame); err != nil {
+			a.recordFailure(fmt.Errorf("write recording frame: %w", err))
+			go a.stopAfterFailure()
+			return
+		}
+		a.frames.Add(1)
+	}
+}
+
 func (a *activeScreenshotSession) finalizeRecording(causeErr error) {
 	a.finalizeOnce.Do(func() {
 		defer close(a.ended)
 		if causeErr == nil {
 			causeErr = a.failure()
 		}
+		if a.frameCh != nil {
+			close(a.frameCh)
+		}
+		if a.writerDone != nil {
+			select {
+			case <-a.writerDone:
+			case <-time.After(5 * time.Second):
+			}
+		}
 		if a.stdin != nil {
 			_ = a.stdin.Close()
 		}
 		var waitErr error
 		if a.cmd != nil {
-			waitErr = a.cmd.Wait()
+			waitCh := make(chan error, 1)
+			go func() { waitCh <- a.cmd.Wait() }()
+			select {
+			case waitErr = <-waitCh:
+			case <-time.After(10 * time.Second):
+				if a.cmd.Process != nil {
+					_ = a.cmd.Process.Kill()
+				}
+				waitErr = <-waitCh
+			}
 		}
 		stderrText := ""
 		if a.stderr != nil {
@@ -305,7 +337,7 @@ func recordCodecArgs(codec, encoderName string) []string {
 
 func recordFFmpegArgs(width, height, fps int, path, codec, encoderName string) []string {
 	isVAAPI := strings.HasSuffix(encoderName, "_vaapi")
-	args := []string{"-hide_banner", "-loglevel", "error", "-y"}
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y"}
 	if isVAAPI {
 		args = append(args, "-vaapi_device", "/dev/dri/renderD128")
 	}
@@ -513,6 +545,9 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 		}
 		return nil, fmt.Errorf("start ffmpeg: %w", err)
 	}
+	entry.frameCh = make(chan []byte, 4)
+	entry.writerDone = make(chan struct{})
+	go entry.recordWriterLoop()
 	onFrame := func(frame screenshot.Frame) {
 		img := frame.Image
 		if img == nil {
@@ -526,6 +561,7 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 			go entry.stopAfterFailure()
 			return
 		}
+		owned := make([]byte, 0, bounds.Dx()*bounds.Dy()*4)
 		for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
 			start := img.PixOffset(bounds.Min.X, y)
 			end := start + bounds.Dx()*4
@@ -534,13 +570,13 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 				go entry.stopAfterFailure()
 				return
 			}
-			if _, err := entry.stdin.Write(img.Pix[start:end]); err != nil {
-				entry.recordFailure(fmt.Errorf("write recording frame: %w", err))
-				go entry.stopAfterFailure()
-				return
-			}
+			owned = append(owned, img.Pix[start:end]...)
 		}
-		entry.frames.Add(1)
+		select {
+		case entry.frameCh <- owned:
+		default:
+			// Drop instead of wedging the capture loop behind ffmpeg.
+		}
 	}
 	onError := func(err error) {
 		entry.finalizeRecording(err)
