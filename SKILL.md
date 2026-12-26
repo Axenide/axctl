@@ -95,7 +95,7 @@ server/advertising, custom profiles).
 For the clipboard, start with `axctl clipboard status`. `copy` reads stdin,
 `paste` writes raw bytes, and `history` only lists metadata. Read
 `axctl docs configuration` before enabling this service or its optional
-encrypted history. Clipboard operations can alter or expose user data.
+encrypted history. Clipboard operations can alter or expose user data. For screenshots, use `axctl screenshot capture` to write a PNG to the pictures directory by default, or `--output -` for raw PNG bytes on stdout (see `axctl docs cli`).
 
 If the CLI cannot connect, check whether the daemon is running and whether both
 processes use the same socket. The order is `AXCTL_SOCKET`,

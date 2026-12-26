@@ -210,6 +210,40 @@ unlocked. Neither command clears the active clipboard or guarantees forensic
 erasure. See [Configuration](configuration.md#clipboard) and the
 [CLI reference](cli.md#clipboard).
 
+## Screenshot
+
+The screenshot service captures outputs over Wayland with
+`zwlr_screencopy_manager_v1` (version 2 or older) and transfers frames
+through `wl_shm`; the result is encoded as PNG only. It opens its own
+Wayland connection for the capture, so monitor, region, and all-outputs
+captures work even when axctl detected no compositor; window mode
+additionally needs the compositor bundle to resolve the window geometry.
+
+Semantics to know:
+
+- Per-output frames are captured **sequentially**, not as an atomic
+  multi-output snapshot: a frame from one output can be newer than a frame
+  from another. The same applies across the outputs a region spans.
+- `window` mode is an **output-region crop** of the window's logical
+  geometry, not a capture of the window's own surface: occluding windows
+  inside that rectangle are included in the image.
+- Rotated and flipped outputs are remapped to their logical orientation on
+  a best-effort basis before cropping and stitching.
+- When the compositor does not advertise
+  `zwlr_screencopy_manager_v1` (or `wl_shm`), capture fails honestly with
+  `ipc.ErrNotSupported` (`feature not supported on this compositor: ...`)
+  instead of a faked image.
+- The cursor is excluded unless `overlayCursor` (CLI: `--cursor`) is set.
+
+By default the PNG is written to `$XDG_PICTURES_DIR`, or `~/Pictures` when
+that is unset, as `axctl-<YYYYMMDD-HHMMSS>.png` (with `-1`, `-2`, ... added
+when the name is taken; the directory is created if needed). An explicit
+output path must be in an existing directory and is written atomically; a
+leading `~/` is expanded. `--output -` returns the PNG base64-encoded over
+IPC instead of writing a file, and `--clipboard` additionally copies it as
+`image/png`. See the [CLI reference](cli.md#screenshot) and
+[Screenshot IPC](ipc-api.md#screenshot).
+
 ## Brightness
 
 Brightness is native-first and needs no external tools:

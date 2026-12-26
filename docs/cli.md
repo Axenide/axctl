@@ -446,6 +446,40 @@ new captures go to the front without resetting the manual order. See
 [Clipboard IPC](ipc-api.md#clipboard) and [System services](services.md#clipboard)
 for limits and privacy behavior.
 
+## Screenshot
+
+Capture a PNG screenshot through the daemon's `wlr-screencopy` service (see
+[System services](services.md#screenshot) and
+[Screenshot IPC](ipc-api.md#screenshot)):
+
+```sh
+axctl screenshot capture
+axctl screenshot capture --monitor DP-1
+axctl screenshot capture --window
+axctl screenshot capture --window 0x123abc
+axctl screenshot capture --region 0,0,800,600
+axctl screenshot capture --all
+axctl screenshot capture --output ~/shot.png
+axctl screenshot capture --output - > shot.png
+axctl screenshot capture --clipboard
+axctl screenshot capture --cursor
+```
+
+With no mode flag, the focused monitor is captured. `--monitor`, `--window`,
+`--region`, and `--all` are mutually exclusive; `--window` without an ID uses
+the active window. `--region` takes logical `X,Y,W,H` coordinates with
+positive width and height. Flags accept both `--flag value` and `--flag=value`
+forms.
+
+By default the PNG is written to `$XDG_PICTURES_DIR`, or `~/Pictures` when
+that is unset, as `axctl-<YYYYMMDD-HHMMSS>.png` (with `-1`, `-2`, ... added
+when the name is taken), and the result is printed as JSON. `--output PATH`
+writes there instead (a leading `~/` is expanded; the directory must already
+exist). `--output -` writes only the raw PNG bytes to stdout. `--clipboard`
+also copies the PNG as `image/png`, and `--cursor` overlays the cursor.
+Window mode is an output-region crop of the window's geometry, so it can
+include occluding windows. Run `axctl screenshot --help` for the full flags.
+
 ## Applications and icons
 
 ```sh

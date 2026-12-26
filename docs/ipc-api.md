@@ -504,6 +504,40 @@ survives restart and new copies; retention removes entries from the end.
 If file cleanup fails after a deletion is recorded, the method reports an
 error even though the removed entries no longer appear in the list.
 
+## Screenshot
+
+`Screenshot.Capture` captures a PNG through the `wlr-screencopy` service
+(see [System services](services.md#screenshot)). It works without a
+compositor bundle for monitor, region, and all-outputs modes; window mode
+needs the bundle to resolve window geometry and fails honestly without one.
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `Screenshot.Capture` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "output"?: string, "overlayCursor"?: bool, "clipboard"?: bool }` | `{ "width": int, "height": int, "format": "png", "monitor": string, "outputs": string[], "path"?: string, "data"?: string, "windowId"?: string, "clipboard"?: bool }`. |
+
+`mode` defaults to `"monitor"`. In monitor mode, `monitor` is `""` or
+`"focused"` for the focused monitor (resolved through the compositor
+monitor list; without a compositor this fails with `no supported compositor
+is available`), or a monitor ID or name; with no compositor bundle a literal
+selector is passed through to the capture service unchanged. In window
+mode, `windowId` defaults to the active window; the capture is a crop of
+the window's logical geometry (including occluding windows), the result
+carries `windowId`, and `monitor` is the window's monitor. Region mode
+requires a nested `region` object with positive `width`/`height`; the
+region is intersected with the outputs. All-outputs mode stitches every
+output (frames are captured sequentially, not atomically).
+
+`output` is `"-"` to return the PNG base64-encoded in `data` without
+writing a file, `""` (the default) to write to `$XDG_PICTURES_DIR` or
+`~/Pictures` as `axctl-<YYYYMMDD-HHMMSS>.png` (with `-1`, `-2`, ... on
+collision), or an explicit path (a leading `~/` is expanded; the directory
+must exist; the write is atomic) — the chosen file is reported as `path`.
+With `"clipboard": true`, the PNG is also copied as `image/png` and the
+result carries `"clipboard": true`; a clipboard failure after a successful
+capture is an error. When the compositor does not advertise
+`zwlr_screencopy_manager_v1`, the call fails with `ErrNotSupported` instead
+of a faked image.
+
 ## Applications, icons, and service status
 
 | Method | Parameters | Result/semantics |
@@ -519,7 +553,7 @@ error even though the removed entries no longer appear in the list.
 | `Icon.Resolve` | `{ "name": string, "size"?: int, "scale"?: int }` | `{ "path": string }`; empty if not found. |
 | `Icon.ResolveMany` | `{ "names": string[], "size"?: int, "scale"?: int }` | Map of icon names to paths (missing icons map to an empty string). |
 | `Icon.Theme` | `{}` | `{ "name": string }`, the theme detected when the resolver was created. |
-| `Service.Status` | `{}` | `{ "apiVersion": 1, "compositor": string, "applications": bool, "icons": bool, "media": bool, "notifications": bool, "tray": bool, "network": bool, "audio": bool, "bluetooth": bool }`; `applications`/`icons`/`media` report initialization, while `notifications`/`tray` are true only when available and `network`/`audio`/`bluetooth` are true when the service exists and is not disabled (`AXCTL_NETWORK=0`/`[network] enabled = false`, `AXCTL_AUDIO=0`/`[audio] enabled = false`, `AXCTL_BLUETOOTH=0`/`[bluetooth] enabled = false` respectively). A true `bluetooth` flag does not by itself mean BlueZ is reachable; check `Bluetooth.Status` for availability. |
+| `Service.Status` | `{}` | `{ "apiVersion": 1, "compositor": string, "applications": bool, "icons": bool, "media": bool, "notifications": bool, "tray": bool, "network": bool, "audio": bool, "bluetooth": bool, "screenshot": bool }`; `applications`/`icons`/`media` report initialization, while `notifications`/`tray` are true only when available and `network`/`audio`/`bluetooth` are true when the service exists and is not disabled (`AXCTL_NETWORK=0`/`[network] enabled = false`, `AXCTL_AUDIO=0`/`[audio] enabled = false`, `AXCTL_BLUETOOTH=0`/`[bluetooth] enabled = false` respectively). A true `bluetooth` flag does not by itself mean BlueZ is reachable; check `Bluetooth.Status` for availability. |
 
 `Entry` has this JSON shape; optional fields are omitted when empty, and false
 boolean fields are omitted:
