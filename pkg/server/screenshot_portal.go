@@ -202,6 +202,10 @@ func parsePortalStreams(v dbus.Variant) ([]portalStreamInfo, error) {
 		}
 	case []interface{}:
 		elems = arr
+	case [][]interface{}:
+		for _, e := range arr {
+			elems = append(elems, e)
+		}
 	default:
 		return nil, fmt.Errorf("unexpected streams type %T", val)
 	}

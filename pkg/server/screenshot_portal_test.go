@@ -35,6 +35,20 @@ func TestParsePortalStreams(t *testing.T) {
 	if len(got) != 1 || got[0].nodeID != 42 || got[0].width != 1920 || got[0].height != 1080 || got[0].transform != 1 {
 		t.Fatalf("parsePortalStreams = %+v", got)
 	}
+
+	// godbus also decodes a(ia{sv}) as [][]interface{} depending on the path.
+	rawProps := map[string]dbus.Variant{
+		"size":      dbus.MakeVariant([]interface{}{int32(800), int32(600)}),
+		"transform": dbus.MakeVariant(uint32(0)),
+	}
+	raw := [][]interface{}{{uint32(7), rawProps}}
+	got, err = parsePortalStreams(dbus.MakeVariant(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].nodeID != 7 || got[0].width != 800 || got[0].height != 600 {
+		t.Fatalf("parsePortalStreams(raw) = %+v", got)
+	}
 }
 
 func TestPortalRestoreTokenRoundtrip(t *testing.T) {
