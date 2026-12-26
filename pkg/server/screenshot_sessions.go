@@ -20,14 +20,19 @@ import (
 	"axctl/pkg/screenshot"
 )
 
+type sessionStopper interface {
+	Stop() error
+}
+
 type activeScreenshotSession struct {
 	id       string
 	kind     string
 	windowID string
 	monitor  string
+	source   string
 
 	mu           sync.Mutex
-	session      *screenshot.Session
+	session      sessionStopper
 	sessionReady chan struct{}
 	readyOnce    sync.Once
 	failErr      error
@@ -88,7 +93,7 @@ func (a *activeScreenshotSession) markSessionReady() {
 	})
 }
 
-func (a *activeScreenshotSession) setSession(sess *screenshot.Session) {
+func (a *activeScreenshotSession) setSession(sess sessionStopper) {
 	a.mu.Lock()
 	a.session = sess
 	a.mu.Unlock()
@@ -167,6 +172,29 @@ func (a *activeScreenshotSession) finalizeRecording(causeErr error) {
 			a.finalizeErr = fmt.Errorf("ffmpeg: %w", waitErr)
 		}
 	})
+}
+
+func normalizeScreenshotSource(v string) (string, error) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	switch v {
+	case "":
+		return "native", nil
+	case "native", "portal":
+		return v, nil
+	default:
+		return "", fmt.Errorf("unsupported screenshot source %q (supported: native, portal)", v)
+	}
+}
+
+func portalSourceTypes(mode screenshot.Mode) (uint32, error) {
+	switch mode {
+	case screenshot.ModeMonitor:
+		return portalSourceMonitor, nil
+	case screenshot.ModeWindow:
+		return portalSourceWindow, nil
+	default:
+		return 0, errors.New("portal source supports only monitor and window modes")
+	}
 }
 
 func probeVideoEncoder(name string) bool {
@@ -387,21 +415,21 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 		return nil, fmt.Errorf("invalid fps %d (must be between 1 and 120)", fps)
 	}
 
+	source, err := normalizeScreenshotSource(p.Source)
+	if err != nil {
+		return nil, err
+	}
 	req, windowID, monitor, err := s.resolveScreenshotRequest(p)
 	if err != nil {
 		return nil, err
 	}
-
-	probeReq := req
-	probeReq.MinInterval = 0
-	probe, err := s.screenshot.Capture(probeReq)
-	if err != nil {
-		return nil, err
+	var portalTypes uint32
+	if source == "portal" {
+		if portalTypes, err = portalSourceTypes(req.Mode); err != nil {
+			return nil, err
+		}
 	}
-	if probe == nil {
-		return nil, errors.New("screenshot capture returned no result")
-	}
-	width, height := probe.Width, probe.Height
+	req.MinInterval = time.Second / time.Duration(fps)
 
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil {
@@ -417,8 +445,32 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 		return nil, err
 	}
 
+	var width, height int
+	var pc *portalCapture
+	if source == "portal" {
+		pc, err = startPortalCapture(portalTypes)
+		if err != nil {
+			return nil, err
+		}
+		width, height = pc.width, pc.height
+	} else {
+		probeReq := req
+		probeReq.MinInterval = 0
+		probe, err := s.screenshot.Capture(probeReq)
+		if err != nil {
+			return nil, err
+		}
+		if probe == nil {
+			return nil, errors.New("screenshot capture returned no result")
+		}
+		width, height = probe.Width, probe.Height
+	}
+
 	path, err := expandRecordOutputPath(p.Output, ext)
 	if err != nil {
+		if pc != nil {
+			_ = pc.Stop()
+		}
 		return nil, err
 	}
 
@@ -426,6 +478,7 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 		kind:         "record",
 		windowID:     windowID,
 		monitor:      monitor,
+		source:       source,
 		path:         path,
 		format:       format,
 		codec:        codec,
@@ -444,6 +497,9 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 	if err != nil {
 		entry.markSessionReady()
 		s.removeScreenshotSession(id)
+		if pc != nil {
+			_ = pc.Stop()
+		}
 		return nil, fmt.Errorf("ffmpeg stdin pipe: %w", err)
 	}
 	cmd.Stderr = entry.stderr
@@ -452,10 +508,11 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 	if err := cmd.Start(); err != nil {
 		entry.markSessionReady()
 		s.removeScreenshotSession(id)
+		if pc != nil {
+			_ = pc.Stop()
+		}
 		return nil, fmt.Errorf("start ffmpeg: %w", err)
 	}
-
-	req.MinInterval = time.Second / time.Duration(fps)
 	onFrame := func(frame screenshot.Frame) {
 		img := frame.Image
 		if img == nil {
@@ -489,14 +546,24 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 		entry.finalizeRecording(err)
 	}
 
-	sess, err := s.screenshot.StartSession(req, onFrame, onError)
+	var stopper sessionStopper
+	if pc != nil {
+		stopper, err = pc.startFrames(onFrame, onError, req.MinInterval)
+	} else {
+		var sess *screenshot.Session
+		sess, err = s.screenshot.StartSession(req, onFrame, onError)
+		stopper = sess
+	}
 	if err != nil {
 		entry.markSessionReady()
 		entry.finalizeRecording(err)
 		s.removeScreenshotSession(id)
+		if pc != nil {
+			_ = pc.Stop()
+		}
 		return nil, err
 	}
-	entry.setSession(sess)
+	entry.setSession(stopper)
 
 	return map[string]any{
 		"sessionId": id,
@@ -507,6 +574,7 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 		"format":    format,
 		"codec":     codec,
 		"encoder":   encoderName,
+		"source":    source,
 	}, nil
 }
 
@@ -566,6 +634,7 @@ func (s *Server) handleScreenshotRecordStop(p screenshotParams) (any, error) {
 		"bytes":     size,
 		"format":    entry.format,
 		"encoder":   entry.encoder,
+		"source":    entry.source,
 	}
 	if entry.finalizeErr != nil {
 		return nil, entry.finalizeErr
@@ -582,9 +651,19 @@ func (s *Server) handleScreenshotStreamStart(p screenshotParams) (any, error) {
 		return nil, fmt.Errorf("invalid intervalMs %d (must be between 0 and 5000)", intervalMs)
 	}
 
+	source, err := normalizeScreenshotSource(p.Source)
+	if err != nil {
+		return nil, err
+	}
 	req, windowID, monitor, err := s.resolveScreenshotRequest(p)
 	if err != nil {
 		return nil, err
+	}
+	var portalTypes uint32
+	if source == "portal" {
+		if portalTypes, err = portalSourceTypes(req.Mode); err != nil {
+			return nil, err
+		}
 	}
 	req.MinInterval = time.Duration(intervalMs) * time.Millisecond
 
@@ -592,6 +671,7 @@ func (s *Server) handleScreenshotStreamStart(p screenshotParams) (any, error) {
 		kind:         "stream",
 		windowID:     windowID,
 		monitor:      monitor,
+		source:       source,
 		sessionReady: make(chan struct{}),
 	}
 	id := s.registerScreenshotSession(entry)
@@ -622,14 +702,33 @@ func (s *Server) handleScreenshotStreamStart(p screenshotParams) (any, error) {
 		s.removeScreenshotSession(id)
 	}
 
-	sess, err := s.screenshot.StartSession(req, onFrame, onError)
+	var stopper sessionStopper
+	var pc *portalCapture
+	if source == "portal" {
+		pc, err = startPortalCapture(portalTypes)
+		if err == nil {
+			stopper, err = pc.startFrames(onFrame, onError, req.MinInterval)
+		}
+	} else {
+		var sess *screenshot.Session
+		sess, err = s.screenshot.StartSession(req, onFrame, onError)
+		stopper = sess
+	}
 	if err != nil {
 		entry.markSessionReady()
 		s.removeScreenshotSession(id)
+		if pc != nil {
+			_ = pc.Stop()
+		}
 		return nil, err
 	}
-	entry.setSession(sess)
-	return map[string]any{"sessionId": id}, nil
+	entry.setSession(stopper)
+	result := map[string]any{"sessionId": id, "source": source}
+	if pc != nil {
+		result["width"] = pc.width
+		result["height"] = pc.height
+	}
+	return result, nil
 }
 
 func (s *Server) handleScreenshotStreamStop(p screenshotParams) (any, error) {
