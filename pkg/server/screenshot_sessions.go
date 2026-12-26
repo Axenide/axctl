@@ -601,7 +601,7 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 	}
 	entry.setSession(stopper)
 
-	return map[string]any{
+	result := map[string]any{
 		"sessionId": id,
 		"path":      path,
 		"width":     width,
@@ -611,7 +611,11 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 		"codec":     codec,
 		"encoder":   encoderName,
 		"source":    source,
-	}, nil
+	}
+	if pc != nil && pc.frameRate > 0 {
+		result["frameRate"] = pc.frameRate
+	}
+	return result, nil
 }
 
 func expandRecordOutputPath(output, ext string) (string, error) {
@@ -763,6 +767,9 @@ func (s *Server) handleScreenshotStreamStart(p screenshotParams) (any, error) {
 	if pc != nil {
 		result["width"] = pc.width
 		result["height"] = pc.height
+		if pc.frameRate > 0 {
+			result["frameRate"] = pc.frameRate
+		}
 	}
 	return result, nil
 }

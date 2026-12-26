@@ -190,6 +190,7 @@ type portalStreamInfo struct {
 	width     int
 	height    int
 	transform int
+	frameRate float64
 }
 
 func parsePortalStreams(v dbus.Variant) ([]portalStreamInfo, error) {
@@ -238,6 +239,11 @@ func parsePortalStreams(v dbus.Variant) ([]portalStreamInfo, error) {
 				info.transform = ints[0]
 			}
 		}
+		if frVar, ok := props["frame_rate"]; ok {
+			if fr, ok := frVar.Value().(float64); ok {
+				info.frameRate = fr
+			}
+		}
 		streams = append(streams, info)
 	}
 	return streams, nil
@@ -247,7 +253,7 @@ func portalGstArgs(nodeID uint32, width, height int) []string {
 	return []string{
 		"-q",
 		"pipewiresrc", fmt.Sprintf("path=%d", nodeID), "do-timestamp=true", "!",
-		"videoconvert", "!", "videoscale", "!",
+		"videoconvert", "!",
 		fmt.Sprintf("video/x-raw,format=RGBA,width=%d,height=%d", width, height), "!",
 		"fdsink", "fd=1",
 	}
@@ -277,14 +283,15 @@ type portalCapture struct {
 	width       int
 	height      int
 
-	cmd      *exec.Cmd
-	stdout   io.ReadCloser
-	stderr   *lockedBuffer
-	stopCh   chan struct{}
-	done     chan struct{}
-	stopOnce sync.Once
-	mu       sync.Mutex
-	err      error
+	cmd       *exec.Cmd
+	stdout    io.ReadCloser
+	stderr    *lockedBuffer
+	stopCh    chan struct{}
+	done      chan struct{}
+	stopOnce  sync.Once
+	mu        sync.Mutex
+	err       error
+	frameRate float64
 }
 
 func startPortalCapture(sourceTypes uint32) (*portalCapture, error) {
@@ -361,6 +368,7 @@ func startPortalCapture(sourceTypes uint32) (*portalCapture, error) {
 	}
 	stream := streams[0]
 	pc.nodeID = stream.nodeID
+	pc.frameRate = stream.frameRate
 	pc.width, pc.height = stream.width, stream.height
 	if stream.transform == 1 || stream.transform == 3 {
 		pc.width, pc.height = pc.height, pc.width
