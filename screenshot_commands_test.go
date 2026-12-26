@@ -73,6 +73,18 @@ func TestScreenshotCLIArgumentErrors(t *testing.T) {
 		{"capture", "--region", "a,b,c,d"},
 		{"capture", "--output"},
 		{"capture", "extra"},
+		{"record", "--clipboard"},
+		{"record", "--interval-ms", "100"},
+		{"record", "--monitor", "DP-1", "--all"},
+		{"record", "--fps"},
+		{"record", "--fps=abc"},
+		{"stream-start", "--output", "/tmp/x.png"},
+		{"stream-start", "--interval-ms"},
+		{"stream-start", "--interval-ms=abc"},
+		{"stream-stop"},
+		{"stream-stop", "stream-1", "stream-2"},
+		{"stream-stop", "--session"},
+		{"stream-stop", "--bogus", "stream-1"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := runScreenshotCLI(args, &stdout, &stderr); code != 2 || stdout.Len() != 0 || stderr.Len() == 0 {
@@ -158,6 +170,81 @@ func TestScreenshotCLIOutputToStdoutAndJSON(t *testing.T) {
 			}
 			if !bytes.Equal(stdout.Bytes(), tc.want) || stderr.Len() != 0 {
 				t.Fatalf("stdout = %q, stderr = %q; want stdout %q and no stderr", &stdout, &stderr, tc.want)
+			}
+		})
+	}
+}
+
+func TestScreenshotCLIRecordParse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want map[string]any
+	}{
+		{"default fps", []string{"record"}, map[string]any{"mode": "monitor", "fps": 30}},
+		{"fps space form", []string{"record", "--fps", "15"}, map[string]any{"mode": "monitor", "fps": 15}},
+		{"fps equals form", []string{"record", "--fps=15"}, map[string]any{"mode": "monitor", "fps": 15}},
+		{"monitor output cursor", []string{"record", "--monitor", "DP-1", "--output", "/tmp/clip.webm", "--fps=15", "--cursor"},
+			map[string]any{"mode": "monitor", "monitor": "DP-1", "output": "/tmp/clip.webm", "fps": 15, "overlayCursor": true}},
+		{"window", []string{"record", "--window", "0x123"},
+			map[string]any{"mode": "window", "windowId": "0x123", "fps": 30}},
+		{"region", []string{"record", "--region", "0,0,800,600"},
+			map[string]any{"mode": "region", "region": map[string]any{"x": 0, "y": 0, "width": 800, "height": 600}, "fps": 30}},
+		{"all", []string{"record", "--all"}, map[string]any{"mode": "all", "fps": 30}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseScreenshotArgs(tc.args)
+			if err != nil {
+				t.Fatalf("parseScreenshotArgs(%v): %v", tc.args, err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("parseScreenshotArgs(%v) = %#v; want %#v", tc.args, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestScreenshotCLIStreamStartParse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want map[string]any
+	}{
+		{"default interval", []string{"stream-start"}, map[string]any{"mode": "monitor", "intervalMs": 100}},
+		{"interval space form", []string{"stream-start", "--interval-ms", "50"}, map[string]any{"mode": "monitor", "intervalMs": 50}},
+		{"interval equals form", []string{"stream-start", "--interval-ms=50"}, map[string]any{"mode": "monitor", "intervalMs": 50}},
+		{"monitor cursor", []string{"stream-start", "--monitor=DP-1", "--cursor"},
+			map[string]any{"mode": "monitor", "monitor": "DP-1", "intervalMs": 100, "overlayCursor": true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseScreenshotArgs(tc.args)
+			if err != nil {
+				t.Fatalf("parseScreenshotArgs(%v): %v", tc.args, err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("parseScreenshotArgs(%v) = %#v; want %#v", tc.args, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestScreenshotCLIStreamStopParse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"positional", []string{"stream-stop", "stream-3"}},
+		{"session space form", []string{"stream-stop", "--session", "stream-3"}},
+		{"session equals form", []string{"stream-stop", "--session=stream-3"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseScreenshotArgs(tc.args)
+			if err != nil {
+				t.Fatalf("parseScreenshotArgs(%v): %v", tc.args, err)
+			}
+			want := map[string]any{"sessionId": "stream-3"}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("parseScreenshotArgs(%v) = %#v; want %#v", tc.args, got, want)
 			}
 		})
 	}

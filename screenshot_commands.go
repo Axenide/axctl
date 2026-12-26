@@ -1,45 +1,86 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 const screenshotUsage = `Usage: axctl screenshot capture [flags]
+       axctl screenshot record [flags]
+       axctl screenshot stream-start [flags]
+       axctl screenshot stream-stop (--session ID | ID)
 
+capture:
   capture [--monitor SEL | --window [ID] | --region X,Y,W,H | --all]
           [--output PATH | --output -] [--clipboard] [--cursor]
 
-Modes (mutually exclusive; default is the focused monitor):
-  --monitor SEL                 Capture one monitor by name or ID
-  --window [ID]                 Capture a window (active window if ID omitted);
-                                real surface capture when the compositor offers it,
-                                otherwise an output-region crop of its geometry
-  --region X,Y,W,H              Capture a logical region (width/height must be positive)
-  --all                         Capture all outputs best-effort
+  Modes (mutually exclusive; default is the focused monitor):
+    --monitor SEL                 Capture one monitor by name or ID
+    --window [ID]                 Capture a window (active window if ID omitted);
+                                  real surface capture when the compositor offers it,
+                                  otherwise an output-region crop of its geometry
+    --region X,Y,W,H              Capture a logical region (width/height must be positive)
+    --all                         Capture all outputs best-effort
 
-Options:
-  --output PATH                 Write the PNG to PATH (a leading ~/ is expanded).
-                                The directory must already exist.
-  --output -                    Write the raw PNG bytes to stdout; nothing else
-                                is written to stdout
-  --clipboard                   Also copy the PNG to the clipboard as image/png
-  --cursor                      Overlay the cursor in the capture
+  Options:
+    --output PATH                 Write the PNG to PATH (a leading ~/ is expanded).
+                                  The directory must already exist.
+    --output -                    Write the raw PNG bytes to stdout; nothing else
+                                  is written to stdout
+    --clipboard                   Also copy the PNG to the clipboard as image/png
+    --cursor                      Overlay the cursor in the capture
 
-Flags accept both --flag value and --flag=value forms. For --window, the
-ID is optional: a following token is used as the ID only when present and
-not starting with "-".
+  Flags accept both --flag value and --flag=value forms. For --window, the
+  ID is optional: a following token is used as the ID only when present and
+  not starting with "-".
 
-By default the screenshot is written to $XDG_PICTURES_DIR, or ~/Pictures
-when that is unset, as axctl-<YYYYMMDD-HHMMSS>.png (with -1, -2, ... added
-when the name is taken). Use --output - to write the PNG to stdout instead.
-Other runs print the capture result as JSON.
+  By default the screenshot is written to $XDG_PICTURES_DIR, or ~/Pictures
+  when that is unset, as axctl-<YYYYMMDD-HHMMSS>.png (with -1, -2, ... added
+  when the name is taken). Use --output - to write the PNG to stdout instead.
+  Other runs print the capture result as JSON.
+
+record:
+  record [--monitor SEL | --window [ID] | --region X,Y,W,H | --all]
+         [--cursor] [--output PATH] [--fps N]
+
+  Record video with ffmpeg (required). The format is derived from the
+  --output extension: .mp4, .mov, and .mkv use libx264; .webm uses VP9.
+  With no --output, the recording is written as axctl-record-<YYYYMMDD-HHMMSS>.mp4
+  to $XDG_VIDEOS_DIR, or ~/Videos when that is unset. --fps defaults to 30.
+  Press Ctrl+C (SIGINT) or send SIGTERM to stop and finalize the recording;
+  the result is then printed as JSON.
+
+stream-start:
+  stream-start [--monitor SEL | --window [ID] | --region X,Y,W,H | --all]
+               [--cursor] [--interval-ms N]
+
+  Start a continuous stream session. Subscribe with axctl subscribe to
+  receive Event.ScreenshotFrame notifications carrying JPEG thumbnails.
+  --interval-ms defaults to 100.
+
+stream-stop:
+  stream-stop (--session ID | ID)
+
+  Stop a stream session started with stream-start.
 `
+
+func isScreenshotAction(action string) bool {
+	switch action {
+	case "capture", "record", "stream-start", "stream-stop":
+		return true
+	default:
+		return false
+	}
+}
 
 func runScreenshotCLI(args []string, stdout, stderr io.Writer) int {
 	fail := func(format string, values ...any) int {
@@ -47,7 +88,7 @@ func runScreenshotCLI(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if len(args) == 0 || (len(args) == 1 && (args[0] == "--help" || args[0] == "-h")) ||
-		(len(args) == 2 && args[0] == "capture" && (args[1] == "--help" || args[1] == "-h")) {
+		(len(args) == 2 && isScreenshotAction(args[0]) && (args[1] == "--help" || args[1] == "-h")) {
 		if _, err := io.WriteString(stdout, screenshotUsage); err != nil {
 			return fail("writing help: %v", err)
 		}
@@ -58,15 +99,71 @@ func runScreenshotCLI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "axctl screenshot: %v (see axctl screenshot --help)\n", err)
 		return 2
 	}
-	resp, err := rpcCall("Screenshot.Capture", params, true)
-	if err != nil {
-		if errors.Is(err, errRPCRead) {
-			return fail("reading response: invalid or incomplete daemon response")
+
+	call := func(method string, p map[string]any) (daemonResponse, int, bool) {
+		resp, err := rpcCall(method, p, true)
+		if err != nil {
+			if errors.Is(err, errRPCRead) {
+				return daemonResponse{}, fail("reading response: invalid or incomplete daemon response"), false
+			}
+			return daemonResponse{}, fail("%v", err), false
 		}
-		return fail("%v", err)
+		if resp.Error != "" {
+			return resp, fail("%s", resp.Error), false
+		}
+		return resp, 0, true
 	}
-	if resp.Error != "" {
-		return fail("%s", resp.Error)
+	printResult := func(resp daemonResponse) int {
+		encoder := json.NewEncoder(stdout)
+		encoder.SetIndent("", "  ")
+		if err := encoder.Encode(resp.Result); err != nil {
+			return fail("writing result: %v", err)
+		}
+		return 0
+	}
+
+	switch args[0] {
+	case "record":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		resp, code, ok := call("Screenshot.RecordStart", params)
+		if !ok {
+			return code
+		}
+		var started struct {
+			SessionID string `json:"sessionId"`
+			Path      string `json:"path"`
+		}
+		if err := json.Unmarshal(resp.Result, &started); err != nil || started.SessionID == "" {
+			return fail("invalid recording response")
+		}
+		if _, err := fmt.Fprintf(stderr, "Recording to %s (session %s); Ctrl+C to stop\n", started.Path, started.SessionID); err != nil {
+			return fail("writing recording status: %v", err)
+		}
+		<-ctx.Done()
+		stop()
+		resp, code, ok = call("Screenshot.RecordStop", map[string]any{"sessionId": started.SessionID})
+		if !ok {
+			return code
+		}
+		return printResult(resp)
+	case "stream-start":
+		resp, code, ok := call("Screenshot.StreamStart", params)
+		if !ok {
+			return code
+		}
+		return printResult(resp)
+	case "stream-stop":
+		resp, code, ok := call("Screenshot.StreamStop", params)
+		if !ok {
+			return code
+		}
+		return printResult(resp)
+	}
+
+	resp, code, ok := call("Screenshot.Capture", params)
+	if !ok {
+		return code
 	}
 	if params["output"] == "-" {
 		var result struct {
@@ -84,20 +181,44 @@ func runScreenshotCLI(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	encoder := json.NewEncoder(stdout)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(resp.Result); err != nil {
-		return fail("writing result: %v", err)
-	}
-	return 0
+	return printResult(resp)
+}
+
+type screenshotFlagOptions struct {
+	allowOutput       bool
+	allowClipboard    bool
+	allowFPS          bool
+	defaultFPS        bool
+	allowIntervalMs   bool
+	defaultIntervalMs bool
 }
 
 func parseScreenshotArgs(args []string) (map[string]any, error) {
-	if len(args) == 0 || args[0] != "capture" {
+	if len(args) == 0 {
 		return nil, fmt.Errorf("unknown action")
 	}
-	values := args[1:]
+	switch args[0] {
+	case "capture":
+		return parseScreenshotTargetArgs(args[1:], screenshotFlagOptions{allowOutput: true, allowClipboard: true})
+	case "record":
+		return parseScreenshotTargetArgs(args[1:], screenshotFlagOptions{allowOutput: true, allowFPS: true, defaultFPS: true})
+	case "stream-start":
+		return parseScreenshotTargetArgs(args[1:], screenshotFlagOptions{allowIntervalMs: true, defaultIntervalMs: true})
+	case "stream-stop":
+		return parseScreenshotStreamStopArgs(args[1:])
+	default:
+		return nil, fmt.Errorf("unknown action")
+	}
+}
+
+func parseScreenshotTargetArgs(values []string, opts screenshotFlagOptions) (map[string]any, error) {
 	params := make(map[string]any)
+	if opts.defaultFPS {
+		params["fps"] = 30
+	}
+	if opts.defaultIntervalMs {
+		params["intervalMs"] = 100
+	}
 	mode := ""
 	setMode := func(m string) error {
 		if mode != "" {
@@ -108,6 +229,8 @@ func parseScreenshotArgs(args []string) (map[string]any, error) {
 		return nil
 	}
 	seenOutput := false
+	seenFPS := false
+	seenIntervalMs := false
 
 	splitFlag := func(token string) (name, value string, hasValue bool) {
 		if idx := strings.Index(token, "="); idx >= 0 {
@@ -124,6 +247,25 @@ func parseScreenshotArgs(args []string) (map[string]any, error) {
 			return false, fmt.Errorf("%s requires a boolean value", name)
 		}
 		return v, nil
+	}
+	intFlagValue := func(flag string, values []string, value string, hasValue bool) (int, []string, error) {
+		if !hasValue {
+			if len(values) < 2 || values[1] == "" {
+				return 0, values, fmt.Errorf("%s requires a value", flag)
+			}
+			value = values[1]
+			values = values[2:]
+		} else {
+			if value == "" {
+				return 0, values, fmt.Errorf("%s requires a value", flag)
+			}
+			values = values[1:]
+		}
+		n, err := strconv.Atoi(value)
+		if err != nil {
+			return 0, values, fmt.Errorf("%s requires an integer value", flag)
+		}
+		return n, values, nil
 	}
 
 	for len(values) > 0 {
@@ -190,6 +332,9 @@ func parseScreenshotArgs(args []string) (map[string]any, error) {
 				}
 			}
 		case "--output":
+			if !opts.allowOutput {
+				return nil, fmt.Errorf("unknown flag %s", token)
+			}
 			if seenOutput {
 				return nil, fmt.Errorf("--output may only be specified once")
 			}
@@ -208,6 +353,9 @@ func parseScreenshotArgs(args []string) (map[string]any, error) {
 			}
 			params["output"] = value
 		case "--clipboard":
+			if !opts.allowClipboard {
+				return nil, fmt.Errorf("unknown flag %s", token)
+			}
 			v, err := parseBoolFlag(name, value, hasValue)
 			if err != nil {
 				return nil, err
@@ -225,6 +373,34 @@ func parseScreenshotArgs(args []string) (map[string]any, error) {
 			if v {
 				params["overlayCursor"] = true
 			}
+		case "--fps":
+			if !opts.allowFPS {
+				return nil, fmt.Errorf("unknown flag %s", token)
+			}
+			if seenFPS {
+				return nil, fmt.Errorf("--fps may only be specified once")
+			}
+			seenFPS = true
+			n, rest, err := intFlagValue("--fps", values, value, hasValue)
+			if err != nil {
+				return nil, err
+			}
+			values = rest
+			params["fps"] = n
+		case "--interval-ms":
+			if !opts.allowIntervalMs {
+				return nil, fmt.Errorf("unknown flag %s", token)
+			}
+			if seenIntervalMs {
+				return nil, fmt.Errorf("--interval-ms may only be specified once")
+			}
+			seenIntervalMs = true
+			n, rest, err := intFlagValue("--interval-ms", values, value, hasValue)
+			if err != nil {
+				return nil, err
+			}
+			values = rest
+			params["intervalMs"] = n
 		default:
 			if strings.HasPrefix(token, "-") {
 				return nil, fmt.Errorf("unknown flag %s", token)
@@ -236,6 +412,51 @@ func parseScreenshotArgs(args []string) (map[string]any, error) {
 		params["mode"] = "monitor"
 	}
 	return params, nil
+}
+
+func parseScreenshotStreamStopArgs(values []string) (map[string]any, error) {
+	sessionID := ""
+	seen := false
+	for len(values) > 0 {
+		token := values[0]
+		if strings.HasPrefix(token, "-") {
+			name, value, hasValue := token, "", false
+			if idx := strings.Index(token, "="); idx >= 0 {
+				name, value, hasValue = token[:idx], token[idx+1:], true
+			}
+			if name != "--session" {
+				return nil, fmt.Errorf("unknown flag %s", token)
+			}
+			if seen {
+				return nil, fmt.Errorf("--session may only be specified once")
+			}
+			if !hasValue {
+				if len(values) < 2 || values[1] == "" || strings.HasPrefix(values[1], "-") {
+					return nil, fmt.Errorf("--session requires a value")
+				}
+				value = values[1]
+				values = values[2:]
+			} else {
+				if value == "" {
+					return nil, fmt.Errorf("--session requires a value")
+				}
+				values = values[1:]
+			}
+			seen = true
+			sessionID = value
+			continue
+		}
+		if seen {
+			return nil, fmt.Errorf("unexpected argument %q", token)
+		}
+		seen = true
+		sessionID = token
+		values = values[1:]
+	}
+	if !seen || sessionID == "" {
+		return nil, fmt.Errorf("stream-stop requires a session ID (--session ID or positional ID)")
+	}
+	return map[string]any{"sessionId": sessionID}, nil
 }
 
 func parseScreenshotRegion(value string) (map[string]any, error) {
