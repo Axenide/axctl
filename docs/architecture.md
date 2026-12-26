@@ -34,8 +34,9 @@ Environment variables and socket discovery:
 
 `System.GetCompositor` returns `hyprland`, `niri`, `mango`, or `unknown`.
 If no compositor is found, the daemon can still provide independent services
-such as the application catalog, icon resolution, MPRIS media controls, and
-the network service. Methods that require a compositor will return an error.
+such as the application catalog, icon resolution, MPRIS media controls, the
+network service, the audio service, and the Bluetooth service. Methods that
+require a compositor will return an error.
 
 ## axctl socket and authorization
 
@@ -108,6 +109,18 @@ The data source depends on the operation:
   `pipewire-pulse` through one backend; WirePlumber has no D-Bus control
   API and is never driven directly. Audio events are standalone
   (`Event.Audio*`) and are not part of `State.Dump`.
+- Bluetooth adapter/device queries and controls use BlueZ over the system
+  D-Bus (`pkg/bluetooth`), the sole backend, detected passively
+  (`GetNameOwner` with `FlagNoAutoStart`; `bluetooth.service` is never
+  auto-started and no `bluetoothctl`/`systemctl`/`sudo` subprocess is run).
+  Each RPC reads a fresh snapshot from BlueZ, so there is no cached,
+  compositor-style state; the service keeps one persistent system-bus
+  connection that owns the registered `org.bluez.Agent1` pairing agent and
+  the blocking `Pair` calls (a `Pair` therefore occupies its calling
+  connection while prompt replies arrive on other connections). Bluetooth
+  events are standalone (`Event.Bluetooth*`), are not part of `State.Dump`,
+  and are not replayed; with no BlueZ on the system bus the service reports
+  `unavailable` and the daemon is unaffected.
 
 The cache is optimized for frequent queries. The server refreshes or patches it
 before broadcasting the corresponding event where possible; the attached state

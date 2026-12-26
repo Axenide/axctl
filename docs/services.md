@@ -382,10 +382,13 @@ enabled = false`. Network changes are emitted as independent-service events
 (`Event.NetworkDeviceChanged`, `Event.NetworkConnectionChanged`,
 `Event.NetworkWifiScanDone`, `Event.NetworkRadioChanged`); subscribe first
 and then query `Network.Devices`/`Network.WifiNetworks` for current state,
-as with media players. Not yet supported: ConnMan, direct ModemManager/BlueZ
+as with media players. Not yet supported: ConnMan, direct ModemManager
 control, managing OpenVPN/strongSwan daemons directly, and a built-in secret
 agent for new secured networks (NetworkManager new-network passwords passed
-in the request are supported).
+in the request are supported). Bluetooth radio and device control is not part
+of the network service: it is provided by the separate
+[Bluetooth](#bluetooth) service below, which is the single writer for BlueZ;
+the network service still does not drive BlueZ or ModemManager directly.
 
 ## Audio
 
@@ -438,6 +441,235 @@ Audio changes are emitted as independent-service events (`Event.AudioDeviceChang
 `Event.AudioStreamChanged`, `Event.AudioCardChanged`, `Event.AudioChanged`);
 subscribe first and then query `Audio.Devices`/`Audio.Streams`/`Audio.Cards`
 for current state, as with media players and network.
+
+## Bluetooth
+
+`Bluetooth.*` controls Bluetooth adapters and devices through BlueZ over the
+**system D-Bus**. BlueZ is the sole backend: axctl speaks the `org.bluez`
+interfaces (`Adapter1`, `Device1`, `Agent1`, and, implicitly through
+`Device1.Connect`, registered profiles) directly and never shells out to
+`bluetoothctl`, `systemctl`, or `sudo`. The service works without a
+compositor and with no compositor detected.
+
+### Requirements and availability
+
+- BlueZ (`bluetoothd`) must be installed and running on the system bus. The
+  kernel driver and firmware for the adapter are a distro requirement, as is
+  a running `bluetooth.service` (the unit name varies by distribution).
+- Detection is passive: axctl asks whether `org.bluez` has an owner with
+  `FlagNoAutoStart` and never auto-starts `bluetooth.service`. If BlueZ is
+  absent, or no system bus is reachable, the daemon prints a single startup
+  warning, `Bluetooth.Status` reports `state: "unavailable"` with a detail
+  string, and Bluetooth operations fail with a `bluetooth unavailable` error.
+  The daemon and every other service are unaffected.
+- If a machine genuinely has no BlueZ, that warning plus the unavailable
+  state is the expected outcome; axctl does not fake Bluetooth control and
+  does not fall back to another Bluetooth stack.
+- Disable the service with `AXCTL_BLUETOOTH=0` or `[bluetooth] enabled =
+  false`; the state is then `"disabled"`. There is no backend-selection key:
+  BlueZ is the only backend. See [Configuration](configuration.md#bluetooth).
+- Permissions follow BlueZ's system D-Bus policy. On a stock install, local
+  unprivileged users may power adapters and pair devices; hardened
+  distributions may deny those calls, which surface as a permission error.
+  axctl never escalates to `sudo`/`pkexec`.
+
+### Adapters and multi-adapter addressing
+
+Several adapters can be present at once (for example `hci0` and `hci1`), and
+each one is addressed explicitly:
+
+- `Bluetooth.Adapters` lists every adapter. An adapter has `id` (`hciN`),
+  `path`, `address`, `address_type`, `name`, `alias`, `class`, `powered`,
+  optional `power_state`, `discoverable`, `discoverable_timeout`, `pairable`,
+  `pairable_timeout`, `connectable`, `discovering`, `uuids`, and optional
+  `manufacturer`/`version`.
+- The `adapter` parameter accepts an `id` such as `hci1`, an object path
+  such as `/org/bluez/hci1`, or the adapter's MAC address. When omitted, the
+  sole adapter is used. When more than one adapter exists and none is named,
+  the call fails with an error listing the adapter ids: axctl never guesses
+  an adapter. `Bluetooth.Devices` is the exception in the CLI
+  (`axctl bluetooth devices` without `--adapter` merges all adapters); the
+  RPC still requires a resolvable adapter.
+- A device parameter accepts a bare MAC, a `<adapter>/<MAC>` id, or a
+  `/org/bluez/...` object path. The same MAC can exist on two adapters, so
+  pair/connect/remove with an explicit `adapter` (or the combined id) when
+  they collide. A device `id` is `"<adapter>/<MAC>"`, e.g.
+  `hci0/AA:BB:CC:DD:EE:FF`.
+
+### Discovery and scanning
+
+- `Bluetooth.DiscoveryStart` starts discovery on one adapter. axctl tracks
+  which adapters it started discovery on: starting again on the same adapter
+  returns an in-progress error (BlueZ error names such as
+  `org.bluez.Error.InProgress` are preserved in the error text), and
+  `Bluetooth.DiscoveryStop` stops only axctl-started discovery. Stopping an
+  adapter axctl did not start fails with an invalid-argument error.
+- Optionally, `DiscoveryStart` (and `Bluetooth.Scan`) accept a `filter`:
+  `transport` (`bredr`, `le`, or `auto`), `uuids`, `rssi`, `pathloss`,
+  `duplicate_data`, `discoverable`, and `pattern`.
+- `Bluetooth.Scan` is start, wait, stop, list in one call. `duration_ms`
+  defaults to 10000 and is clamped to at most 60000; it returns the devices
+  found during the scan.
+- `Bluetooth.DiscoveryFilters` reports the `DiscoveryStart` filter shape
+  supported by the adapter/backend.
+
+### Devices
+
+`Bluetooth.Devices` (per adapter) and `Bluetooth.DeviceGet` return devices
+with: `id`, `address`, `adapter`, `path`, `address_type`, `name`, `alias`,
+`icon`, `class`, `appearance`, `paired`, `bonded`, `connected`, `trusted`,
+`blocked`, `wake_allowed`, `legacy_pairing`, `services_resolved`,
+`connectable`, `uuids`, optional `rssi`, `tx_power`, and battery fields
+`battery_percentage`/`battery_source` when the device exposes battery
+information (for example through the Battery Service).
+
+- `Bluetooth.Connect`/`Disconnect` connect or disconnect all of a device's
+  services. `Bluetooth.ConnectProfile`/`DisconnectProfile` take an
+  additional `uuid` and connect or disconnect only that profile.
+- `Bluetooth.RemoveDevice` removes the device and its bonding entirely.
+  Prefer it over disconnect when the device should forget the pairing;
+  disconnect only drops the current connection and keeps the bond.
+- `Bluetooth.DeviceSet` sets any of `alias`, `trusted`, `blocked`, and
+  `wake_allowed` (at least one field is required). Trusting a device lets
+  BlueZ accept connections from it without a fresh pairing prompt;
+  blocking prevents it from connecting.
+- `Bluetooth.AdapterSet` sets any of `alias`, `powered`, `discoverable`,
+  `discoverable_timeout`, `pairable`, `pairable_timeout`, and `connectable`
+  on an adapter (pointer fields; at least one is required).
+
+### Pairing and the agent
+
+Pairing is interactive by design. axctl registers an `org.bluez.Agent1`
+agent on its own system-bus connection, whose capability is the
+`agent_capability` config value:
+
+| Capability | Can display | Can enter |
+|---|---|---|
+| `DisplayOnly` | PIN/passkey | — |
+| `DisplayYesNo` | PIN/passkey | — (yes/no confirmation) |
+| `KeyboardOnly` | — | PIN/passkey |
+| `NoInputNoOutput` | — | — |
+| `KeyboardDisplay` | PIN/passkey | PIN/passkey |
+
+`KeyboardDisplay` (the default) supports every pairing method below.
+`Bluetooth.Capabilities` reports `agent_capability`, `pairing_agent`, and
+whether the agent is currently registered.
+
+`Bluetooth.Pair` is **blocking** on the calling connection: it runs until
+pairing succeeds, times out (3 minutes, see below), or fails. While it runs,
+the agent receives prompts from BlueZ and each prompt that needs input is
+published as a standalone `Event.BluetoothPairingPrompt` (see
+[Events](events.md#independent-service-events)); prompts are not replayed,
+so a consumer that may have missed one re-queries
+`Bluetooth.PairingPending`.
+
+Which agent method BlueZ invokes depends on the pairing method the two
+devices negotiate:
+
+| Pairing method | Agent callback(s) | Reply |
+|---|---|---|
+| Just Works | `Authorize` (or automatic authorization) | No numeric input; `accept` if asked |
+| Numeric Comparison | `RequestConfirmation` (`confirm-passkey`) | `accept: true/false` |
+| Passkey Entry | `DisplayPasskey` (`passkey-display`, entered-digit count updated in place) then `RequestPasskey` (`passkey-request`) | `passkey` 0–999999 on the request |
+| Legacy PIN (pre-2.1 devices) | `RequestPinCode` (`pin-code-request`) / `DisplayPinCode` (`pin-code-display`) | `pincode` 1–16 alphanumeric characters on the request |
+
+Other prompt kinds are `authorize` and `authorize-service` (the latter
+carries a `uuid`); both are answered with `accept`.
+
+Replying: `Bluetooth.PairingReply` takes `{ "id", "accept"?, "pincode"?,
+"passkey"? }` and `Bluetooth.PairingCancel` takes `{ "id" }`. The reply
+field must match the prompt kind in the table above: answering a
+`passkey-request` with `accept`, or a `confirm-passkey` with a `passkey`,
+fails with an invalid-argument error, as does an unknown or expired prompt
+`id`. Display-only kinds (`pin-code-display`, `passkey-display`) take no
+reply; `passkey-display` prompts repeat on the same `id` as the user types
+on the remote device, updating the entered count.
+
+Programmatic flow:
+
+1. Subscribe first (`System.Subscribe` on a dedicated connection), then
+   query `Bluetooth.Adapters` and `Bluetooth.Devices` for current state.
+2. On a **separate** connection call `Bluetooth.Pair`. The call blocks; do
+   not send `PairingReply` on the same connection.
+3. Wait for `Event.BluetoothPairingPrompt` events. For each prompt that
+   needs input, collect the answer from the user and send
+   `PairingReply` with the prompt's `id`. If the event was missed, call
+   `Bluetooth.PairingPending` to list pending prompts and their kinds.
+4. The `Pair` call returns when pairing completes or fails. Re-query
+   `Bluetooth.Devices`/`Bluetooth.DeviceGet` for the trusted/paired state;
+   `Event.BluetoothPairingCanceled` and `Event.BluetoothDeviceChanged`
+   report failures and completions asynchronously.
+
+Prompts expire after 3 minutes; an unanswered prompt fails the pairing with
+a timeout/canceled outcome. Two distinct cancellations exist:
+
+- `Bluetooth.PairingCancel { "id" }` fails one pending prompt without
+  canceling the underlying `Device1.Pair` call by itself (BlueZ then
+  abandons that pairing step).
+- `Bluetooth.CancelPairing { "device" }` calls `Device1.CancelPairing` and
+  aborts the whole pairing attempt for the device.
+
+The `axctl bluetooth pair <ADDR>` CLI implements this flow itself: it
+subscribes, starts pairing, polls `Bluetooth.PairingPending`, and prompts
+on stdin for a PIN, passkey, or yes/no confirmation, replying
+automatically. Use it when there is no other UI present.
+
+axctl does not register itself as the BlueZ *default* agent. Prompts for
+pairings initiated through axctl arrive at axctl's agent; device-initiated
+incoming pairing requests may instead go to the system default agent (a
+desktop agent or `bluetoothctl agent` in another terminal) when one is
+registered. When no agent answers, BlueZ times the request out and the
+pairing fails with the BlueZ error preserved in the message text.
+
+### Power, discoverable, and pairable
+
+`Bluetooth.AdapterSet` (and the one-flag CLI shortcuts `power`,
+`discoverable`, and `pairable`) control an adapter's state:
+
+- `powered`: turns the radio on or off.
+- `discoverable` with `discoverable_timeout`: whether the adapter appears
+  in other devices' scans, and for how long (seconds; 0 means no timeout
+  in BlueZ semantics — check the adapter snapshot for the effective value).
+- `pairable` with `pairable_timeout`: whether the adapter accepts pairing
+  requests, and for how long.
+- `connectable`: whether the adapter accepts incoming connections.
+
+`powered` is not persistent across a `bluetoothd` restart or an adapter
+unplug: the adapter comes back unpowered unless something powers it again.
+rfkill can also block the radio (`power_state` reports `off-blocked` when
+the kernel blocks it); `pkg/network`'s rfkill radio view and the BlueZ
+`Powered` property describe the same hardware from two sides, and the
+Bluetooth service does not write rfkill — power the radio through
+`Bluetooth.AdapterSet` or the adapter stays blocked at the kernel level.
+
+### Events, errors, and limitations
+
+Bluetooth changes are emitted as independent-service events
+(`Event.BluetoothAdapterChanged`, `Event.BluetoothDeviceChanged`,
+`Event.BluetoothPairingPrompt`, `Event.BluetoothPairingCanceled`,
+`Event.BluetoothAgentChanged`, `Event.BluetoothServiceChanged`, and the
+fallback `Event.BluetoothChanged`). They carry standalone params
+(`{ "type", "action"?, "adapter"?, "device"?, "pairing"?…, "reason"?,
+"backend"? }`), are not part of `State.Dump`, and are not replayed:
+subscribe first, then query `Bluetooth.Adapters`/`Bluetooth.Devices` (and
+`Bluetooth.PairingPending` during pairing) to resync.
+
+Errors distinguish: unavailable (no BlueZ or no system bus, or no adapter
+at all), permission (D-Bus policy denied, e.g. `AccessDenied`/
+`NotAuthorized` — never retried through `sudo`), not-found (unknown
+adapter, device, or prompt id), invalid-argument (validation failures,
+ambiguous adapter, wrong reply field for a prompt), in-progress (discovery
+already running, including BlueZ `InProgress`), unsupported (the backend
+lacks the operation), and canceled (user rejected, timed out, or canceled
+the pairing). BlueZ error names are preserved in the message text.
+
+Out of scope, reported honestly instead of faked: GATT client/server
+read/write/notify and advertising (`GattManager1`/`RegisterApplication`),
+custom RFCOMM/L2CAP profiles (`ProfileManager1`), PAN/DUN (`Network1`),
+BlueZ audio endpoints (PipeWire/WirePlumber owns A2DP/HFP; audio device
+control stays in the `audio` service), and experimental ConnectDevice
+advertisement-based connection. Connecting a device or profile that BlueZ
+knows is supported; creating new GATT services or advertisements is not.
 
 ## Dark mode
 

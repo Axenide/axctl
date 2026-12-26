@@ -288,6 +288,95 @@ semantics, and unsupported cases are documented in
 [System services](services.md#audio). Run `axctl audio status` first to
 see whether a PulseAudio-compatible server is reachable.
 
+## Bluetooth
+
+```sh
+axctl bluetooth status
+axctl bluetooth capabilities
+axctl bluetooth adapters
+
+axctl bluetooth adapter-set --adapter hci1 --alias "Desk dongle" --powered \
+    --discoverable --discoverable-timeout 300 --pairable --pairable-timeout 300 \
+    --connectable
+axctl bluetooth power on [--adapter hci1]         # off to power down
+axctl bluetooth discoverable on|off [--adapter hci1]
+axctl bluetooth pairable on|off [--adapter hci1]
+
+axctl bluetooth scan [--adapter hci0] [--duration SEC] [--transport bredr|le|auto] [--uuid <uuid>]
+axctl bluetooth discovery-start [--adapter hci0] [--transport ...] [--uuid ...]
+axctl bluetooth discovery-stop [--adapter hci0]
+axctl bluetooth discovery-filters
+
+axctl bluetooth devices [--adapter hci0]          # merges all adapters when omitted
+axctl bluetooth device <ADDR>                      # MAC, hci0/<MAC>, or object path
+axctl bluetooth pair <ADDR>                        # interactive; see below
+axctl bluetooth cancel-pairing <ADDR>
+axctl bluetooth connect <ADDR>
+axctl bluetooth disconnect <ADDR>
+axctl bluetooth connect-profile <ADDR> <uuid>
+axctl bluetooth disconnect-profile <ADDR> <uuid>
+axctl bluetooth remove <ADDR>                      # alias: unpair
+axctl bluetooth trust <ADDR> on|off
+axctl bluetooth block <ADDR> on|off
+axctl bluetooth alias <ADDR> <name>
+
+axctl bluetooth pairing-pending
+axctl bluetooth pairing-reply <id> [--pin <code>|--passkey <number>|--accept|--reject]
+axctl bluetooth pairing-cancel <id>
+```
+
+Run `axctl bluetooth status` first: with no BlueZ on the system bus it
+reports `state: "unavailable"` (the daemon still runs and every other
+service is unaffected), and with `AXCTL_BLUETOOTH=0` or
+`[bluetooth] enabled = false` it reports `"disabled"`. `status` and
+`capabilities` also report the registered pairing agent and its capability.
+
+Adapters are addressed by `hciN` id, object path, or adapter MAC
+(`--adapter`). When an adapter is omitted, the sole adapter is used; with
+several adapters present the command fails and lists the adapter ids —
+pass `--adapter` explicitly, never guess. Devices accept a bare MAC
+(`AA:BB:CC:DD:EE:FF`), the combined `<adapter>/<MAC>` id returned by
+`devices`, or a `/org/bluez/...` path; the same MAC on two adapters needs
+an explicit `--adapter` or the combined form. `devices` without
+`--adapter` is the one exception: it merges the devices of every adapter.
+
+Typical flow:
+
+```sh
+axctl bluetooth status
+axctl bluetooth adapters
+axctl bluetooth power on
+axctl bluetooth scan --duration 10
+axctl bluetooth pair AA:BB:CC:DD:EE:FF
+axctl bluetooth connect AA:BB:CC:DD:EE:FF
+axctl bluetooth trust AA:BB:CC:DD:EE:FF on
+```
+
+`pair` is interactive: it subscribes to pairing prompts, polls
+`Bluetooth.PairingPending`, and asks on the terminal when the remote device
+needs input — a PIN to type, a passkey to type, or a yes/no confirmation:
+
+```text
+$ axctl bluetooth pair AA:BB:CC:DD:EE:FF
+Enter PIN for AA:BB:CC:DD:EE:FF (Keyboard): 4821
+Paired AA:BB:CC:DD:EE:FF
+```
+
+Numeric-comparison and numeric-entry devices show their passkey instead;
+display-only prompts (a PIN or passkey shown by axctl/the remote device)
+need no reply. Prompts expire after 3 minutes. `pairing-pending`,
+`pairing-reply`, and `pairing-cancel` operate on a pending prompt from
+another terminal or script; the reply flag must match the prompt kind
+(`--pin` for `pin-code-request`, `--passkey` for `passkey-request`,
+`--accept`/`--reject` for confirmations and authorizations).
+
+Backend requirements (system-bus BlueZ, no auto-start of
+`bluetooth.service`), adapter addressing, discovery tracking, the pairing
+agent capabilities, errors, and unsupported cases are documented in
+[System services](services.md#bluetooth). `connect` connects all of a
+device's services; `remove` (alias `unpair`) drops the bonding entirely,
+while `disconnect` only ends the current connection.
+
 ## Media players
 
 ```sh

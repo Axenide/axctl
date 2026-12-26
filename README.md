@@ -21,6 +21,11 @@ Hyprland, Niri, and Mango via a JSON-RPC API over a Unix socket.
   sources, per-application streams, cards/profiles/ports, volume, mute,
   and default devices — through axctl's own native PulseAudio-protocol
   client (PulseAudio and PipeWire's `pipewire-pulse`)
+- Provides a Bluetooth interface (`axctl bluetooth ...`): adapters
+  (multiple simultaneously), discovery/scanning, PIN/passkey pairing via
+  axctl's own agent, connect/profiles, trust/block, and device battery —
+  through BlueZ over the system D-Bus, with no `bluetoothctl` dependency
+  (reports `unavailable` honestly when BlueZ is absent)
 - Watches a TOML config file and applies changes live when possible
 
 ## Supported compositors

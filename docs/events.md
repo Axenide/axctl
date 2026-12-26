@@ -126,6 +126,13 @@ These methods are emitted without a `state` snapshot:
 | `Event.AudioStreamChanged` | `{ "type": ..., "facility": "sink-input"\|"source-output", "index"?: uint, ... }`; query `Audio.Streams` again. |
 | `Event.AudioCardChanged` | `{ "type": ..., "facility": "card", "index"?: uint, ... }`; query `Audio.Cards` again. |
 | `Event.AudioChanged` | `{ "type": ..., "facility"?: string (for example "client"), ... }`; query `Audio.Status`/`Audio.Devices` again. |
+| `Event.BluetoothAdapterChanged` | `{ "type": ..., "action"?, "adapter"?: string, "backend"?: string }`; query `Bluetooth.Adapters` again. |
+| `Event.BluetoothDeviceChanged` | `{ "type": ..., "action"?, "adapter"?: string, "device"?: string, "backend"?: string }`; query `Bluetooth.Devices` or `Bluetooth.DeviceGet` again. |
+| `Event.BluetoothPairingPrompt` | `{ "type": ..., "adapter"?, "device"?, "pairing": { "id", "kind", ... } }`; answer with `Bluetooth.PairingReply` on a separate connection, or re-query `Bluetooth.PairingPending` if missed. Kinds: `pin-code-request`, `pin-code-display`, `passkey-request`, `passkey-display`, `confirm-passkey`, `authorize`, `authorize-service`. |
+| `Event.BluetoothPairingCanceled` | `{ "type": ..., "adapter"?, "device"?, "reason"?, ... }`; the pairing attempt failed or was canceled; re-query `Bluetooth.PairingPending` and `Bluetooth.Devices`. |
+| `Event.BluetoothAgentChanged` | `{ "type": ..., "action"?, "backend"?: string }`; query `Bluetooth.Status` or `Bluetooth.Capabilities` for the agent registration/capability. |
+| `Event.BluetoothServiceChanged` | `{ "type": ..., "action"?, "device"?: string, "reason"?, ... }`; query `Bluetooth.Devices` or `Bluetooth.DeviceGet` again. |
+| `Event.BluetoothChanged` | Fallback Bluetooth change event with `{ "type", "action"?, "adapter"?, "device"?, "pairing"?, "reason"?, "backend"? }`; re-query `Bluetooth.Adapters`, `Bluetooth.Devices`, and (during pairing) `Bluetooth.PairingPending`. |
 
 The notification object includes fields such as `id`, `appName`, `summary`,
 `body`, `actions`, `urgency`, `time`, `timeout`, and `popup`; some fields are
@@ -147,6 +154,15 @@ re-query after each network event.
 Audio events likewise carry no state snapshot and are not replayed.
 Subscribe first, then query `Audio.Devices`, `Audio.Streams`, or
 `Audio.Cards` for current state, and re-query after each audio event.
+
+Bluetooth events likewise carry no state snapshot, are not part of
+`State.Dump`, and are not replayed. Subscribe first, then query
+`Bluetooth.Adapters` and `Bluetooth.Devices` for current state, and
+re-query after each Bluetooth event. Pairing prompts are delivered only
+as `Event.BluetoothPairingPrompt`; after a pairing or service event (and
+whenever a prompt may have been missed), re-query
+`Bluetooth.PairingPending` together with `Bluetooth.Adapters` and
+`Bluetooth.Devices` to resync.
 
 `State.Dump` does not contain players and the subscription does not replay
 prior media events. To initialize or resync:

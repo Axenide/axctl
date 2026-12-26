@@ -43,6 +43,8 @@ axctl network status
 axctl network devices
 axctl audio status
 axctl audio devices
+axctl bluetooth status
+axctl bluetooth adapters
 ```
 
 Treat window and workspace IDs as opaque strings, even if they look numeric.
@@ -74,6 +76,21 @@ covers PulseAudio and PipeWire's `pipewire-pulse`; subscribe before
 querying initial state, as with media/network. See `axctl docs services`
 ("Audio") for volume semantics, monitor sources, card profiles, and the
 `pipewire-pulse` suspend limitation.
+
+For Bluetooth, start with `axctl bluetooth status` and
+`axctl bluetooth adapters` (then `devices`/`scan` once an adapter is
+chosen). BlueZ over the system D-Bus is the sole backend and is detected
+passively — no BlueZ means status `unavailable`, which is not a daemon
+failure. Address adapters/devices explicitly: with more than one adapter,
+never guess, and pass the `hciN`/`<adapter>/<MAC>` the listing returned.
+Pair interactively with `axctl bluetooth pair <ADDR>` (it subscribes,
+polls `PairingPending`, and prompts on stdin); programmatically, subscribe
+first, call `Pair` on a separate connection (it blocks), answer
+`Event.BluetoothPairingPrompt` via `Bluetooth.PairingReply`, and re-query
+`PairingPending`/`Adapters`/`Devices` to resync (prompts are not replayed,
+expire after 3 minutes). See `axctl docs services` ("Bluetooth") for agent
+capabilities, PIN/passkey prompt kinds, and out-of-scope limits (GATT
+server/advertising, custom profiles).
 
 For the clipboard, start with `axctl clipboard status`. `copy` reads stdin,
 `paste` writes raw bytes, and `history` only lists metadata. Read

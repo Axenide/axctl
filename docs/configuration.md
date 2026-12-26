@@ -337,3 +337,38 @@ backend = "auto"          # auto | pulse
 The environment variable `AXCTL_AUDIO_BACKEND` provides the same
 preference without editing the file; `AXCTL_AUDIO=0` disables the
 service. See [Audio](services.md#audio) for semantics and limits.
+
+## Bluetooth
+
+The Bluetooth service is enabled by default, works without a compositor,
+and talks to BlueZ over the system D-Bus (the sole backend; there is no
+backend-selection key). These settings are read at daemon startup (like
+`[network]`/`[audio]`); the config watcher does not reapply them, so
+restart the daemon after changing them.
+
+```toml
+[bluetooth]
+enabled = true                       # false disables the service entirely
+agent_capability = "KeyboardDisplay" # DisplayOnly | DisplayYesNo | KeyboardOnly | NoInputNoOutput | KeyboardDisplay
+```
+
+| Key | Values | Default |
+|---|---|---|
+| `enabled` | `true` \| `false` | `true` |
+| `agent_capability` | `DisplayOnly`, `DisplayYesNo`, `KeyboardOnly`, `NoInputNoOutput`, `KeyboardDisplay` | `KeyboardDisplay` |
+
+`agent_capability` is the capability axctl registers its `org.bluez.Agent1`
+pairing agent with: what it can display (PIN/passkey) and what it can enter
+from the user. `KeyboardDisplay` supports every pairing method (PIN entry
+and display, passkey entry and display, numeric-comparison confirmation);
+narrower values restrict which confirmations BlueZ will route to axctl
+(see [Bluetooth](services.md#bluetooth) for the per-capability table and
+the prompt kinds).
+
+`AXCTL_BLUETOOTH=0` disables the service without editing the file
+(`Bluetooth.Status` then reports `"disabled"`). With BlueZ absent or no
+system bus reachable, the service reports `"unavailable"` and one startup
+warning is printed; the daemon and other services are unaffected, and
+axctl never auto-starts `bluetooth.service`. See
+[Bluetooth](services.md#bluetooth) for requirements, permissions, and
+limitations.

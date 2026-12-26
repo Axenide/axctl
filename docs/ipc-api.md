@@ -298,6 +298,113 @@ Notes:
   query `Audio.Devices`/`Audio.Streams`/`Audio.Cards` to resync (see
   [Events](events.md)).
 
+## Bluetooth
+
+`Bluetooth.*` works without a compositor, including when no compositor was
+detected (zero bundle). The sole backend is BlueZ over the system D-Bus,
+detected passively (`GetNameOwner` with `FlagNoAutoStart`); axctl never
+auto-starts `bluetooth.service` and never runs `bluetoothctl`/`systemctl`/
+`sudo`. With no BlueZ or no system bus, `Bluetooth.Status` reports
+`state: "unavailable"` and operations fail with a `bluetooth unavailable`
+error instead of faked success; `AXCTL_BLUETOOTH=0` or `[bluetooth]
+enabled = false` reports `"disabled"`. Bluetooth events are standalone —
+they are not part of `State.Dump` and are not replayed (see
+[Events](events.md#independent-service-events)). See
+[System services](services.md#bluetooth) for requirements, adapter
+addressing, the pairing agent, permissions, and limitations.
+
+An adapter is addressed by `hciN` id, object path (`/org/bluez/hci1`), or
+adapter MAC. Omitting `adapter` uses the sole adapter; with several
+adapters it fails and lists the adapter ids (never guessed). A device is
+addressed by bare MAC, `<adapter>/<MAC>` id, or `/org/bluez/...` path; the
+same MAC on two adapters needs an explicit `adapter` or the combined id.
+
+| Method | Parameters | Result/semantics |
+|---|---|---|
+| `Bluetooth.Status` | `{}` | `{ "state": "available"\|"unavailable"\|"disabled", "disabled": bool, "detail"?: string, "backend": "bluez", "agent_registered": bool, "agent_capability"?: string, "adapters": Adapter[], "backends": BackendStatus[] }`. `BackendStatus` is `{ "name", "available", "detail"? }` with the single backend name `bluez`. |
+| `Bluetooth.Capabilities` | `{}` | `{ "backend": "bluez", "backends": BackendStatus[], "agent_capability"?: string, "multi_adapter", "discovery", "pairing_agent", "connect", "profiles", "battery" }` — booleans report what the detected backend really supports. |
+| `Bluetooth.Adapters` | `{}` | `Adapter[]` (see below). |
+| `Bluetooth.AdapterSet` | `{ "adapter"?, "alias"?, "powered"?, "discoverable"?, "discoverable_timeout"?, "pairable"?, "pairable_timeout"?, "connectable"? }` | Sets the given pointer fields on one adapter; at least one field is required. Returns the updated `Adapter`. |
+| `Bluetooth.DiscoveryFilters` | `{ "adapter"? }` | Reports the discovery filter shape (`transport` `bredr`\|`le`\|`auto`, `uuids`, `rssi`, `pathloss`, `duplicate_data`, `discoverable`, `pattern`) supported for the adapter. |
+| `Bluetooth.DiscoveryStart` | `{ "adapter"?, "filter"? }` | Starts discovery on one adapter; axctl tracks adapters it started. A second start on the same adapter fails as in-progress (BlueZ error names preserved). Returns the updated `Adapter`. |
+| `Bluetooth.DiscoveryStop` | `{ "adapter"? }` | Stops axctl-started discovery only. Stopping an adapter axctl did not start fails with an invalid-argument error. |
+| `Bluetooth.Scan` | `{ "adapter"?, "duration_ms"?, "filter"? }` | Start + wait + stop + list. `duration_ms` defaults to 10000 and is clamped to at most 60000. Returns `Device[]` found during the scan. |
+| `Bluetooth.Devices` | `{ "adapter"? }` | `Device[]` for one adapter (resolvable as above). Use `Bluetooth.Adapters` first when several adapters exist. |
+| `Bluetooth.DeviceGet` | `{ "adapter"?, "device": string }` | One `Device` by MAC, `<adapter>/<MAC>` id, or object path. |
+| `Bluetooth.Pair` | `{ "adapter"?, "device": string }` | Blocking on the calling connection until pairing completes, times out (3 minutes), or fails. Prompts arrive as `Event.BluetoothPairingPrompt`; reply from a separate connection (see below). Returns the paired `Device`. |
+| `Bluetooth.CancelPairing` | `{ "adapter"?, "device": string }` | Calls `Device1.CancelPairing` and aborts the pairing attempt for the device. |
+| `Bluetooth.Connect` | `{ "adapter"?, "device": string }` | Connects all of the device's services. Returns the updated `Device`. |
+| `Bluetooth.Disconnect` | `{ "adapter"?, "device": string }` | Disconnects the device; the bonding is kept. |
+| `Bluetooth.ConnectProfile` | `{ "adapter"?, "device": string, "uuid": string }` | Connects only the given profile/UUID. |
+| `Bluetooth.DisconnectProfile` | `{ "adapter"?, "device": string, "uuid": string }` | Disconnects only the given profile/UUID. |
+| `Bluetooth.RemoveDevice` | `{ "adapter"?, "device": string }` | Removes the device and its bonding entirely. |
+| `Bluetooth.DeviceSet` | `{ "adapter"?, "device": string, "alias"?, "trusted"?, "blocked"?, "wake_allowed"? }` | Sets the given fields on a device; at least one field is required. Returns the updated `Device`. |
+| `Bluetooth.PairingPending` | `{}` | Pending pairing prompts (resync source after missed prompt events). Each entry has at least `{ "id", "kind", "device"? }` plus kind fields (see below). |
+| `Bluetooth.PairingReply` | `{ "id": string, "accept"?: bool, "pincode"?: string, "passkey"?: uint }` | Answers one pending prompt; the field must match the prompt kind. |
+| `Bluetooth.PairingCancel` | `{ "id": string }` | Fails one pending prompt without itself canceling `Device1.Pair`. An unknown/expired `id` fails as not-found. |
+
+`Adapter` is `{ "id" (hciN), "path", "address", "address_type", "name",
+"alias", "class", "powered", "power_state"?, "discoverable",
+"discoverable_timeout", "pairable", "pairable_timeout", "connectable",
+"discovering", "uuids", "manufacturer"?, "version"? }`.
+
+`Device` is `{ "id" ("<adapter>/<MAC>"), "address", "adapter", "path",
+"address_type", "name", "alias", "icon", "class", "appearance", "paired",
+"bonded", "connected", "trusted", "blocked", "wake_allowed",
+"legacy_pairing", "services_resolved", "connectable", "uuids", "rssi"?,
+"tx_power"?, "battery_percentage"?, "battery_source" }`. Battery fields are
+present only when the device exposes battery information.
+
+Pairing prompts (`Bluetooth.PairingPending` entries and
+`Event.BluetoothPairingPrompt` params `pairing` object) carry `{ "id",
+"kind", "adapter"?, "device"?, "address"?, "uuid"?, "passkey"?, "entered"?,
+"digits"? }` as applicable; `id` is stable for a prompt's lifetime, and
+`passkey-display` repeats on the same `id` with an updated entered-digit
+count. Kinds and replies:
+
+| Kind | Meaning | `PairingReply` field |
+|---|---|---|
+| `pin-code-request` | Legacy pairing asks the user to type a PIN on this side. | `pincode` (1–16 alphanumeric) |
+| `pin-code-display` | Show this PIN on the remote device. | none (display-only) |
+| `passkey-request` | Passkey Entry: type the passkey shown remotely. | `passkey` (0–999999) |
+| `passkey-display` | Typed-digit progress on the remote device (`entered`/`digits`). | none (display-only) |
+| `confirm-passkey` | Numeric Comparison: the passkeys match. | `accept` |
+| `authorize` | Incoming service authorization (consent). | `accept` |
+| `authorize-service` | Authorize one service (`uuid` present). | `accept` |
+
+A reply whose field does not match the kind (for example `accept` on a
+`passkey-request`), a missing required field, or an unknown/expired `id`
+(including prompts older than 3 minutes) fails with an invalid-argument or
+not-found error and leaves the prompt pending until it expires or is
+canceled. axctl registers its agent with the configured capability
+(`DisplayOnly`, `DisplayYesNo`, `KeyboardOnly`, `NoInputNoOutput`, or
+`KeyboardDisplay`; default `KeyboardDisplay`) and is not the system default
+agent: device-initiated incoming pairing may go to another registered
+default agent instead.
+
+Notes:
+
+- Errors distinguish unavailable (`bluetooth unavailable`: no BlueZ, no
+  system bus, or no adapter), permission (D-Bus policy `AccessDenied`/
+  `NotAuthorized`; never escalated with `sudo`), not-found (unknown
+  adapter/device/prompt id), invalid-argument (validation, ambiguous
+  adapter, wrong reply field), in-progress (discovery already started;
+  BlueZ `org.bluez.Error.InProgress` text is preserved), unsupported
+  (backend lacks the operation), and canceled (user rejection, prompt
+  timeout, or cancel; BlueZ error names are preserved in the message text).
+- Changes arrive as `Event.BluetoothAdapterChanged`,
+  `Event.BluetoothDeviceChanged`, `Event.BluetoothPairingPrompt`,
+  `Event.BluetoothPairingCanceled`, `Event.BluetoothAgentChanged`,
+  `Event.BluetoothServiceChanged`, or the fallback `Event.BluetoothChanged`
+  with `{ "type", "action"?, "adapter"?, "device"?, "pairing"?…, "reason"?,
+  "backend"? }` params and no state snapshot. Subscribe first, then query
+  `Bluetooth.Adapters`/`Bluetooth.Devices` to resync, and
+  `Bluetooth.PairingPending` while pairing (see [Events](events.md)).
+- GATT client/server read/write/notify, advertising, custom RFCOMM/L2CAP
+  profiles, PAN/DUN, BlueZ audio endpoints, and experimental
+  advertisement-based connection are out of scope and reported as
+  unsupported, not faked.
+
 ## Media players
 
 `Media.List` takes `{}` and returns an array of session-bus MPRIS player names
@@ -412,7 +519,7 @@ error even though the removed entries no longer appear in the list.
 | `Icon.Resolve` | `{ "name": string, "size"?: int, "scale"?: int }` | `{ "path": string }`; empty if not found. |
 | `Icon.ResolveMany` | `{ "names": string[], "size"?: int, "scale"?: int }` | Map of icon names to paths (missing icons map to an empty string). |
 | `Icon.Theme` | `{}` | `{ "name": string }`, the theme detected when the resolver was created. |
-| `Service.Status` | `{}` | `{ "apiVersion": 1, "compositor": string, "applications": bool, "icons": bool, "media": bool, "notifications": bool, "tray": bool }`; `applications`/`icons`/`media` report initialization, while `notifications`/`tray` are true only when available. |
+| `Service.Status` | `{}` | `{ "apiVersion": 1, "compositor": string, "applications": bool, "icons": bool, "media": bool, "notifications": bool, "tray": bool, "network": bool, "audio": bool, "bluetooth": bool }`; `applications`/`icons`/`media` report initialization, while `notifications`/`tray` are true only when available and `network`/`audio`/`bluetooth` are true when the service exists and is not disabled (`AXCTL_NETWORK=0`/`[network] enabled = false`, `AXCTL_AUDIO=0`/`[audio] enabled = false`, `AXCTL_BLUETOOTH=0`/`[bluetooth] enabled = false` respectively). A true `bluetooth` flag does not by itself mean BlueZ is reachable; check `Bluetooth.Status` for availability. |
 
 `Entry` has this JSON shape; optional fields are omitted when empty, and false
 boolean fields are omitted:
