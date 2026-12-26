@@ -37,6 +37,7 @@ var leafServices = map[string]bool{
 	"axctl/pkg/mpris":         true,
 	"axctl/pkg/network":       true,
 	"axctl/pkg/notifications": true,
+	"axctl/pkg/screenshot":    true,
 	"axctl/pkg/transport":     true,
 	"axctl/pkg/tray":          true,
 }
