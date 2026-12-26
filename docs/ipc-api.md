@@ -514,9 +514,9 @@ needs the bundle to resolve window geometry and fails honestly without one.
 | Method | Parameters | Result |
 | --- | --- | --- |
 | `Screenshot.Capture` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "output"?: string, "overlayCursor"?: bool, "clipboard"?: bool }` | `{ "width": int, "height": int, "format": "png", "monitor": string, "outputs": string[], "path"?: string, "data"?: string, "windowId"?: string, "windowCapture"?: "surface"\|"crop", "clipboard"?: bool }`. |
-| `Screenshot.RecordStart` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "output"?: string, "overlayCursor"?: bool, "fps"?: int, "encoder"?: "auto"\|"gpu"\|"cpu", "codec"?: "h264"\|"hevc"\|"av1"\|"vp9" }` | `{ "sessionId": string, "path": string, "width": int, "height": int, "fps": int, "format": string, "codec": string, "encoder": string }`. |
+| `Screenshot.RecordStart` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "output"?: string, "overlayCursor"?: bool, "fps"?: int, "encoder"?: "auto"\|"gpu"\|"cpu", "codec"?: "h264"\|"hevc"\|"av1"\|"vp9", "source"?: "native"\|"portal" }` | `{ "sessionId": string, "path": string, "width": int, "height": int, "fps": int, "format": string, "codec": string, "encoder": string, "source": string }`. |
 | `Screenshot.RecordStop` | `{ "sessionId": string }` | `{ "sessionId": string, "path": string, "width": int, "height": int, "frames": int, "bytes": int, "format": string, "encoder": string }`. |
-| `Screenshot.StreamStart` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "overlayCursor"?: bool, "intervalMs"?: int }` | `{ "sessionId": string }`. |
+| `Screenshot.StreamStart` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "overlayCursor"?: bool, "intervalMs"?: int, "source"?: "native"\|"portal" }` | `{ "sessionId": string, "source": string, "width"?: int, "height"?: int }` (`width`/`height` only for portal). |
 | `Screenshot.StreamStop` | `{ "sessionId": string }` | `{ "sessionId": string }`. |
 
 `mode` defaults to `"monitor"`. In monitor mode, `monitor` is `""` or
@@ -572,7 +572,7 @@ dot), the `codec`, and the selected `encoder` name.
 
 `Screenshot.RecordStop` stops the recording session, finalizes the file
 with ffmpeg, and returns its `path`, dimensions, `frames` written, `bytes`
-on disk, `format`, and `encoder`. If finalization failed (for example a
+on disk, `format`, `encoder`, and `source`. If finalization failed (for example a
 frame-size
 mismatch stopped the session, or ffmpeg reported an error), the call
 returns that error after cleanup instead of a result. An unknown session
@@ -581,10 +581,22 @@ ID — including an ID belonging to a stream — fails with a not-found error.
 `Screenshot.StreamStart` starts a persistent streaming session.
 `intervalMs` defaults to 100 and must be between 0 and 5000; frames are
 delivered at most once per interval in addition to the compositor's
-damage-driven delivery. The result carries only the `sessionId`.
+damage-driven delivery. The result carries the `sessionId` and `source`
+(plus `width`/`height` for portal sessions).
 `Screenshot.StreamStop` stops the session and echoes its `sessionId`; an
 unknown session ID — including an ID belonging to a recording — fails with
 a not-found error.
+
+`source` defaults to `"native"` (direct Wayland capture as above). With
+`"portal"` (RecordStart/StreamStart, monitor and window modes only), frames
+come from an xdg-desktop-portal ScreenCast session via PipeWire, consumed
+through a `gst-launch-1.0 pipewiresrc` subprocess (`gst-launch-1.0` absence
+fails honestly). A portal selection dialog may appear on first use; a
+restore token is stored under `$XDG_DATA_HOME/axctl/` and reused when the
+backend supports it, after which no dialog appears. In window mode the
+dialog selection is authoritative — the requested `windowId` is not
+preselected. Portal dimensions come from the stream size reported at
+start; a later size change ends the session with an error.
 
 Stream frames arrive as `Event.ScreenshotFrame` standalone notifications
 (no state snapshot) with params `{ "sessionId": string, "windowId": string,

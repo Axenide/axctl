@@ -266,9 +266,10 @@ rejected), and the requested codec/encoder preference is validated at the
 same time: `codec` is `h264` (default), `hevc`, `av1`, or `vp9`, and
 `encoder` is `auto` (default), `gpu`, or `cpu`. The codec/container matrix
 is: `h264` and `av1` in every supported container, `hevc` only in
-mp4/mov/mkv (never webm), and `vp9` only in webm/mkv. The requested target
-is still captured once first to validate it (including the hidden-window
-error below) and to learn its pixel dimensions, then the daemon probes
+mp4/mov/mkv (never webm), and `vp9` only in webm/mkv. With the native
+source, the requested target is still captured once first to validate it
+(including the hidden-window error below) and to learn its pixel
+dimensions, then the daemon probes
 `ffmpeg -hide_banner -encoders` once and selects an encoder from what
 ffmpeg actually offers, additionally probe-encoding one frame with each
 GPU candidate (listed-but-broken encoders, e.g. a missing `libcuda`, are
@@ -285,6 +286,18 @@ filter. A frame whose dimensions differ from the validated size, or a
 failed write to ffmpeg, stops the session with an error, which the stop
 call then reports. Daemon exit stops sessions and closes ffmpeg's stdin,
 so ffmpeg finalizes the container on shutdown.
+
+With `source: "portal"` (record and stream; monitor and window modes
+only), frames instead come from an xdg-desktop-portal ScreenCast session
+consumed through a `gst-launch-1.0 pipewiresrc` subprocess (`gst-launch-1.0`
+absence fails honestly) converted to raw RGBA at the stream's size, so
+delivery follows the portal backend (typically dmabuf over PipeWire,
+converted by GStreamer). The portal selection dialog may appear on first
+use; a restore token is kept at
+`$XDG_DATA_HOME/axctl/portal-screencast-token` (0600) and reused when the
+backend supports it. In window mode the dialog selection is authoritative
+(the requested `windowId` is not preselected), and a stream size change
+ends the session with an error.
 
 Streaming broadcasts each frame as `Event.ScreenshotFrame` carrying a JPEG
 thumbnail downscaled to fit 480px on its longest side (see

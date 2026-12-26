@@ -496,7 +496,13 @@ axctl screenshot record --encoder=cpu --codec=hevc --output ~/clip.mp4
 `record` accepts the same mutually exclusive target flags as `capture`
 (`--monitor`, `--window`, `--region`, `--all`; default focused monitor) plus
 `--cursor`, `--output PATH`, `--fps N` (default 30), `--encoder auto|gpu|cpu`
-(default `auto`), and `--codec h264|hevc|av1|vp9` (default `h264`). It prints
+(default `auto`), `--codec h264|hevc|av1|vp9` (default `h264`), and
+`--source native|portal` (default `native`). With `--source portal`, frames
+come from an xdg-desktop-portal ScreenCast session via PipeWire
+(`gst-launch-1.0` required): a selection dialog may appear on first use
+(later runs reuse the stored restore token where the backend supports it),
+only `--monitor`/`--window` are supported, and in window mode the dialog
+selection is authoritative. It prints
 a message to stderr naming the output path and session, then waits: Ctrl+C
 (SIGINT) or SIGTERM stops the recording, the daemon finalizes the file, and
 the result is printed as JSON to stdout. `ffmpeg` is required; when it is not
@@ -520,8 +526,9 @@ axctl screenshot stream-stop stream-1
 axctl screenshot stream-stop --session stream-1
 ```
 
-`stream-start` accepts the same target flags as `capture` plus `--cursor` and
-`--interval-ms N` (default 100; 0 to 5000). It starts a persistent session
+`stream-start` accepts the same target flags as `capture` plus `--cursor`,
+`--interval-ms N` (default 100; 0 to 5000), and `--source native|portal`
+(default `native`, portal semantics as for `record`). It starts a persistent session
 and prints `{ "sessionId": ... }` as JSON. Preview frames arrive as
 `Event.ScreenshotFrame` notifications on an `axctl subscribe` connection (see
 [Notifications and events](#notifications-and-events)); subscribe first, then
