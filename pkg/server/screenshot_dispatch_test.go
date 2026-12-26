@@ -109,6 +109,26 @@ func TestScreenshotMonitorResolution(t *testing.T) {
 	}
 }
 
+func TestScreenshotWindowHidden(t *testing.T) {
+	cases := []struct {
+		name   string
+		window ipc.Window
+		active string
+		want   bool
+	}{
+		{"other workspace", ipc.Window{WorkspaceID: "2"}, "1", true},
+		{"active workspace", ipc.Window{WorkspaceID: "1"}, "1", false},
+		{"unknown active workspace", ipc.Window{WorkspaceID: "2"}, "", false},
+		{"unknown window workspace", ipc.Window{}, "1", false},
+		{"hidden flag", ipc.Window{WorkspaceID: "1", IsHidden: true}, "1", true},
+	}
+	for _, c := range cases {
+		if got := screenshotWindowHidden(c.window, c.active); got != c.want {
+			t.Errorf("%s: hidden = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 func TestScreenshotWindowResolution(t *testing.T) {
 	wm := &screenshotWindowManager{
 		active: "w1",
@@ -118,17 +138,17 @@ func TestScreenshotWindowResolution(t *testing.T) {
 		},
 	}
 	srv := &Server{screenshot: screenshot.NewService(), bundle: ipc.Bundle{Windows: wm}}
-	id, monitorID, title, appID, rect, err := srv.resolveScreenshotWindow("")
+	id, monitorID, title, appID, rect, hidden, err := srv.resolveScreenshotWindow("")
 	if err != nil {
 		t.Fatalf("resolveScreenshotWindow(active): %v", err)
 	}
-	if id != "w1" || monitorID != "DP-1" || title != "Term" || appID != "org.term" || rect != (screenshot.Rect{X: 10, Y: 20, Width: 800, Height: 600}) {
-		t.Fatalf("resolveScreenshotWindow(active) = %q, %q, %q, %q, %+v", id, monitorID, title, appID, rect)
+	if id != "w1" || monitorID != "DP-1" || title != "Term" || appID != "org.term" || hidden || rect != (screenshot.Rect{X: 10, Y: 20, Width: 800, Height: 600}) {
+		t.Fatalf("resolveScreenshotWindow(active) = %q, %q, %q, %q, %+v hidden=%v", id, monitorID, title, appID, rect, hidden)
 	}
-	if _, _, _, _, _, err := srv.resolveScreenshotWindow("w2"); err == nil || !strings.Contains(err.Error(), "window w2 has no geometry") {
+	if _, _, _, _, _, _, err := srv.resolveScreenshotWindow("w2"); err == nil || !strings.Contains(err.Error(), "window w2 has no geometry") {
 		t.Fatalf("resolveScreenshotWindow(w2) error = %v, want has no geometry", err)
 	}
-	if _, _, _, _, _, err := srv.resolveScreenshotWindow("missing"); err == nil || !strings.Contains(err.Error(), "not found") {
+	if _, _, _, _, _, _, err := srv.resolveScreenshotWindow("missing"); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("resolveScreenshotWindow(missing) error = %v, want not found", err)
 	}
 }

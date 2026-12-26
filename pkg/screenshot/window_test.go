@@ -1,6 +1,9 @@
 package screenshot
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestMatchToplevelByIdentifier(t *testing.T) {
 	cands := []*toplevelInfo{
@@ -43,6 +46,19 @@ func TestMatchToplevelAmbiguousTitle(t *testing.T) {
 	}
 	if got, ok := matchToplevel(cands, "", "org.term", "term"); ok || got != nil {
 		t.Fatalf("ambiguous must not match, got %v ok=%v", got, ok)
+	}
+}
+
+func TestWindowHiddenError(t *testing.T) {
+	boom := errors.New("boom")
+	if err := windowHiddenError(Request{WindowHidden: true}, boom); err == nil {
+		t.Fatal("hidden window with surface failure must error instead of cropping")
+	}
+	if err := windowHiddenError(Request{}, boom); err != nil {
+		t.Fatalf("visible window may fall back to crop: %v", err)
+	}
+	if err := windowHiddenError(Request{WindowHidden: true}, nil); err != nil {
+		t.Fatalf("no surface failure, no error: %v", err)
 	}
 }
 

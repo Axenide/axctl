@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"axctl/pkg/ipc"
 	"axctl/pkg/screenshot"
 )
 
@@ -48,7 +49,7 @@ func (s *Server) handleScreenshot(action string, raw json.RawMessage) (any, erro
 		req.Mode = screenshot.ModeMonitor
 		req.Monitor = monitor
 	case "window":
-		id, monitorID, title, appID, region, err := s.resolveScreenshotWindow(p.WindowID)
+		id, monitorID, title, appID, region, hidden, err := s.resolveScreenshotWindow(p.WindowID)
 		if err != nil {
 			return nil, err
 		}
@@ -58,6 +59,7 @@ func (s *Server) handleScreenshot(action string, raw json.RawMessage) (any, erro
 		req.WindowID = id
 		req.WindowTitle = title
 		req.WindowAppID = appID
+		req.WindowHidden = hidden
 		req.Region = region
 	case "region":
 		if p.Region == nil {
@@ -177,32 +179,45 @@ func (s *Server) resolveScreenshotMonitor(selector string) (string, error) {
 	return selector, nil
 }
 
-func (s *Server) resolveScreenshotWindow(id string) (string, string, string, string, screenshot.Rect, error) {
+func screenshotWindowHidden(w ipc.Window, activeWorkspaceID string) bool {
+	if w.IsHidden {
+		return true
+	}
+	return activeWorkspaceID != "" && w.WorkspaceID != "" && w.WorkspaceID != activeWorkspaceID
+}
+
+func (s *Server) resolveScreenshotWindow(id string) (string, string, string, string, screenshot.Rect, bool, error) {
 	if s.bundle.IsZero() || s.bundle.Windows == nil {
-		return "", "", "", "", screenshot.Rect{}, errors.New("no supported compositor is available")
+		return "", "", "", "", screenshot.Rect{}, false, errors.New("no supported compositor is available")
 	}
 	windowID := id
 	if windowID == "" {
 		active, err := s.bundle.Windows.ActiveWindow()
 		if err != nil {
-			return "", "", "", "", screenshot.Rect{}, err
+			return "", "", "", "", screenshot.Rect{}, false, err
 		}
 		windowID = active
 	}
 	windows, err := s.bundle.Windows.ListWindows()
 	if err != nil {
-		return "", "", "", "", screenshot.Rect{}, err
+		return "", "", "", "", screenshot.Rect{}, false, err
+	}
+	activeWorkspaceID := ""
+	if s.bundle.Workspaces != nil {
+		if ws, werr := s.bundle.Workspaces.ActiveWorkspace(); werr == nil && ws != nil {
+			activeWorkspaceID = ws.ID
+		}
 	}
 	for _, w := range windows {
 		if w.ID != windowID {
 			continue
 		}
 		if w.Width <= 0 || w.Height <= 0 {
-			return "", "", "", "", screenshot.Rect{}, fmt.Errorf("window %s has no geometry", windowID)
+			return "", "", "", "", screenshot.Rect{}, false, fmt.Errorf("window %s has no geometry", windowID)
 		}
-		return windowID, w.MonitorID, w.Title, w.AppID, screenshot.Rect{X: w.X, Y: w.Y, Width: w.Width, Height: w.Height}, nil
+		return windowID, w.MonitorID, w.Title, w.AppID, screenshot.Rect{X: w.X, Y: w.Y, Width: w.Width, Height: w.Height}, screenshotWindowHidden(w, activeWorkspaceID), nil
 	}
-	return "", "", "", "", screenshot.Rect{}, fmt.Errorf("window %s not found", windowID)
+	return "", "", "", "", screenshot.Rect{}, false, fmt.Errorf("window %s not found", windowID)
 }
 
 func (s *Server) copyScreenshotToClipboard(png []byte) error {

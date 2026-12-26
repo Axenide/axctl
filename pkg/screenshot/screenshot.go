@@ -37,6 +37,7 @@ type Request struct {
 	WindowID      string
 	WindowTitle   string
 	WindowAppID   string
+	WindowHidden  bool
 	OverlayCursor bool
 }
 
@@ -83,8 +84,12 @@ func (s *Service) Capture(req Request) (*Result, error) {
 	windowSource := ""
 	if req.Mode == ModeWindow {
 		windowSource = "crop"
-		if img, serr := captureWindowSurface(req.WindowID, req.WindowAppID, req.WindowTitle, req.OverlayCursor); serr == nil {
+		img, serr := captureWindowSurface(req.WindowID, req.WindowAppID, req.WindowTitle, req.OverlayCursor)
+		if serr == nil {
 			return encodeResult(img, "", nil, "surface")
+		}
+		if err := windowHiddenError(req, serr); err != nil {
+			return nil, err
 		}
 	}
 
@@ -119,6 +124,13 @@ func (s *Service) Capture(req Request) (*Result, error) {
 	}
 
 	return encodeResult(img, monitor, outputs, windowSource)
+}
+
+func windowHiddenError(req Request, surfaceErr error) error {
+	if surfaceErr == nil || !req.WindowHidden {
+		return nil
+	}
+	return fmt.Errorf("window is not visible and surface capture unavailable: %w", surfaceErr)
 }
 
 func encodeResult(img *image.RGBA, monitor string, outputs []string, windowSource string) (*Result, error) {
