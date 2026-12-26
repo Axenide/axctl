@@ -48,13 +48,16 @@ func (s *Server) handleScreenshot(action string, raw json.RawMessage) (any, erro
 		req.Mode = screenshot.ModeMonitor
 		req.Monitor = monitor
 	case "window":
-		id, monitorID, region, err := s.resolveScreenshotWindow(p.WindowID)
+		id, monitorID, title, appID, region, err := s.resolveScreenshotWindow(p.WindowID)
 		if err != nil {
 			return nil, err
 		}
 		windowID = id
 		windowMonitorID = monitorID
-		req.Mode = screenshot.ModeRegion
+		req.Mode = screenshot.ModeWindow
+		req.WindowID = id
+		req.WindowTitle = title
+		req.WindowAppID = appID
 		req.Region = region
 	case "region":
 		if p.Region == nil {
@@ -102,6 +105,11 @@ func (s *Server) handleScreenshot(action string, raw json.RawMessage) (any, erro
 	}
 	if p.Mode == "window" {
 		out["windowId"] = windowID
+		source := result.WindowSource
+		if source == "" {
+			source = "crop"
+		}
+		out["windowCapture"] = source
 	}
 	if p.Clipboard {
 		out["clipboard"] = true
@@ -169,32 +177,32 @@ func (s *Server) resolveScreenshotMonitor(selector string) (string, error) {
 	return selector, nil
 }
 
-func (s *Server) resolveScreenshotWindow(id string) (string, string, screenshot.Rect, error) {
+func (s *Server) resolveScreenshotWindow(id string) (string, string, string, string, screenshot.Rect, error) {
 	if s.bundle.IsZero() || s.bundle.Windows == nil {
-		return "", "", screenshot.Rect{}, errors.New("no supported compositor is available")
+		return "", "", "", "", screenshot.Rect{}, errors.New("no supported compositor is available")
 	}
 	windowID := id
 	if windowID == "" {
 		active, err := s.bundle.Windows.ActiveWindow()
 		if err != nil {
-			return "", "", screenshot.Rect{}, err
+			return "", "", "", "", screenshot.Rect{}, err
 		}
 		windowID = active
 	}
 	windows, err := s.bundle.Windows.ListWindows()
 	if err != nil {
-		return "", "", screenshot.Rect{}, err
+		return "", "", "", "", screenshot.Rect{}, err
 	}
 	for _, w := range windows {
 		if w.ID != windowID {
 			continue
 		}
 		if w.Width <= 0 || w.Height <= 0 {
-			return "", "", screenshot.Rect{}, fmt.Errorf("window %s has no geometry", windowID)
+			return "", "", "", "", screenshot.Rect{}, fmt.Errorf("window %s has no geometry", windowID)
 		}
-		return windowID, w.MonitorID, screenshot.Rect{X: w.X, Y: w.Y, Width: w.Width, Height: w.Height}, nil
+		return windowID, w.MonitorID, w.Title, w.AppID, screenshot.Rect{X: w.X, Y: w.Y, Width: w.Width, Height: w.Height}, nil
 	}
-	return "", "", screenshot.Rect{}, fmt.Errorf("window %s not found", windowID)
+	return "", "", "", "", screenshot.Rect{}, fmt.Errorf("window %s not found", windowID)
 }
 
 func (s *Server) copyScreenshotToClipboard(png []byte) error {

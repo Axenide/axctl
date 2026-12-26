@@ -113,22 +113,22 @@ func TestScreenshotWindowResolution(t *testing.T) {
 	wm := &screenshotWindowManager{
 		active: "w1",
 		windows: []ipc.Window{
-			{ID: "w1", X: 10, Y: 20, Width: 800, Height: 600, MonitorID: "DP-1"},
+			{ID: "w1", X: 10, Y: 20, Width: 800, Height: 600, MonitorID: "DP-1", Title: "Term", AppID: "org.term"},
 			{ID: "w2", X: 0, Y: 0, Width: 0, Height: 0},
 		},
 	}
 	srv := &Server{screenshot: screenshot.NewService(), bundle: ipc.Bundle{Windows: wm}}
-	id, monitorID, rect, err := srv.resolveScreenshotWindow("")
+	id, monitorID, title, appID, rect, err := srv.resolveScreenshotWindow("")
 	if err != nil {
 		t.Fatalf("resolveScreenshotWindow(active): %v", err)
 	}
-	if id != "w1" || monitorID != "DP-1" || rect != (screenshot.Rect{X: 10, Y: 20, Width: 800, Height: 600}) {
-		t.Fatalf("resolveScreenshotWindow(active) = %q, %q, %+v", id, monitorID, rect)
+	if id != "w1" || monitorID != "DP-1" || title != "Term" || appID != "org.term" || rect != (screenshot.Rect{X: 10, Y: 20, Width: 800, Height: 600}) {
+		t.Fatalf("resolveScreenshotWindow(active) = %q, %q, %q, %q, %+v", id, monitorID, title, appID, rect)
 	}
-	if _, _, _, err := srv.resolveScreenshotWindow("w2"); err == nil || !strings.Contains(err.Error(), "window w2 has no geometry") {
+	if _, _, _, _, _, err := srv.resolveScreenshotWindow("w2"); err == nil || !strings.Contains(err.Error(), "window w2 has no geometry") {
 		t.Fatalf("resolveScreenshotWindow(w2) error = %v, want has no geometry", err)
 	}
-	if _, _, _, err := srv.resolveScreenshotWindow("missing"); err == nil || !strings.Contains(err.Error(), "not found") {
+	if _, _, _, _, _, err := srv.resolveScreenshotWindow("missing"); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("resolveScreenshotWindow(missing) error = %v, want not found", err)
 	}
 }

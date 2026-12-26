@@ -18,7 +18,8 @@ const screenshotUsage = `Usage: axctl screenshot capture [flags]
 Modes (mutually exclusive; default is the focused monitor):
   --monitor SEL                 Capture one monitor by name or ID
   --window [ID]                 Capture a window (active window if ID omitted);
-                                this is an output-region crop of the window's geometry
+                                real surface capture when the compositor offers it,
+                                otherwise an output-region crop of its geometry
   --region X,Y,W,H              Capture a logical region (width/height must be positive)
   --all                         Capture all outputs best-effort
 
