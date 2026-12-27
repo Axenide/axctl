@@ -258,15 +258,27 @@ async fn prepare(
 
     let mut loop_state = LoopState::new(conn.clone());
 
+    // zbus surfaces a taken name as a MethodError rather than an
+    // InQueue reply; fall through to the existing-watcher path when
+    // the name turns out to be owned by someone else.
     let reply = conn
         .request_name_with_flags(WATCHER_NAME, RequestNameFlags::DO_NOT_QUEUE)
-        .await
-        .map_err(|e| (e.to_string(), Some(format!("unavailable: {e}"))))?;
-
-    let owns = matches!(
-        reply,
-        RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner
-    );
+        .await;
+    let owns = match &reply {
+        Ok(reply) => matches!(
+            reply,
+            RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner
+        ),
+        Err(_) => {
+            match get_name_owner(&conn, WATCHER_NAME).await {
+                Ok(owner) if !owner.is_empty() => false,
+                _ => {
+                    let e = reply.unwrap_err();
+                    return Err((e.to_string(), Some(format!("unavailable: {e}"))));
+                }
+            }
+        }
+    };
     let watcher_owner = if owns {
         conn.unique_name()
             .map(|n| n.to_string())
