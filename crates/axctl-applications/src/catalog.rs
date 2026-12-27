@@ -44,6 +44,7 @@ struct CatalogInner {
     state: Mutex<Inner>,
     usage: Arc<UsageStore>,
     activator: Mutex<Option<Activator>>,
+    reaper_tx: Mutex<Option<mpsc::Sender<std::process::Child>>>,
 }
 
 #[derive(Clone)]
@@ -68,6 +69,7 @@ impl Catalog {
                 }),
                 usage,
                 activator: Mutex::new(None),
+                reaper_tx: Mutex::new(None),
             }),
         };
         catalog.refresh()?;
@@ -253,6 +255,23 @@ impl Catalog {
         self.inner.usage.record(id)
     }
 
+    fn reap_child(&self, child: std::process::Child) {
+        let result = {
+            let mut guard = self.inner.reaper_tx.lock().unwrap();
+            if guard.is_none() {
+                let (tx, rx) = mpsc::channel::<std::process::Child>();
+                thread::spawn(move || run_child_reaper(rx));
+                *guard = Some(tx);
+            }
+            guard.as_ref().unwrap().send(child)
+        };
+        if let Err(mpsc::SendError(mut child)) = result {
+            thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+    }
+
     pub fn launch(&self, id: &str, action_id: &str, uris: &[String]) -> Result<(), String> {
         let entry = self
             .get(id)
@@ -309,10 +328,8 @@ impl Catalog {
                 Ok(())
             });
         }
-        let mut child = command.spawn().map_err(|e| format!("launch {id}: {e}"))?;
-        thread::spawn(move || {
-            let _ = child.wait();
-        });
+        let child = command.spawn().map_err(|e| format!("launch {id}: {e}"))?;
+        self.reap_child(child);
         self.record_usage(&entry.id)
     }
 
@@ -417,6 +434,30 @@ impl WatchHandle {
 impl Drop for WatchHandle {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+fn run_child_reaper(rx: mpsc::Receiver<std::process::Child>) {
+    let mut children: Vec<std::process::Child> = Vec::new();
+    let mut disconnected = false;
+    loop {
+        if disconnected {
+            thread::sleep(Duration::from_millis(100));
+        } else {
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(child) => children.push(child),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => disconnected = true,
+            }
+        }
+        children.retain_mut(|child| match child.try_wait() {
+            Ok(None) => true,
+            Ok(Some(_)) => false,
+            Err(_) => false,
+        });
+        if disconnected && children.is_empty() {
+            return;
+        }
     }
 }
 
@@ -565,6 +606,20 @@ mod tests {
         assert_eq!(catalog.list()[0].id, "kde-tool.desktop");
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn launch_true_twice() {
+        let dir = temp_apps_dir();
+        std::fs::write(
+            dir.join("true.desktop"),
+            "[Desktop Entry]\nType=Application\nName=TrueApp\nExec=/bin/true\nCategories=Utility;\n",
+        )
+        .unwrap();
+        let catalog = Catalog::with_dirs(vec![dir.to_string_lossy().into_owned()]).unwrap();
+        assert!(catalog.launch("true.desktop", "", &[]).is_ok());
+        assert!(catalog.launch("true.desktop", "", &[]).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn watcher_emits_once_per_real_change_and_not_on_reads() {
         let dir = temp_apps_dir();
