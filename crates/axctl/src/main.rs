@@ -177,6 +177,7 @@ impl axctl_server::ServiceStatusProbe for MainStatusProbe {
                 .tray
                 .as_ref()
                 .is_some_and(|service| service.status() == "available"),
+            screenshot: true,
             ..Default::default()
         }
     }
