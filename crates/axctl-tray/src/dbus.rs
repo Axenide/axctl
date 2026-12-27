@@ -8,7 +8,7 @@ use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::message::Type;
 use zbus::proxy::MethodFlags;
 use zbus::wire::{OwnedVariant, Variant};
-use zbus::{Connection, MatchRule, MessageStream, Proxy, interface};
+use zbus::{Connection, MatchRule, Message, MessageStream, Proxy, interface};
 
 use super::{
     CallBody, Command, Core, Event, ITEM_INTERFACE, Item, ItemRef, MENU_INTERFACE, MenuItem,
@@ -16,8 +16,8 @@ use super::{
 };
 use crate::Reply;
 use crate::conversions::{
-    menu_children, parse_menu_node, resolve_theme_icon, save_pixmap, save_pixmap_variant,
-    variant_bool, variant_object_path, variant_string,
+    menu_children, resolve_theme_icon, save_pixmap, save_pixmap_variant, variant_bool,
+    variant_object_path, variant_string,
 };
 use crate::persist;
 
@@ -991,19 +991,95 @@ async fn menu(
     .await
     .map_err(|e| e.to_string())?;
     let _about: Result<Option<()>, zbus::Error> = proxy
-        .call_with_flags("AboutToShow", MethodFlags::NO_AUTO_START, &(0i32,))
+        .call_with_flags("AboutToShow", MethodFlags::NO_AUTO_START, &(0u32,))
         .await;
     let _ = _about;
     let call = async {
-        let result: Option<(u32, OwnedVariant)> =
-            call_no_autostart(&proxy, "GetLayout", &(0i32, -1i32, Vec::<String>::new())).await?;
-        Ok::<Option<(u32, OwnedVariant)>, String>(result)
+        let reply = proxy
+            .call_method("GetLayout", &(0i32, -1i32, Vec::<String>::new()))
+            .await
+            .map_err(|e| e.to_string())?;
+        parse_layout_reply(&reply)
     };
-    let (revision, layout_variant) = call_with_timeout(Duration::from_secs(3), call)
-        .await?
-        .ok_or_else(|| "missing menu layout reply".to_string())?;
-    let node = parse_menu_node(&layout_variant).ok_or_else(|| "invalid menu layout".to_string())?;
-    Ok((revision, menu_children(&node.children)))
+    call_with_timeout(Duration::from_secs(3), call).await
+}
+
+/// A single dbusmenu layout node: `(id, properties, children)`.
+type MenuLayoutNode = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
+
+/// Parses a `GetLayout` reply. Real-world servers disagree on the shape:
+/// most return the root node as a single struct `(u(ia{sv}av))`, while
+/// spec-strict ones wrap it in an array `(ua(ia{sv}av))`. Dispatch on the
+/// reply signature instead of assuming one form.
+fn parse_layout_reply(reply: &Message) -> Result<(u32, Vec<MenuItem>), String> {
+    let body = reply.body();
+    let invalid = || "invalid menu layout".to_string();
+    let (revision, children) = match body.signature().to_string().as_str() {
+        "(u(ia{sv}av))" => {
+            let (revision, (_id, _properties, children)): (u32, MenuLayoutNode) =
+                body.deserialize().map_err(|_| invalid())?;
+            (revision, children)
+        }
+        "(ua(ia{sv}av))" => {
+            let (revision, nodes): (u32, Vec<MenuLayoutNode>) =
+                body.deserialize().map_err(|_| invalid())?;
+            let children = nodes
+                .into_iter()
+                .next()
+                .map(|(_id, _properties, children)| children)
+                .unwrap_or_default();
+            (revision, children)
+        }
+        _ => return Err(invalid()),
+    };
+    Ok((revision, menu_children(&children)))
+}
+
+#[cfg(test)]
+mod layout_reply_tests {
+    use super::*;
+
+    fn node_variant(id: i32, label: &str, children: Vec<OwnedVariant>) -> OwnedVariant {
+        let mut properties = HashMap::new();
+        properties.insert(
+            "label".to_string(),
+            OwnedVariant::try_from(zbus::zvariant::Value::Str(label.into())).unwrap(),
+        );
+        let node = (id, properties, children);
+        OwnedVariant::try_from(zbus::zvariant::Value::Structure(
+            zbus::zvariant::Structure::from(node),
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn parses_single_struct_layout() {
+        let grandchild = node_variant(8, "Grandchild", Vec::new());
+        let child = node_variant(7, "Child", vec![grandchild]);
+        let root: MenuLayoutNode = (0, HashMap::new(), vec![child]);
+        let reply = Message::method_call("/MenuBar", "GetLayout")
+            .build(&(42u32, root))
+            .unwrap();
+        let (revision, items) = parse_layout_reply(&reply).unwrap();
+        assert_eq!(revision, 42);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].label, "Child");
+        assert_eq!(items[0].children.len(), 1);
+        assert_eq!(items[0].children[0].label, "Grandchild");
+    }
+
+    #[test]
+    fn parses_array_layout() {
+        let child = node_variant(9, "ArrayChild", Vec::new());
+        let root: MenuLayoutNode = (0, HashMap::new(), vec![child]);
+        let reply = Message::method_call("/MenuBar", "GetLayout")
+            .build(&(7u32, vec![root]))
+            .unwrap();
+        let (revision, items) = parse_layout_reply(&reply).unwrap();
+        assert_eq!(revision, 7);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].label, "ArrayChild");
+    }
 }
 
 async fn menu_event(
