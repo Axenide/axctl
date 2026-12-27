@@ -117,9 +117,14 @@ pub(crate) struct State {
     pub(crate) generations: HashMap<u32, u64>,
     pub(crate) remaining: HashMap<u32, Duration>,
     pub(crate) next_id: u32,
+    pub(crate) persist_seq: u64,
     pub(crate) dnd: bool,
     pub(crate) closed: bool,
     pub(crate) status: String,
+}
+
+pub(crate) struct PersistLockState {
+    pub(crate) last_written_seq: u64,
 }
 
 pub(crate) struct Core {
@@ -129,6 +134,8 @@ pub(crate) struct Core {
     pub(crate) state_path: PathBuf,
     pub(crate) image_dir: PathBuf,
     pub(crate) emit_tx: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Emit>>>,
+    pub(crate) persist_lock: Mutex<PersistLockState>,
+    pub(crate) scheduler: store::Scheduler,
 }
 
 pub struct Service {
@@ -151,6 +158,7 @@ impl Service {
                     generations: HashMap::new(),
                     remaining: HashMap::new(),
                     next_id: 1,
+                    persist_seq: 0,
                     dnd: false,
                     closed: false,
                     status: "stopped".to_string(),
@@ -160,6 +168,10 @@ impl Service {
                 state_path,
                 image_dir,
                 emit_tx: Mutex::new(None),
+                persist_lock: Mutex::new(PersistLockState {
+                    last_written_seq: 0,
+                }),
+                scheduler: store::Scheduler::new(),
             }),
             server: Mutex::new(None),
         };
@@ -244,6 +256,7 @@ impl Service {
         if let Some(mut handle) = self.server.lock().unwrap().take() {
             handle.shutdown();
         }
+        self.core.scheduler.shutdown();
         Ok(())
     }
 

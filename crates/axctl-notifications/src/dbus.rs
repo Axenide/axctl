@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::mpsc as tokio_mpsc;
 use zbus::fdo::{Error as FdoError, RequestNameFlags, RequestNameReply};
@@ -76,7 +77,6 @@ impl NotificationsIface {
         input.desktop_entry = store::hint_string(hints.get("desktop-entry")).unwrap_or_default();
         input.resident = store::hint_bool(hints.get("resident")).unwrap_or(false);
         input.transient = store::hint_bool(hints.get("transient")).unwrap_or(false);
-        input.image = store::image_from_hints(&self.core, &hints).unwrap_or_default();
 
         let mut expire_timeout = expire_timeout;
         if expire_timeout < -1 {
@@ -89,12 +89,23 @@ impl NotificationsIface {
             }
         }
         input.timeout = expire_timeout;
-        store::insert(&self.core, replaces_id, input, expire_timeout)
-            .map_err(|e| FdoError::Failed(e))
+        let core = self.core.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let mut input = input;
+            input.image = store::image_from_hints(&core, &hints).unwrap_or_default();
+            store::insert(&core, replaces_id, input, expire_timeout)
+        })
+        .await
+        .map_err(|e| FdoError::Failed(e.to_string()))?;
+        result.map_err(FdoError::Failed)
     }
 
     async fn close_notification(&self, id: u32) {
-        store::close_notification(&self.core, id, 3);
+        let core = self.core.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            store::close_notification(&core, id, 3);
+        })
+        .await;
     }
 
     async fn get_capabilities(&self) -> Vec<String> {
@@ -150,7 +161,11 @@ impl NotificationsIface {
             },
         );
         if !notification.resident {
-            store::close_notification(&self.core, id, 2);
+            let core = self.core.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                store::close_notification(&core, id, 2);
+            })
+            .await;
         }
         Ok(())
     }
@@ -180,6 +195,8 @@ pub fn start_server(core: Arc<Core>) -> Result<ServerHandle, String> {
         let mut slot = core.emit_tx.lock().unwrap();
         *slot = Some(emit_tx);
     }
+    let shutdown_requested = Arc::new(AtomicBool::new(false));
+    let thread_shutdown_requested = shutdown_requested.clone();
     let thread_core = core.clone();
     let thread = std::thread::spawn(move || {
         let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -200,24 +217,41 @@ pub fn start_server(core: Arc<Core>) -> Result<ServerHandle, String> {
                 status: format!("unavailable: {err}"),
                 error: err,
             };
+            if thread_shutdown_requested.load(Ordering::SeqCst) {
+                return;
+            }
             let iface = NotificationsIface {
                 core: thread_core.clone(),
             };
-            let conn = match zbus::connection::Builder::session()
-                .serve_at(OBJECT_PATH, iface)
-                .build()
-                .await
-            {
+            let conn_result = tokio::select! {
+                biased;
+                _ = shutdown_rx.recv() => return,
+                result = zbus::connection::Builder::session()
+                    .serve_at(OBJECT_PATH, iface)
+                    .build() => result,
+            };
+            let conn = match conn_result {
                 Ok(conn) => conn,
                 Err(err) => {
                     let _ = ready_sender.send(Err(fail(err.to_string())));
                     return;
                 }
             };
-            match conn
-                .request_name_with_flags(SERVICE_NAME, RequestNameFlags::DO_NOT_QUEUE)
-                .await
-            {
+            if thread_shutdown_requested.load(Ordering::SeqCst) {
+                return;
+            }
+            let reply_result = tokio::select! {
+                biased;
+                _ = shutdown_rx.recv() => return,
+                result = conn.request_name_with_flags(
+                    SERVICE_NAME,
+                    RequestNameFlags::DO_NOT_QUEUE,
+                ) => result,
+            };
+            if thread_shutdown_requested.load(Ordering::SeqCst) {
+                return;
+            }
+            match reply_result {
                 Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => {}
                 Ok(_) => {
                     let error = format!("D-Bus name {SERVICE_NAME} is already owned");
@@ -232,8 +266,17 @@ pub fn start_server(core: Arc<Core>) -> Result<ServerHandle, String> {
                     return;
                 }
             }
+            if thread_shutdown_requested.load(Ordering::SeqCst) {
+                return;
+            }
             let _ = ready_sender.send(Ok(()));
-            serve_loop(conn, &mut emit_rx, &mut shutdown_rx).await;
+            serve_loop(
+                conn,
+                &mut emit_rx,
+                &mut shutdown_rx,
+                &thread_shutdown_requested,
+            )
+            .await;
         });
     });
 
@@ -246,10 +289,17 @@ pub fn start_server(core: Arc<Core>) -> Result<ServerHandle, String> {
         }),
         Ok(Err(failure)) => {
             core.state.lock().unwrap().status = failure.status;
+            shutdown_requested.store(true, Ordering::SeqCst);
+            let _ = shutdown_tx.send(());
             let _ = thread.join();
             Err(failure.error)
         }
-        Err(_) => Err("starting notification service timed out".to_string()),
+        Err(_) => {
+            shutdown_requested.store(true, Ordering::SeqCst);
+            let _ = shutdown_tx.send(());
+            let _ = thread.join();
+            Err("starting notification service timed out".to_string())
+        }
     }
 }
 
@@ -262,8 +312,12 @@ async fn serve_loop(
     conn: Connection,
     emit_rx: &mut tokio_mpsc::UnboundedReceiver<Emit>,
     shutdown_rx: &mut tokio_mpsc::UnboundedReceiver<()>,
+    shutdown_requested: &AtomicBool,
 ) {
     loop {
+        if shutdown_requested.load(Ordering::SeqCst) {
+            break;
+        }
         tokio::select! {
             _ = shutdown_rx.recv() => break,
             emit = emit_rx.recv() => {

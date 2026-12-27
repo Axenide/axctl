@@ -1,7 +1,9 @@
-use std::collections::HashMap;
-use std::io::Write;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -19,7 +21,11 @@ pub(crate) fn now_millis() -> i64 {
 
 pub(crate) fn publish(core: &Core, event: Event) {
     let mut listeners = core.listeners.lock().unwrap();
-    listeners.retain(|slot| slot.sender.try_send(event.clone()).is_ok());
+    listeners.retain(|slot| match slot.sender.try_send(event.clone()) {
+        Ok(()) => true,
+        Err(std::sync::mpsc::TrySendError::Full(_)) => true,
+        Err(std::sync::mpsc::TrySendError::Disconnected(_)) => false,
+    });
 }
 
 pub(crate) fn insert(
@@ -34,7 +40,7 @@ pub(crate) fn insert(
     if input.time == 0 {
         input.time = now_millis();
     }
-    {
+    let (id, snapshot) = {
         let mut state = core.state.lock().unwrap();
         if state.closed {
             return Err("notification service is closed".to_string());
@@ -80,25 +86,26 @@ pub(crate) fn insert(
             let excess = state.history.len() - MAX_HISTORY;
             state.history.drain(..excess);
         }
-        let save_result = save_locked(core, &state);
-        drop(state);
-        if timeout > 0 {
-            schedule_timer_arc(core, id, Duration::from_millis(timeout as u64));
-        }
-        if let Err(err) = &save_result {
-            eprintln!("[notifications] persist history: {err}");
-        }
-        publish(
-            core,
-            Event {
-                event_type: "received".to_string(),
-                notification: input,
-                action_id: String::new(),
-                reason: 0,
-            },
-        );
-        Ok(id)
+        let snapshot = snapshot_state(&mut state);
+        (id, snapshot)
+    };
+    let save_result = save_snapshot(core, snapshot);
+    if timeout > 0 {
+        schedule_timer_arc(core, id, Duration::from_millis(timeout as u64));
     }
+    if let Err(err) = &save_result {
+        eprintln!("[notifications] persist history: {err}");
+    }
+    publish(
+        core,
+        Event {
+            event_type: "received".to_string(),
+            notification: input,
+            action_id: String::new(),
+            reason: 0,
+        },
+    );
+    Ok(id)
 }
 
 trait TimerState {
@@ -115,8 +122,24 @@ impl TimerState for crate::State {
 }
 
 pub(crate) fn close_notification(core: &Core, id: u32, reason: u32) {
-    let (notification, save_result) = {
+    close_notification_inner(core, id, reason, None);
+}
+
+pub(crate) fn expire_notification(core: &Core, id: u32, generation: u64, deadline: Instant) {
+    close_notification_inner(core, id, 1, Some((generation, deadline)));
+}
+
+fn close_notification_inner(core: &Core, id: u32, reason: u32, expected: Option<(u64, Instant)>) {
+    let (notification, snapshot) = {
         let mut state = core.state.lock().unwrap();
+        if let Some((generation, deadline)) = expected {
+            if state.closed
+                || state.generations.get(&id).copied() != Some(generation)
+                || state.deadlines.get(&id) != Some(&deadline)
+            {
+                return;
+            }
+        }
         let Some(mut notification) = state.active.remove(&id) else {
             return;
         };
@@ -128,9 +151,10 @@ pub(crate) fn close_notification(core: &Core, id: u32, reason: u32) {
                 break;
             }
         }
-        let result = save_locked(core, &state);
-        (notification, result)
+        let snapshot = snapshot_state(&mut state);
+        (notification, snapshot)
     };
+    let save_result = save_snapshot(core, snapshot);
     core.emit(Emit::NotificationClosed { id, reason });
     publish(
         core,
@@ -197,11 +221,12 @@ pub(crate) fn resume(core: &Arc<Core>, id: u32) {
 
 pub(crate) fn delete(core: &Core, id: u32) {
     close_notification(core, id, 2);
-    let save_result = {
+    let snapshot = {
         let mut state = core.state.lock().unwrap();
         state.history.retain(|n| n.id != id);
-        save_locked(core, &state)
+        snapshot_state(&mut state)
     };
+    let save_result = save_snapshot(core, snapshot);
     publish(
         core,
         Event {
@@ -220,11 +245,12 @@ pub(crate) fn delete(core: &Core, id: u32) {
 }
 
 pub(crate) fn clear_history(core: &Core) -> Result<(), String> {
-    let result = {
+    let snapshot = {
         let mut state = core.state.lock().unwrap();
         state.history = Vec::new();
-        save_locked(core, &state)
+        snapshot_state(&mut state)
     };
+    let result = save_snapshot(core, snapshot);
     publish(
         core,
         Event {
@@ -236,11 +262,12 @@ pub(crate) fn clear_history(core: &Core) -> Result<(), String> {
 }
 
 pub(crate) fn set_do_not_disturb(core: &Core, enabled: bool) {
-    let result = {
+    let snapshot = {
         let mut state = core.state.lock().unwrap();
         state.dnd = enabled;
-        save_locked(core, &state)
+        snapshot_state(&mut state)
     };
+    let result = save_snapshot(core, snapshot);
     if let Err(err) = result {
         eprintln!("[notifications] persist do-not-disturb: {err}");
     }
@@ -259,12 +286,46 @@ struct Persisted {
     dnd: bool,
 }
 
+struct PersistSnapshot {
+    seq: u64,
+    persisted: Persisted,
+}
+
+const MAX_STATE_FILE_SIZE: u64 = 64 * 1024 * 1024;
+const MAX_IMAGE_FILES: usize = 512;
+
+fn snapshot_state(state: &mut crate::State) -> PersistSnapshot {
+    state.persist_seq = state.persist_seq.wrapping_add(1);
+    if state.persist_seq == 0 {
+        state.persist_seq = 1;
+    }
+    PersistSnapshot {
+        seq: state.persist_seq,
+        persisted: Persisted {
+            history: state.history.clone(),
+            dnd: state.dnd,
+        },
+    }
+}
+
 pub(crate) fn load(core: &Core) -> Result<(), String> {
-    let data = match std::fs::read(&core.state_path) {
-        Ok(data) => data,
+    let file = match std::fs::File::open(&core.state_path) {
+        Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(err.to_string()),
     };
+    if let Ok(metadata) = file.metadata() {
+        if metadata.len() > MAX_STATE_FILE_SIZE {
+            return Err("persisted notification history exceeds maximum size".to_string());
+        }
+    }
+    let mut data = Vec::new();
+    file.take(MAX_STATE_FILE_SIZE + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
+    if data.len() as u64 > MAX_STATE_FILE_SIZE {
+        return Err("persisted notification history exceeds maximum size".to_string());
+    }
     let persisted: Persisted =
         serde_json::from_slice(&data).map_err(|e| format!("parse notification history: {e}"))?;
     let mut state = core.state.lock().unwrap();
@@ -289,7 +350,7 @@ pub(crate) fn load(core: &Core) -> Result<(), String> {
     Ok(())
 }
 
-fn save_locked(core: &Core, state: &crate::State) -> Result<(), String> {
+fn save_snapshot(core: &Core, snapshot: PersistSnapshot) -> Result<(), String> {
     let dir = core
         .state_path
         .parent()
@@ -300,11 +361,11 @@ fn save_locked(core: &Core, state: &crate::State) -> Result<(), String> {
         .mode(0o700)
         .create(&dir)
         .map_err(|e| e.to_string())?;
-    let data = serde_json::to_string_pretty(&Persisted {
-        history: state.history.clone(),
-        dnd: state.dnd,
-    })
-    .map_err(|e| e.to_string())?;
+    let data = serde_json::to_string_pretty(&snapshot.persisted).map_err(|e| e.to_string())?;
+    let mut persist = core.persist_lock.lock().unwrap();
+    if snapshot.seq <= persist.last_written_seq {
+        return Ok(());
+    }
     let tmp_path = dir.join(format!(".notifications-{}", std::process::id()));
     let result = (|| -> Result<(), String> {
         let mut file = std::fs::OpenOptions::new()
@@ -320,6 +381,9 @@ fn save_locked(core: &Core, state: &crate::State) -> Result<(), String> {
         std::fs::rename(&tmp_path, &core.state_path).map_err(|e| e.to_string())
     })();
     let _ = std::fs::remove_file(&tmp_path);
+    if result.is_ok() {
+        persist.last_written_seq = snapshot.seq;
+    }
     result
 }
 
@@ -480,7 +544,45 @@ pub(crate) fn save_image_data(core: &Core, data: &ImageData) -> Result<String, S
         .open(&path)
         .map_err(|e| e.to_string())?;
     file.write_all(&encoded).map_err(|e| e.to_string())?;
+    drop(file);
+    prune_image_dir(&core.image_dir, &path);
     Ok(path.to_string_lossy().into_owned())
+}
+
+fn prune_image_dir(dir: &Path, keep: &Path) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return,
+    };
+    let mut total = 0usize;
+    let mut candidates: Vec<(SystemTime, std::path::PathBuf)> = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else { continue };
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        total += 1;
+        let path = entry.path();
+        if path == keep {
+            continue;
+        }
+        if let Ok(modified) = metadata.modified() {
+            candidates.push((modified, path));
+        } else {
+            candidates.push((UNIX_EPOCH, path));
+        }
+    }
+    if total <= MAX_IMAGE_FILES {
+        return;
+    }
+    candidates.sort_by(|a, b| a.0.cmp(&b.0));
+    let excess = total - MAX_IMAGE_FILES;
+    for (_, path) in candidates.into_iter().take(excess) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 pub(crate) fn schedule_timer_arc(core: &Arc<Core>, id: u32, duration: Duration) {
@@ -492,17 +594,110 @@ pub(crate) fn schedule_timer_arc(core: &Arc<Core>, id: u32, duration: Duration) 
         state.deadlines.insert(id, deadline);
         (generation, deadline)
     };
-    let core_clone = core.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(duration);
-        let still_valid = {
-            let state = core_clone.state.lock().unwrap();
-            state.generations.get(&id).copied() == Some(generation)
-                && state.deadlines.get(&id) == Some(&deadline)
-                && !state.closed
-        };
-        if still_valid {
-            close_notification(&core_clone, id, 1);
+    core.scheduler.ensure_started(core);
+    core.scheduler.push(deadline, id as u64, generation);
+}
+
+struct SchedulerInner {
+    heap: BinaryHeap<Reverse<(Instant, u64, u64)>>,
+    shutdown: bool,
+}
+
+pub(crate) struct SchedulerShared {
+    inner: Mutex<SchedulerInner>,
+    condvar: Condvar,
+}
+
+pub(crate) struct Scheduler {
+    shared: Arc<SchedulerShared>,
+    handle: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl Scheduler {
+    pub(crate) fn new() -> Self {
+        Self {
+            shared: Arc::new(SchedulerShared {
+                inner: Mutex::new(SchedulerInner {
+                    heap: BinaryHeap::new(),
+                    shutdown: false,
+                }),
+                condvar: Condvar::new(),
+            }),
+            handle: Mutex::new(None),
         }
-    });
+    }
+
+    fn signal_shutdown(&self) {
+        {
+            let mut inner = self.shared.inner.lock().unwrap();
+            inner.shutdown = true;
+            inner.heap.clear();
+        }
+        self.shared.condvar.notify_all();
+    }
+
+    pub(crate) fn shutdown(&self) {
+        self.signal_shutdown();
+        let handle = self.handle.lock().unwrap().take();
+        if let Some(handle) = handle {
+            let _ = handle.join();
+        }
+    }
+
+    fn ensure_started(&self, core: &Arc<Core>) {
+        let mut slot = self.handle.lock().unwrap();
+        if slot.is_some() {
+            return;
+        }
+        if self.shared.inner.lock().unwrap().shutdown {
+            return;
+        }
+        let shared = self.shared.clone();
+        let weak = Arc::downgrade(core);
+        let thread = std::thread::spawn(move || scheduler_loop(shared, weak));
+        *slot = Some(thread);
+    }
+
+    fn push(&self, deadline: Instant, id: u64, generation: u64) {
+        {
+            let mut inner = self.shared.inner.lock().unwrap();
+            if inner.shutdown {
+                return;
+            }
+            inner.heap.push(Reverse((deadline, id, generation)));
+        }
+        self.shared.condvar.notify_one();
+    }
+}
+
+impl Drop for Scheduler {
+    fn drop(&mut self) {
+        self.signal_shutdown();
+    }
+}
+
+fn scheduler_loop(shared: Arc<SchedulerShared>, core: Weak<Core>) {
+    loop {
+        let due = {
+            let mut inner = shared.inner.lock().unwrap();
+            if inner.shutdown {
+                return;
+            }
+            let Some(&Reverse((deadline, ..))) = inner.heap.peek() else {
+                let _guard = shared.condvar.wait(inner).unwrap();
+                continue;
+            };
+            let now = Instant::now();
+            if deadline > now {
+                let (_guard, _) = shared.condvar.wait_timeout(inner, deadline - now).unwrap();
+                continue;
+            }
+            inner.heap.pop().unwrap().0
+        };
+        let (deadline, id, generation) = due;
+        let Some(core) = core.upgrade() else {
+            return;
+        };
+        expire_notification(&core, id as u32, generation, deadline);
+    }
 }
