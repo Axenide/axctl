@@ -1,0 +1,73 @@
+# Rust rewrite migration tracker
+
+Branch `rust`. The Go implementation stays untouched (except compile-time
+snapshot additions) until feature parity is reached; every Rust unit lands
+as its own granular commit so it can be reverted independently.
+
+Build/test during migration:
+
+- Rust: `cargo test --workspace` (live adapter tests are env-gated, e.g.
+  `AXCTL_HYPRLAND_LIVE=1 cargo test -p axctl-hyprland --test live -- --nocapture`)
+- Rust binary: `cargo build -p axctl` → `target/debug/axctl`
+- Go (unchanged): `go build -o axctl .`, `dbus-run-session -- go test -count=1 ./...`
+
+## Architecture decisions (deviations from the crate research)
+
+- **No async runtime in the core.** The Go daemon is thread-per-connection
+  with blocking compositor/D-Bus calls; the Rust core mirrors that with
+  `std::thread` + `mpsc` (per-client serialized outbound queue of 256,
+  dedicated writer thread). This keeps the narrow capability traits
+  synchronous and shaped exactly like the Go ports. D-Bus service crates
+  (notifications/tray/mpris/network/bluetooth/keyring) are expected to use
+  `zbus` 6 from their own runtime threads, bridging back over channels.
+- **Libraries adopted where they remove hand-rolled code:**
+  `serde`/`serde_json` (wire), `toml` (config), `glob` (includes,
+  Go-compatible options), `notify` 9 (config/application watching),
+  `base64`, `regex` (source search), `libc` (peer credentials, signals).
+  Planned: `wayland-client` + `wayland-protocols(-wlr)` + `wayland-scanner`
+  for Wayland contexts, `zbus` 6 for D-Bus, `rtnetlink`/`wl-nl80211`,
+  `evdev`, `png`, `aes-gcm`/`sha2` for clipboard history. Pulse audio:
+  evaluate the `pulseaudio` crate's protocol module vs porting the Go
+  tagstruct client (golden-tested) when that context is reached.
+- **Crate-per-context dependency rules** mirror `arch_test.go`: adapters
+  depend only on `axctl-ipc`; `axctl-config` only on `axctl-ipc`;
+  `axctl-ipc` on nothing; leaf services must not depend on
+  `axctl-server`/`axctl-config`. Enforced by Cargo's dependency graph.
+
+## Parity status
+
+| Area | Status |
+| --- | --- |
+| Wire protocol (framing, 24 MiB cap, Go JSON escaping, float formatting, field order) | Done, byte-verified against the Go daemon (zero-bundle and live Hyprland) |
+| Transport (socket path precedence, SO_PEERCRED) | Done |
+| Server dispatch/gating/subscription hub | Done |
+| CLI: version/usage/`-c`, generic categories + `rpc_params`, `docs`/`skill`/`source`, `media`, `clipboard`, `screenshot`, `bluetooth`, `subscribe` | Done (usage/help texts diffed byte-identical against Go) |
+| Daemon: detection (Hyprland), single-instance, signals, TOML load/apply/watch, generated files | Done for Hyprland (generated `.conf`/`.lua` byte-identical on the real config) |
+| `axctl-ipc` domain (types, cache, capability traits, config types) | Done |
+| `axctl-config` (types/paths/loader/state Plan-Commit/handler/apply/watcher) | Done |
+| Compositor handlers Window/Workspace/Monitor/Layout/System/Config | Done (Config handler registered in daemon) |
+| Hyprland adapter (IPC, events+geometry poll, generators) | Done, live-verified |
+| Mock compositor (`axctl-ipc-mock`) | Done |
+| niri adapter | Pending |
+| Mango adapter (+ dwl-ipc Wayland) | Pending |
+| Wayland client contexts: idle, clipboard manager, screenshot | Pending |
+| Services: applications, icons, notifications, tray, mpris, keymon, brightness, darkmode, network, audio (Pulse), bluetooth, clipboard history | Pending (CLI sides for media/clipboard/screenshot/bluetooth are done) |
+| `Service.Status` availability flags | Pending service wiring (currently all false) |
+| Nix packaging (`flake.nix` rust build, vendorHash) | Pending |
+
+## Known intentional deviations / preserved quirks
+
+- Unhandled method (unknown prefix) replies with **both** `"result":"ok"`
+  and `"error":"method not found"`, exactly like Go.
+- Initial `State.Dump` never carries `overview_open`; later broadcasts do
+  when known.
+- Config merge does not merge `[target]`, `appearance.layout`, or
+  `animations.workspace_style` across includes (Go behavior preserved).
+- `Layout.Next/Prev` returns the pre-mutation layout copy (Go behavior);
+  the no-current-layout panic case is handled without panicking.
+- Empty keybind/rule lists serialize as `[]` where Go emits `null` for nil
+  slices in re-marshaled payloads (semantically equivalent for adapters).
+- Map iteration in generated keybinds is sorted (Go map order is random).
+- CLI validation errors that embed Go/serde error texts (e.g. JSON parse
+  errors from `Config.Batch`) carry the Rust parser's message after the
+  same prefix.

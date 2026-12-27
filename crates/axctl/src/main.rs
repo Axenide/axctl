@@ -248,11 +248,16 @@ fn run_daemon(custom_config: &str) -> i32 {
     }
 
     let has_compositor = !bundle.is_zero();
+    let mut handlers = axctl_server::compositor_handlers();
+    handlers.insert(
+        axctl_server::Category::Config,
+        Arc::new(axctl_server::ConfigRpcHandler),
+    );
     let server = Arc::new(Server::with_options(
         bundle.clone(),
         socket_path.clone(),
         axctl_server::ServerOptions {
-            handlers: axctl_server::compositor_handlers(),
+            handlers,
             ..Default::default()
         },
     ));

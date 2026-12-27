@@ -1,7 +1,13 @@
-.PHONY: build install
+.PHONY: build install build-rust test-rust
 
 build:
 	go build -o axctl .
+
+build-rust:
+	cargo build -p axctl --release
+
+test-rust:
+	cargo test --workspace
 
 install: build
 	sudo install axctl /usr/local/bin/axctl
