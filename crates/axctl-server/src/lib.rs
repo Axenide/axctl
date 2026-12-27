@@ -15,6 +15,7 @@ pub mod keymon_probe;
 pub mod media;
 pub mod notifications;
 pub mod server;
+pub mod tray;
 
 pub use applications::{ApplicationHandler, IconHandler};
 pub use brightness::BrightnessHandler;
@@ -36,3 +37,4 @@ pub use server::{
     CategoryHandler, HandlerCtx, KeymonStatusProbe, Server, ServerOptions, ServiceStatusFlags,
     ServiceStatusProbe, StaticServiceStatusProbe,
 };
+pub use tray::TrayHandler;
