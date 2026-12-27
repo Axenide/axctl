@@ -128,7 +128,9 @@ pub(crate) fn save_pixmap(core: &Core, mut pixmaps: Vec<IconPixmap>) -> Result<S
     if pixmaps.is_empty() {
         return Err("no icon pixmaps".to_string());
     }
-    pixmaps.sort_by(|a, b| (b.width * b.height).cmp(&(a.width * a.height)));
+    pixmaps.sort_by(|a, b| {
+        (b.width as i64 * b.height as i64).cmp(&(a.width as i64 * a.height as i64))
+    });
     let pixmap = &pixmaps[0];
     if pixmap.width < 1
         || pixmap.height < 1
@@ -141,7 +143,9 @@ pub(crate) fn save_pixmap(core: &Core, mut pixmaps: Vec<IconPixmap>) -> Result<S
     }
     // Pixmap bytes are ARGB32 in memory order: A, R, G, B per pixel.
     let mut rgba: Vec<u8> = Vec::with_capacity(pixmap.data.len());
-    for pixel in pixmap.data[..(pixmap.width * pixmap.height * 4) as usize].chunks_exact(4) {
+    for pixel in
+        pixmap.data[..(pixmap.width as i64 * pixmap.height as i64 * 4) as usize].chunks_exact(4)
+    {
         rgba.extend_from_slice(&[pixel[1], pixel[2], pixel[3], pixel[0]]);
     }
     let mut encoded: Vec<u8> = Vec::new();

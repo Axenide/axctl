@@ -1,5 +1,6 @@
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::sync::Arc;
 
 use super::{Core, ItemRef, item_id};
 
@@ -36,6 +37,18 @@ pub(crate) fn persist_refs(core: &Core) -> Result<(), String> {
     })();
     let _ = std::fs::remove_file(&tmp_path);
     result
+}
+
+pub(crate) async fn persist_refs_async(core: Arc<Core>) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || persist_refs(&core))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub(crate) async fn load_refs_async(core: Arc<Core>) -> Vec<ItemRef> {
+    tokio::task::spawn_blocking(move || load_refs(&core))
+        .await
+        .unwrap_or_default()
 }
 
 pub(crate) fn load_refs(core: &Core) -> Vec<ItemRef> {

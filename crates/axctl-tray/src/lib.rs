@@ -394,10 +394,10 @@ impl Service {
         let (revision, items) = self.menu(id)?;
         #[derive(serde::Serialize)]
         struct MenuResult {
-            revision: u32,
             items: Vec<MenuItem>,
+            revision: u32,
         }
-        Ok(axctl_protocol::raw_value(&MenuResult { revision, items }))
+        Ok(axctl_protocol::raw_value(&MenuResult { items, revision }))
     }
 }
 
