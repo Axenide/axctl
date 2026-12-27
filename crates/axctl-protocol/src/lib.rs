@@ -336,6 +336,132 @@ pub fn read_value<R: Read>(reader: &mut LimitedReader<R>) -> Result<Option<Value
     }
 }
 
+/// Reads exactly one raw JSON value from a buffered stream and returns
+/// its source text (trimmed of surrounding whitespace). Unlike
+/// [`read_value`] this preserves key order and number formatting, which
+/// the `subscribe` client needs to forward notifications byte-for-byte.
+/// Objects and arrays are scanned structurally (strings and escapes
+/// honored); scalars end at the first delimiter.
+pub fn read_raw_value<R: io::BufRead>(reader: &mut R) -> io::Result<Option<String>> {
+    let mut out = Vec::new();
+    // Skip leading whitespace.
+    let first = loop {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            return Ok(None);
+        }
+        match buf
+            .iter()
+            .position(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+        {
+            Some(pos) => {
+                let byte = buf[pos];
+                reader.consume(pos + 1);
+                break byte;
+            }
+            None => {
+                let n = buf.len();
+                reader.consume(n);
+            }
+        }
+    };
+    out.push(first);
+    match first {
+        b'{' | b'[' => {
+            let mut depth: i32 = 1;
+            let mut in_string = false;
+            let mut escaped = false;
+            while depth > 0 {
+                let buf = reader.fill_buf()?;
+                if buf.is_empty() {
+                    break;
+                }
+                let mut consumed = 0;
+                for &byte in buf.iter() {
+                    consumed += 1;
+                    out.push(byte);
+                    if in_string {
+                        if escaped {
+                            escaped = false;
+                        } else if byte == b'\\' {
+                            escaped = true;
+                        } else if byte == b'"' {
+                            in_string = false;
+                        }
+                        continue;
+                    }
+                    match byte {
+                        b'"' => in_string = true,
+                        b'{' | b'[' => depth += 1,
+                        b'}' | b']' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                reader.consume(consumed);
+            }
+            Ok(Some(String::from_utf8_lossy(&out).into_owned()))
+        }
+        b'"' => {
+            let mut escaped = false;
+            loop {
+                let buf = reader.fill_buf()?;
+                if buf.is_empty() {
+                    break;
+                }
+                let mut consumed = 0;
+                let mut done = false;
+                for &byte in buf.iter() {
+                    consumed += 1;
+                    out.push(byte);
+                    if escaped {
+                        escaped = false;
+                    } else if byte == b'\\' {
+                        escaped = true;
+                    } else if byte == b'"' {
+                        done = true;
+                        break;
+                    }
+                }
+                reader.consume(consumed);
+                if done {
+                    break;
+                }
+            }
+            Ok(Some(String::from_utf8_lossy(&out).into_owned()))
+        }
+        _ => {
+            // Scalar: read until whitespace or a structural delimiter.
+            loop {
+                let buf = reader.fill_buf()?;
+                if buf.is_empty() {
+                    break;
+                }
+                let end = buf
+                    .iter()
+                    .position(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b',' | b']' | b'}'));
+                match end {
+                    Some(pos) => {
+                        out.extend_from_slice(&buf[..pos]);
+                        reader.consume(pos);
+                        break;
+                    }
+                    None => {
+                        let n = buf.len();
+                        out.extend_from_slice(buf);
+                        reader.consume(n);
+                    }
+                }
+            }
+            Ok(Some(String::from_utf8_lossy(&out).into_owned()))
+        }
+    }
+}
+
 /// Writes one framed value to a writer.
 pub fn write_value<W: io::Write, T: Serialize + ?Sized>(
     writer: &mut W,
@@ -463,6 +589,20 @@ mod tests {
             Err(ReadValueError::TooLarge) => {}
             other => panic!("expected TooLarge, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn raw_reader_preserves_bytes_and_values() {
+        use std::io::BufReader;
+        let data = BufReader::new(Cursor::new(br#"{"b":1,"a":"x}y\"{"}123 {"id":2}"#.to_vec()));
+        let mut reader = data;
+        assert_eq!(
+            read_raw_value(&mut reader).unwrap().unwrap(),
+            r#"{"b":1,"a":"x}y\"{"}"#
+        );
+        assert_eq!(read_raw_value(&mut reader).unwrap().unwrap(), "123");
+        assert_eq!(read_raw_value(&mut reader).unwrap().unwrap(), r#"{"id":2}"#);
+        assert!(read_raw_value(&mut reader).unwrap().is_none());
     }
 
     #[test]
