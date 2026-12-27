@@ -26,7 +26,11 @@ pub struct Entry {
     pub id: String,
     pub path: String,
     pub name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(
+        rename = "genericName",
+        default,
+        skip_serializing_if = "String::is_empty"
+    )]
     pub generic_name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub comment: String,
@@ -56,7 +60,7 @@ pub struct Entry {
         skip_serializing_if = "String::is_empty"
     )]
     pub startup_wm_class: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(rename = "tryExec", default, skip_serializing_if = "String::is_empty")]
     pub try_exec: String,
     #[serde(rename = "dbusActivatable", default, skip_serializing_if = "is_false")]
     pub dbus_activatable: bool,
