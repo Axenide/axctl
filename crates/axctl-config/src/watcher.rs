@@ -21,23 +21,25 @@ struct Shared {
 }
 
 impl Shared {
-    fn update_watched_files(&mut self) {
+    fn update_watched_files(&mut self) -> Vec<String> {
+        let mut messages = Vec::new();
         let paths = resolve_include_paths(&self.config_path);
         let new_watched: HashSet<PathBuf> = paths.iter().map(PathBuf::from).collect();
         for path in &new_watched {
             // Re-adding is idempotent; it also self-heals watches lost
             // to rename/unlink. Missing files are not an error.
             if let Err(err) = self.watcher.watch(path, RecursiveMode::NonRecursive) {
-                println!(
+                messages.push(format!(
                     "[axctl-config] Warning: cannot watch {}: {err}",
                     path.display()
-                );
+                ));
             }
         }
         for old in self.watched.difference(&new_watched) {
             let _ = self.watcher.unwatch(old);
         }
         self.watched = new_watched;
+        messages
     }
 }
 
@@ -58,20 +60,23 @@ impl ConfigWatcher {
         })
     }
 
-    pub fn start(&mut self, path: String, callback: ConfigCallback) {
+    pub fn start(&mut self, path: String, callback: ConfigCallback) -> Result<(), String> {
         let (sender, receiver) = mpsc::channel::<notify::Result<notify::Event>>();
         let watcher = notify::recommended_watcher(move |res| {
             let _ = sender.send(res);
         })
-        .expect("create config watcher");
+        .map_err(|e| e.to_string())?;
         let shared = Arc::new(Mutex::new(Shared {
             watcher,
             watched: HashSet::new(),
             config_path: path.clone(),
         }));
-        {
+        let messages = {
             let mut guard = shared.lock().unwrap();
-            guard.update_watched_files();
+            guard.update_watched_files()
+        };
+        for message in messages {
+            println!("{message}");
         }
         let stop = self.stop.clone();
         let thread_shared = shared.clone();
@@ -79,6 +84,7 @@ impl ConfigWatcher {
             watcher_loop(receiver, thread_shared, path, callback, stop);
         }));
         self.shared = Some(shared);
+        Ok(())
     }
 
     pub fn stop(&mut self) {
@@ -132,8 +138,11 @@ fn watcher_loop(
                         .first()
                         .map(|p| p.display().to_string())
                         .unwrap_or_default();
+                    let messages = shared.lock().unwrap().update_watched_files();
                     println!("[axctl-config] Watch invalidated for {name} ({op}), re-registering");
-                    shared.lock().unwrap().update_watched_files();
+                    for message in messages {
+                        println!("{message}");
+                    }
                 }
                 pending_deadline = Some(Instant::now() + DEBOUNCE);
             }
@@ -159,8 +168,11 @@ fn reload(shared: &Arc<Mutex<Shared>>, config_path: &str, callback: &ConfigCallb
             println!("[axctl-config] Error reloading config: {err}");
         }
         Ok(cfg) => {
+            let messages = shared.lock().unwrap().update_watched_files();
             println!("[axctl-config] Config reloaded from {config_path}");
-            shared.lock().unwrap().update_watched_files();
+            for message in messages {
+                println!("{message}");
+            }
             callback(&cfg);
         }
     }
@@ -183,19 +195,21 @@ mod tests {
         let hits = Arc::new(AtomicUsize::new(0));
         let hits2 = hits.clone();
         let mut watcher = ConfigWatcher::new().unwrap();
-        watcher.start(
-            path.to_string_lossy().into_owned(),
-            Arc::new(move |cfg: &TomlConfig| {
-                hits2.fetch_add(1, Ordering::SeqCst);
-                let value = cfg
-                    .appearance
-                    .as_ref()
-                    .and_then(|a| a.gaps.as_ref())
-                    .and_then(|g| g.inner)
-                    .unwrap_or(-1);
-                let _ = sender.send(value);
-            }),
-        );
+        watcher
+            .start(
+                path.to_string_lossy().into_owned(),
+                Arc::new(move |cfg: &TomlConfig| {
+                    hits2.fetch_add(1, Ordering::SeqCst);
+                    let value = cfg
+                        .appearance
+                        .as_ref()
+                        .and_then(|a| a.gaps.as_ref())
+                        .and_then(|g| g.inner)
+                        .unwrap_or(-1);
+                    let _ = sender.send(value);
+                }),
+            )
+            .unwrap();
 
         std::thread::sleep(Duration::from_millis(100));
         std::fs::write(&path, "[appearance.gaps]\ninner = 42\n").unwrap();
