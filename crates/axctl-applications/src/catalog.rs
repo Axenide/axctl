@@ -345,21 +345,32 @@ impl Catalog {
                 if thread_stop.load(Ordering::SeqCst) {
                     return;
                 }
+                // Check the debounce deadline every iteration: under a
+                // flood of (filtered) Access events a timeout-only check
+                // may not fire for long stretches.
+                if deadline.is_some_and(|d| Instant::now() >= d) {
+                    deadline = None;
+                    let before = catalog.list();
+                    if catalog.refresh().is_ok() {
+                        let after = catalog.list();
+                        if after != before {
+                            on_change(after);
+                        }
+                    }
+                }
                 match receiver.recv_timeout(Duration::from_millis(50)) {
-                    Ok(Ok(_event)) => {
-                        deadline = Some(Instant::now() + Duration::from_millis(150));
+                    Ok(Ok(event)) => {
+                        // Reading .desktop files during refresh must not
+                        // retrigger the watcher (notify reports Access/Open
+                        // events that fsnotify never delivered).
+                        if !matches!(event.kind, notify::EventKind::Access(_)) {
+                            deadline = Some(Instant::now() + Duration::from_millis(150));
+                        }
                     }
                     Ok(Err(err)) => {
                         eprintln!("[applications] watcher: {err}");
                     }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        if deadline.is_some_and(|d| Instant::now() >= d) {
-                            deadline = None;
-                            if catalog.refresh().is_ok() {
-                                on_change(catalog.list());
-                            }
-                        }
-                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 }
             }
@@ -541,5 +552,109 @@ mod tests {
         let catalog = Catalog::with_dirs(vec![dir.to_string_lossy().into_owned()]).unwrap();
         assert_eq!(catalog.list()[0].id, "kde-tool.desktop");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn watcher_emits_once_per_real_change_and_not_on_reads() {
+        let dir = temp_apps_dir();
+        write_entry(&dir, "foot.desktop", "Foot", "");
+        let catalog = Catalog::with_dirs(vec![dir.to_string_lossy().into_owned()]).unwrap();
+        let changes = Arc::new(AtomicUsize::new(0));
+        let changes_cb = changes.clone();
+        let mut handle = catalog
+            .start_watching(Arc::new(move |_entries| {
+                changes_cb.fetch_add(1, Ordering::SeqCst);
+            }))
+            .unwrap();
+
+        // Reads from refresh/list must not retrigger events (the storm).
+        for _ in 0..5 {
+            catalog.refresh().unwrap();
+            catalog.list();
+        }
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(
+            changes.load(Ordering::SeqCst),
+            0,
+            "read-only activity must not emit"
+        );
+
+        write_entry(&dir, "new.desktop", "NewApp", "");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while changes.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(changes.load(Ordering::SeqCst), 1, "one change expected");
+
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(
+            changes.load(Ordering::SeqCst),
+            1,
+            "no duplicate events expected"
+        );
+        handle.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod flood_repro_tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn watcher_fires_under_access_flood() {
+        let dir = std::env::temp_dir().join(format!("axctl-flood-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("base.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Base\nExec=/bin/true\nCategories=Utility;\n",
+        )
+        .unwrap();
+        let catalog = Catalog::with_dirs(vec![dir.to_string_lossy().into_owned()]).unwrap();
+        let fired = Arc::new(AtomicBool::new(false));
+        let fired_cb = fired.clone();
+        let mut handle = catalog
+            .start_watching(Arc::new(move |_entries| {
+                fired_cb.store(true, Ordering::SeqCst);
+            }))
+            .unwrap();
+
+        // Flood: continuously read all system desktop files.
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_read = stop.clone();
+        let reader = std::thread::spawn(move || {
+            let mut files: Vec<PathBuf> = Vec::new();
+            if let Ok(rd) = std::fs::read_dir("/usr/share/applications") {
+                for e in rd.flatten() {
+                    files.push(e.path());
+                }
+            }
+            while !stop_read.load(Ordering::SeqCst) {
+                for f in &files {
+                    let _ = std::fs::read(f);
+                }
+            }
+        });
+
+        std::thread::sleep(Duration::from_millis(500));
+        std::fs::write(
+            dir.join("new.desktop"),
+            "[Desktop Entry]\nType=Application\nName=NewApp\nExec=/bin/true\nCategories=Utility;\n",
+        )
+        .unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !fired.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        stop.store(true, Ordering::SeqCst);
+        let _ = reader.join();
+        handle.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            fired.load(Ordering::SeqCst),
+            "on_change must fire under access flood"
+        );
     }
 }
