@@ -12,6 +12,7 @@
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
+      version = "0.0.21";
     in
     {
       packages = forAllSystems (system:
@@ -19,16 +20,26 @@
           pkgs = import nixpkgs { inherit system; };
         in
         {
-          default = pkgs.buildGoLatestModule {
+          default = pkgs.rustPlatform.buildRustPackage {
             pname = "axctl";
-            version = "0.0.21";
+            inherit version;
+
             src = self;
-            subPackages = [ "." ];
-            ldflags = [
-              "-X"
-              "main.Version=0.0.21"
-            ];
-            vendorHash = "sha256-+yHeNKAQEErCn2UhTyc2TK+m9SDP5bFatM+stf+Je+g=";
+            cargoLock.lockFile = ./Cargo.lock;
+
+            nativeBuildInputs = [ pkgs.pkg-config ];
+            buildInputs = [ pkgs.wayland ];
+
+            # main.rs embeds the release version via option_env! so
+            # `axctl --version` matches the Go ldflag build.
+            AXCTL_VERSION = version;
+
+            doCheck = false;
+
+            meta = {
+              description = "axctl IPC daemon and CLI";
+              mainProgram = "axctl";
+            };
           };
         });
 
@@ -46,6 +57,10 @@
         {
           default = pkgs.mkShell {
             packages = [
+              pkgs.rustc
+              pkgs.cargo
+              pkgs.pkg-config
+              pkgs.wayland
               pkgs.go_latest
               pkgs.gopls
             ];
