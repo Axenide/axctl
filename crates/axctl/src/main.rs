@@ -158,6 +158,7 @@ extern "C" fn on_signal(_signum: i32) {
 
 struct MainStatusProbe {
     applications: bool,
+    media: bool,
 }
 
 impl axctl_server::ServiceStatusProbe for MainStatusProbe {
@@ -165,6 +166,7 @@ impl axctl_server::ServiceStatusProbe for MainStatusProbe {
         axctl_server::ServiceStatusFlags {
             applications: self.applications,
             icons: true,
+            media: self.media,
             ..Default::default()
         }
     }
@@ -288,6 +290,11 @@ fn run_daemon(custom_config: &str) -> i32 {
         Arc::new(axctl_server::DarkmodeHandler::new()),
     );
     let keymon_monitor = Arc::new(axctl_keymon::Monitor::new());
+    let (media_client, media_connect_error): (Option<Arc<axctl_mpris::Client>>, Option<String>) =
+        match axctl_mpris::Client::connect() {
+            Ok(client) => (Some(Arc::new(client)), None),
+            Err(err) => (None, Some(err)),
+        };
     let catalog: Option<Arc<axctl_applications::Catalog>> = match axctl_applications::Catalog::new()
     {
         Ok(catalog) => Some(Arc::new(catalog)),
@@ -305,6 +312,15 @@ fn run_daemon(custom_config: &str) -> i32 {
         axctl_server::Category::Icon,
         Arc::new(axctl_server::IconHandler::new(icon_resolver)),
     );
+    handlers.insert(
+        axctl_server::Category::Media,
+        Arc::new(axctl_server::MediaHandler::new(
+            media_client
+                .clone()
+                .map(|client| client as Arc<dyn axctl_server::MediaClient>),
+            media_connect_error.clone(),
+        )),
+    );
     let brightness_service = Arc::new(axctl_brightness::Service::new(Default::default()));
     brightness_service.warm();
     handlers.insert(
@@ -321,6 +337,7 @@ fn run_daemon(custom_config: &str) -> i32 {
             keymon_status: Some(keymon_monitor.clone() as Arc<dyn axctl_server::KeymonStatusProbe>),
             status_probe: Some(Arc::new(MainStatusProbe {
                 applications: catalog.is_some(),
+                media: media_client.is_some(),
             })),
             ..Default::default()
         },
@@ -357,6 +374,27 @@ fn run_daemon(custom_config: &str) -> i32 {
         })) {
             Ok(handle) => apps_watch = Some(handle),
             Err(err) => println!("Warning: Failed to watch application entries: {err}"),
+        }
+    }
+
+    let mut media_watch: Option<axctl_mpris::WatchHandle> = None;
+    if let Some(client) = &media_client {
+        let hub_cb = server.hub();
+        match client.watch(Arc::new(move |event: axctl_mpris::Event| {
+            let method = match event.kind.as_str() {
+                "added" => "Event.MediaPlayerAdded",
+                "removed" => "Event.MediaPlayerRemoved",
+                "changed" => "Event.MediaPlayerChanged",
+                "seeked" => "Event.MediaSeeked",
+                _ => return,
+            };
+            hub_cb.broadcast_standalone(
+                method,
+                serde_json::to_value(&event).unwrap_or(serde_json::Value::Null),
+            );
+        })) {
+            Ok(handle) => media_watch = Some(handle),
+            Err(err) => println!("Warning: Failed to watch MPRIS players: {err}"),
         }
     }
 
@@ -454,6 +492,9 @@ fn run_daemon(custom_config: &str) -> i32 {
         watcher.stop();
     }
     if let Some(mut handle) = apps_watch.take() {
+        handle.stop();
+    }
+    if let Some(mut handle) = media_watch.take() {
         handle.stop();
     }
     brightness_service.close();

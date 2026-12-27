@@ -12,6 +12,7 @@ pub mod dispatch;
 pub mod events;
 pub mod hub;
 pub mod keymon_probe;
+pub mod media;
 pub mod server;
 
 pub use applications::{ApplicationHandler, IconHandler};
@@ -28,6 +29,7 @@ pub use dispatch::{
 };
 pub use events::event_wire_params;
 pub use hub::{EventHub, StateDump};
+pub use media::{MediaClient, MediaHandler};
 pub use server::{
     CategoryHandler, HandlerCtx, KeymonStatusProbe, Server, ServerOptions, ServiceStatusFlags,
     ServiceStatusProbe, StaticServiceStatusProbe,

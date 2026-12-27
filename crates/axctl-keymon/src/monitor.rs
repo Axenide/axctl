@@ -85,6 +85,7 @@ impl Monitor {
         self.inner.set_binds(binds);
     }
 
+    #[allow(dead_code)]
     fn handle_event(&self, event_type: u16, code: u16, value: i32) -> &'static str {
         self.inner.handle_event(event_type, code, value)
     }
@@ -146,6 +147,7 @@ impl MonitorInner {
         self.state.lock().unwrap().binds.clone()
     }
 
+    #[allow(dead_code)]
     fn handle_event(&self, event_type: u16, code: u16, value: i32) -> &'static str {
         self.machine
             .lock()
