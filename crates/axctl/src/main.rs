@@ -346,6 +346,13 @@ fn run_daemon(custom_config: &str) -> i32 {
         )),
     );
     handlers.insert(
+        axctl_server::Category::Screenshot,
+        Arc::new(axctl_server::ScreenshotHandler::new(
+            Arc::new(axctl_screenshot::Service::new()),
+            clipboard_bindings.clone(),
+        )),
+    );
+    handlers.insert(
         axctl_server::Category::Tray,
         Arc::new(axctl_server::TrayHandler::new(tray_service.clone())),
     );
