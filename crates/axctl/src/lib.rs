@@ -1,4 +1,5 @@
 pub mod bundled;
 pub mod docs;
 pub mod goformat;
+pub mod rpc_params;
 pub mod source;
