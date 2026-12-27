@@ -347,20 +347,38 @@ fn capture_window_surface_ext(
         return Err("capture session reported size 0".to_string());
     }
 
-    let stride = width as i32 * 4;
-    let size = stride as i64 * height as i64;
-    let fd = memfd_frame(size)?;
-    let mapped = Mmap::new(&fd, size as usize)?;
-    let pool = shm.create_pool(fd.as_fd(), size as i32, &qh, ());
+    let stride_u64 = (width as u64).checked_mul(4).ok_or_else(|| {
+        format!(
+            "invalid screencopy buffer {width}x{height} stride {}",
+            width as u64 * 4
+        )
+    });
+    let geom = match stride_u64.and_then(|s| image::checked_frame_geometry(width, height, s)) {
+        Ok(g) => g,
+        Err(e) => {
+            session.destroy();
+            source.destroy();
+            return Err(e);
+        }
+    };
+    let stride = geom.stride;
+    let fd = memfd_frame(geom.size)?;
+    let mapped = Mmap::new(
+        &fd,
+        usize::try_from(geom.size)
+            .map_err(|_| format!("screencopy buffer size {} out of range", geom.size))?,
+    )?;
+    let pool = shm.create_pool(fd.as_fd(), geom.size_i32, &qh, ());
     let buffer = pool.create_buffer(
         0,
-        width as i32,
-        height as i32,
+        geom.width,
+        geom.height,
         stride,
         shm_format(format),
         &qh,
         (),
     );
+    let (frame_width, frame_height) = (geom.width, geom.height);
     let frame_state = Arc::new(Mutex::new(ExtFrameState::default()));
     let frame = session.create_frame(&qh, frame_state.clone());
     frame.attach_buffer(&buffer);
@@ -381,8 +399,8 @@ fn capture_window_surface_ext(
             image::convert_frame(
                 mapped.as_slice(),
                 format,
-                width as i32,
-                height as i32,
+                frame_width,
+                frame_height,
                 stride,
                 f.transform as i32,
                 false,
@@ -701,19 +719,25 @@ fn capture_window_export(app_id: &str, title: &str, overlay_cursor: bool) -> Res
         (f.buffer.unwrap(), f.y_invert)
     };
 
-    let size = buf_info.stride as i64 * buf_info.height as i64;
-    let fd = memfd_frame(size)?;
-    let mapped = Mmap::new(&fd, size as usize)?;
-    let pool = shm.create_pool(fd.as_fd(), size as i32, &qh, ());
+    let geom =
+        image::checked_frame_geometry(buf_info.width, buf_info.height, buf_info.stride as u64)?;
+    let fd = memfd_frame(geom.size)?;
+    let mapped = Mmap::new(
+        &fd,
+        usize::try_from(geom.size)
+            .map_err(|_| format!("screencopy buffer size {} out of range", geom.size))?,
+    )?;
+    let pool = shm.create_pool(fd.as_fd(), geom.size_i32, &qh, ());
     let buffer: WlBuffer = pool.create_buffer(
         0,
-        buf_info.width as i32,
-        buf_info.height as i32,
-        buf_info.stride as i32,
+        geom.width,
+        geom.height,
+        geom.stride,
         shm_format(buf_info.format),
         &qh,
         (),
     );
+    let (frame_width, frame_height, frame_stride) = (geom.width, geom.height, geom.stride);
     frame.copy(&buffer, 1);
     let _ = conn.flush();
 
@@ -729,9 +753,9 @@ fn capture_window_export(app_id: &str, title: &str, overlay_cursor: bool) -> Res
             image::convert_frame(
                 mapped.as_slice(),
                 buf_info.format,
-                buf_info.width as i32,
-                buf_info.height as i32,
-                buf_info.stride as i32,
+                frame_width,
+                frame_height,
+                frame_stride,
                 0,
                 y_invert,
             )

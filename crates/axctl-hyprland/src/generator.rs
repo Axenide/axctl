@@ -9,21 +9,36 @@ fn bool_str(v: bool) -> &'static str {
     if v { "true" } else { "false" }
 }
 
+fn is_valid_hex_part(part: &str) -> bool {
+    let hex = part.strip_prefix('#').unwrap_or(part);
+    !hex.is_empty() && hex.as_bytes().iter().all(|b| b.is_ascii_hexdigit())
+}
+
 pub(crate) fn format_hyprland_color(hex_str: &str) -> String {
     if hex_str.is_empty() {
         return "rgba(00000000)".to_string();
     }
     let hex_str = hex_str.strip_prefix('#').unwrap_or(hex_str);
-    let (mut r, mut g, mut b, mut a) = ("00", "00", "00", "ff");
-    if hex_str.len() >= 6 {
-        r = &hex_str[0..2];
-        g = &hex_str[2..4];
-        b = &hex_str[4..6];
+    let bytes = hex_str.as_bytes();
+    if bytes.is_empty() || !bytes.iter().all(|b| b.is_ascii_hexdigit()) {
+        return "rgba(00000000)".to_string();
     }
-    if hex_str.len() == 8 {
-        a = &hex_str[6..8];
+    let (mut r, mut g, mut b, mut a): (&[u8], &[u8], &[u8], &[u8]) = (b"00", b"00", b"00", b"ff");
+    if bytes.len() >= 6 {
+        r = &bytes[0..2];
+        g = &bytes[2..4];
+        b = &bytes[4..6];
     }
-    format!("rgba({r}{g}{b}{a})")
+    if bytes.len() == 8 {
+        a = &bytes[6..8];
+    }
+    format!(
+        "rgba({}{}{}{})",
+        std::str::from_utf8(r).unwrap_or("00"),
+        std::str::from_utf8(g).unwrap_or("00"),
+        std::str::from_utf8(b).unwrap_or("00"),
+        std::str::from_utf8(a).unwrap_or("ff")
+    )
 }
 
 /// Returns (colors, angle); angle keeps its `deg` suffix, like Go.
@@ -42,7 +57,8 @@ pub(crate) fn parse_color_string(s: &str) -> (String, String) {
             colors.push(part.to_string());
             continue;
         }
-        if part.starts_with('#') || part.len() == 6 || part.len() == 8 {
+        if (part.starts_with('#') || part.len() == 6 || part.len() == 8) && is_valid_hex_part(part)
+        {
             colors.push(format_hyprland_color(part));
         }
     }
@@ -473,6 +489,13 @@ mod tests {
         let (colors, angle) = parse_color_string("#ff0000 #00ff00 45deg");
         assert_eq!(colors, "rgba(ff0000ff) rgba(00ff00ff)");
         assert_eq!(angle, "45deg");
+        assert_eq!(format_hyprland_color("#aééé"), "rgba(00000000)");
+        assert_eq!(parse_color_string("#aééé"), (String::new(), String::new()));
+        assert_eq!(
+            parse_color_string("#gggggg"),
+            (String::new(), String::new())
+        );
+        assert_eq!(parse_color_string("ééé"), (String::new(), String::new()));
     }
 
     #[test]

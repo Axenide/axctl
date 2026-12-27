@@ -405,7 +405,11 @@ impl ScreencopyConnection {
 }
 
 fn logical_dimension(physical: i32, scale: i32) -> i32 {
-    (physical + scale / 2) / scale
+    if scale <= 0 {
+        return physical;
+    }
+    ((physical as i64 + scale as i64 / 2) / scale as i64).clamp(i32::MIN as i64, i32::MAX as i64)
+        as i32
 }
 
 pub(crate) fn connect(overlay_cursor: bool) -> Result<ScreencopyConnection, String> {
@@ -513,19 +517,25 @@ fn capture_output(
         (f.buffer.unwrap(), f.y_invert)
     };
 
-    let size = buf_info.stride as i64 * buf_info.height as i64;
-    let fd = memfd_frame(size)?;
-    let mapped = Mmap::new(&fd, size as usize)?;
-    let pool = shm.create_pool(fd.as_fd(), size as i32, qh, ());
+    let geom =
+        image::checked_frame_geometry(buf_info.width, buf_info.height, buf_info.stride as u64)?;
+    let fd = memfd_frame(geom.size)?;
+    let mapped = Mmap::new(
+        &fd,
+        usize::try_from(geom.size)
+            .map_err(|_| format!("screencopy buffer size {} out of range", geom.size))?,
+    )?;
+    let pool = shm.create_pool(fd.as_fd(), geom.size_i32, qh, ());
     let buffer = pool.create_buffer(
         0,
-        buf_info.width as i32,
-        buf_info.height as i32,
-        buf_info.stride as i32,
+        geom.width,
+        geom.height,
+        geom.stride,
         shm_format(buf_info.format),
         qh,
         (),
     );
+    let (frame_width, frame_height, frame_stride) = (geom.width, geom.height, geom.stride);
     frame.copy(&buffer);
     let _ = conn.flush();
     let result = pump(
@@ -549,9 +559,9 @@ fn capture_output(
             image::convert_frame(
                 mapped.as_slice(),
                 buf_info.format,
-                buf_info.width as i32,
-                buf_info.height as i32,
-                buf_info.stride as i32,
+                frame_width,
+                frame_height,
+                frame_stride,
                 out.transform,
                 y_invert,
             )
@@ -571,7 +581,8 @@ pub(crate) fn shm_format(format: u32) -> WlShmFormat {
     }
 }
 
-pub(crate) fn memfd_frame(size: i64) -> Result<OwnedFd, String> {
+pub(crate) fn memfd_frame(size: u64) -> Result<OwnedFd, String> {
+    let size_i64 = i64::try_from(size).map_err(|_| format!("memfd size {size} out of range"))?;
     let name = std::ffi::CString::new("axctl-screenshot").unwrap();
     let fd = unsafe { libc::memfd_create(name.as_ptr(), 0) };
     if fd < 0 {
@@ -581,7 +592,7 @@ pub(crate) fn memfd_frame(size: i64) -> Result<OwnedFd, String> {
         ));
     }
     let owned = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
-    if unsafe { libc::ftruncate(fd, size as libc::off_t) } != 0 {
+    if unsafe { libc::ftruncate(fd, size_i64 as libc::off_t) } != 0 {
         return Err(format!(
             "memfd resize failed: {}",
             go_io_error(&std::io::Error::last_os_error())
