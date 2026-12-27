@@ -29,12 +29,15 @@ pub struct HandlerCtx {
     pub hub: EventHub,
     pub overview_open: Arc<RwLock<Option<bool>>>,
     pub keymon_status: Option<Arc<dyn KeymonStatusProbe>>,
+    pub cfg_state: Arc<axctl_config::ConfigState>,
+    pub apply_mu: Arc<std::sync::Mutex<()>>,
 }
 
-/// Narrow port for `System.KeymonStatus`, supplied by the keymon
-/// context through the composition root.
+/// Narrow port for the keymon context, supplied through the
+/// composition root: status reporting plus modifier-alone bind sync.
 pub trait KeymonStatusProbe: Send + Sync {
     fn status_json(&self) -> Box<RawValue>;
+    fn set_binds(&self, _binds: &std::collections::HashMap<String, String>) {}
 }
 
 /// One service category (for example `Window.`): the server routes by
@@ -108,7 +111,7 @@ pub struct Server {
     bundle: Bundle,
     cfg_state: Arc<ConfigState>,
     /// Serializes config mutations (plan -> write/compositor -> commit).
-    pub apply_mu: std::sync::Mutex<()>,
+    pub apply_mu: Arc<std::sync::Mutex<()>>,
     socket_path: PathBuf,
     cache: Arc<StateCache>,
     overview_open: Arc<RwLock<Option<bool>>>,
@@ -167,7 +170,7 @@ impl Server {
         Self {
             bundle,
             cfg_state: Arc::new(ConfigState::new()),
-            apply_mu: std::sync::Mutex::new(()),
+            apply_mu: Arc::new(std::sync::Mutex::new(())),
             socket_path,
             cache,
             overview_open,
@@ -200,6 +203,7 @@ impl Server {
     /// startup/reload apply).
     pub fn seed_config_state(&self, payload: ConfigUniversal) {
         self.cfg_state.seed(payload);
+        self.sync_key_monitor();
     }
 
     pub fn socket_path(&self) -> &PathBuf {
@@ -213,7 +217,26 @@ impl Server {
             hub: self.hub.clone(),
             overview_open: self.overview_open.clone(),
             keymon_status: self.keymon_status.clone(),
+            cfg_state: self.cfg_state.clone(),
+            apply_mu: self.apply_mu.clone(),
         }
+    }
+
+    /// Re-registers modifier-alone binds with keymon (niri only, where
+    /// the compositor cannot express released-alone semantics).
+    pub fn sync_key_monitor(&self) {
+        let Some(probe) = &self.keymon_status else {
+            return;
+        };
+        if self.bundle.backend_name() != "niri" {
+            probe.set_binds(&std::collections::HashMap::new());
+            return;
+        }
+        let binds = match self.cfg_state.current() {
+            Some(payload) => axctl_config::keymon_binds_from_payload(&payload),
+            None => std::collections::HashMap::new(),
+        };
+        probe.set_binds(&binds);
     }
 
     fn service_status(&self) -> Box<RawValue> {

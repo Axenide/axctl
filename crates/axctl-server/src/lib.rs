@@ -4,6 +4,7 @@
 //! category and owns subscribed-connection ordering.
 
 pub mod compositor;
+pub mod config_rpc;
 pub mod dispatch;
 pub mod events;
 pub mod hub;
@@ -13,6 +14,7 @@ pub use compositor::{
     LayoutHandler, MonitorHandler, SystemHandler, WindowHandler, WorkspaceHandler,
     compositor_handlers,
 };
+pub use config_rpc::ConfigRpcHandler;
 pub use dispatch::{
     COMPOSITOR_PREFIXES, COMPOSITOR_SYSTEM_METHODS, Category, IDLE_ACTIONS, is_idle_action,
     method_requires_compositor, route_for_method,

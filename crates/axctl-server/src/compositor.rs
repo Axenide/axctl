@@ -717,6 +717,8 @@ mod tests {
             cache,
             overview_open: Arc::new(RwLock::new(None)),
             keymon_status: None,
+            cfg_state: Arc::new(axctl_config::ConfigState::new()),
+            apply_mu: Arc::new(std::sync::Mutex::new(())),
         }
     }
 
