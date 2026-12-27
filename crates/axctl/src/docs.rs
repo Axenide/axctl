@@ -24,7 +24,10 @@ pub fn bundled_docs_topics() -> Result<Vec<DocsTopic>, String> {
             name = "index".to_string();
         }
         if seen.contains(&name) {
-            return Err(format!("conflicting documentation topic {}", go_quote(&name)));
+            return Err(format!(
+                "conflicting documentation topic {}",
+                go_quote(&name)
+            ));
         }
         seen.insert(name.clone());
         topics.push(DocsTopic {
@@ -68,7 +71,12 @@ pub fn run_docs_command<O: Write, E: Write>(
     let topics = match bundled_docs_topics() {
         Ok(topics) => topics,
         Err(err) => {
-            return report(stderr, command, 1, format!("cannot load documentation: {err}"));
+            return report(
+                stderr,
+                command,
+                1,
+                format!("cannot load documentation: {err}"),
+            );
         }
     };
 
@@ -247,7 +255,10 @@ mod tests {
             }
         }
         assert!(!expected.is_empty());
-        for args in [&["find", "uNiX SoCkEt"][..], &["find", "uNiX", "SoCkEt"][..]] {
+        for args in [
+            &["find", "uNiX SoCkEt"][..],
+            &["find", "uNiX", "SoCkEt"][..],
+        ] {
             let (status, stdout, stderr) = run("docs", args);
             assert_eq!(status, 0, "{args:?} {stderr}");
             assert_eq!(stderr, "");
@@ -298,7 +309,11 @@ mod tests {
             let mut stderr = Vec::new();
             let status = run_docs_command("docs", &args, &mut FailingWriter, &mut stderr);
             assert_eq!(status, 1, "{args:?}");
-            assert!(String::from_utf8(stderr).unwrap().contains("cannot write output"));
+            assert!(
+                String::from_utf8(stderr)
+                    .unwrap()
+                    .contains("cannot write output")
+            );
         }
     }
 }
