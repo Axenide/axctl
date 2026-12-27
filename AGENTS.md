@@ -6,7 +6,7 @@ Axctl is a single Rust binary (workspace `crates/axctl`) with daemon and CLI rol
 
 - Build: `cargo build -p axctl --release` (`make build` is the same and copies the binary to `./axctl`). Avoid `make install` unless explicitly installing: it sudo-installs to `/usr/local/bin/axctl`, deletes the local binary, and adds the target user to the `video`/`i2c` groups brightness needs (same in `install.sh`).
 - Focused tests:
-  - Root CLI/docs/source: `cargo test -p axctl --test docs_source`
+  - Root CLI/docs/source: `cargo test -p axctl --lib` (bundled/docs snapshot tests)
   - One crate/test: `cargo test -p axctl-niri list_windows_parsing`
 - Full tests: `dbus-run-session -- cargo test --workspace`
   - Prefer this over bare `cargo test --workspace`: tray/watcher tests need an isolated session bus; on the ambient user bus they can time out acquiring the StatusNotifierWatcher name.

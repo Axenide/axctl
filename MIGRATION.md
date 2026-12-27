@@ -1,15 +1,14 @@
 # Rust rewrite migration tracker
 
-Branch `rust`. The Go implementation stays untouched (except compile-time
-snapshot additions) until feature parity is reached; every Rust unit lands
-as its own granular commit so it can be reverted independently.
+Branch `rust`. The Go implementation has been removed (see the
+post-parity cleanup note below); every Rust unit landed as its own
+granular commit so it could be reverted independently.
 
-Build/test during migration:
+Build/test after the rewrite:
 
 - Rust: `cargo test --workspace` (live adapter tests are env-gated, e.g.
   `AXCTL_HYPRLAND_LIVE=1 cargo test -p axctl-hyprland --test live -- --nocapture`)
-- Rust binary: `cargo build -p axctl` → `target/debug/axctl`
-- Go (unchanged): `go build -o axctl .`, `dbus-run-session -- go test -count=1 ./...`
+- Rust binary: `cargo build -p axctl` → `target/debug/axctl` (`make build` for release)
 
 ## Architecture decisions (deviations from the crate research)
 
@@ -24,11 +23,13 @@ Build/test during migration:
   `serde`/`serde_json` (wire), `toml` (config), `glob` (includes,
   Go-compatible options), `notify` 9 (config/application watching),
   `base64`, `regex` (source search), `libc` (peer credentials, signals).
-  Planned: `wayland-client` + `wayland-protocols(-wlr)` + `wayland-scanner`
-  for Wayland contexts, `zbus` 6 for D-Bus, `rtnetlink`/`wl-nl80211`,
-  `evdev`, `png`, `aes-gcm`/`sha2` for clipboard history. Pulse audio:
-  evaluate the `pulseaudio` crate's protocol module vs porting the Go
-  tagstruct client (golden-tested) when that context is reached.
+  Adopted for Wayland contexts: `wayland-client` +
+  `wayland-protocols(-wlr)` + `wayland-scanner` (replacing the Go
+  hand-rolled clipboard wire codec and generated bindings), `zbus` 6
+  for D-Bus, `png` for screenshots, `aes-gcm`/`sha2` for clipboard
+  history. The network observer hand-rolls rtnetlink/nl80211 over raw
+  sockets (no extra netlink crates), and the Pulse audio client is a
+  port of the Go tagstruct client rather than using libpulse bindings.
 - **Crate-per-context dependency rules** mirror `arch_test.go`: adapters
   depend only on `axctl-ipc`; `axctl-config` only on `axctl-ipc`;
   `axctl-ipc` on nothing; leaf services must not depend on

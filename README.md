@@ -409,7 +409,7 @@ preserved before restoring the original workspace state.
 ## Development
 
 ```bash
-go test ./...
+cargo test --workspace
 ```
 
 ## License

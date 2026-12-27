@@ -441,7 +441,7 @@ the network service still does not drive BlueZ or ModemManager directly.
 ## Audio
 
 `Audio.*` controls the session sound server through its native PulseAudio
-protocol, spoken directly by axctl (pure Go, no subprocesses, no
+protocol, spoken directly by axctl (pure Rust, no subprocesses, no
 `pactl`/`wpctl` dependency; cookie authentication follows the same
 same-user session rules as other Pulse clients). The same protocol is
 implemented by classic PulseAudio and by PipeWire's `pipewire-pulse`, so
