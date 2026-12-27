@@ -199,10 +199,7 @@ impl Server {
         }
 
         let Some((category, action)) = route_for_method(method) else {
-            return DispatchOutcome::Respond(Response::error(
-                id,
-                axctl_protocol::ERR_METHOD_NOT_FOUND,
-            ));
+            return DispatchOutcome::Respond(Response::from_outcome(id, false, None, None));
         };
 
         if category == Category::System && action == "Subscribe" {

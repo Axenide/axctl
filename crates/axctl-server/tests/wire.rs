@@ -88,7 +88,10 @@ fn unknown_method_answers_method_not_found() {
     let fixture = start(ServerOptions::default());
     let mut client = Client::connect(&fixture.path);
     let line = client.call("{\"id\":1,\"method\":\"Bogus.Method\",\"params\":{}}\n");
-    assert_eq!(line, "{\"id\":1,\"error\":\"method not found\"}\n");
+    assert_eq!(
+        line,
+        "{\"id\":1,\"result\":\"ok\",\"error\":\"method not found\"}\n"
+    );
 }
 
 #[test]

@@ -89,8 +89,10 @@ impl Response {
     }
 
     /// Mirrors the Go dispatch loop: an unhandled method answers
-    /// "method not found", a handler error answers its message, a nil
-    /// result answers "ok", anything else is the result itself.
+    /// "method not found" *alongside* a `"ok"` result (the Go loop sets
+    /// the default result before noticing the error field), a handler
+    /// error answers its message alone, a nil result answers "ok",
+    /// anything else is the result itself.
     pub fn from_outcome(
         id: Value,
         handled: bool,
@@ -98,7 +100,11 @@ impl Response {
         error: Option<String>,
     ) -> Self {
         if !handled {
-            return Self::error(id, ERR_METHOD_NOT_FOUND);
+            return Self {
+                id,
+                result: Some(Value::String(RESULT_OK.to_string())),
+                error: ERR_METHOD_NOT_FOUND.to_string(),
+            };
         }
         if let Some(error) = error {
             return Self::error(id, error);
@@ -208,6 +214,16 @@ impl Formatter for GoFormatter {
             CharEscape::Tab => writer.write_all(br"\t"),
             CharEscape::AsciiControl(byte) => writer.write_all(format!("\\u{byte:04x}").as_bytes()),
         }
+    }
+}
+
+/// Builds a JSON number for a float the way Go marshals `float64`:
+/// integral values become integers (`60`, not `60.0`).
+pub fn f64_value(v: f64) -> Value {
+    if v.fract() == 0.0 && v.abs() <= 9.0e15 {
+        Value::from(v as i64)
+    } else {
+        serde_json::Number::from_f64(v).map_or(Value::Null, Value::Number)
     }
 }
 
@@ -353,7 +369,7 @@ mod tests {
     fn outcome_helper_matches_go_dispatch_loop() {
         assert_eq!(
             text(&to_line(&Response::from_outcome(Value::from(1), false, None, None)).unwrap()),
-            "{\"id\":1,\"error\":\"method not found\"}\n"
+            "{\"id\":1,\"result\":\"ok\",\"error\":\"method not found\"}\n"
         );
         assert_eq!(
             text(
@@ -417,6 +433,13 @@ mod tests {
             text(&line),
             "{\"s\":\"\\u003ca\\u003e\\u0026\\u2028\\b/\"}\n"
         );
+    }
+
+    #[test]
+    fn f64_value_matches_go_float_formatting() {
+        assert_eq!(f64_value(60.0).to_string(), "60");
+        assert_eq!(f64_value(0.5).to_string(), "0.5");
+        assert_eq!(f64_value(1.25).to_string(), "1.25");
     }
 
     #[test]
