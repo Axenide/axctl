@@ -114,14 +114,22 @@ impl Response {
 /// then `Event.*` broadcasts). `params` and `state` are independent: state
 /// broadcasts never carry compositor events outside `State.Dump` state,
 /// standalone events never carry a state dump.
+///
+/// Both payloads are raw JSON so struct field order survives encoding
+/// byte-for-byte (a `serde_json::Value` round trip would sort keys).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Notification {
     pub jsonrpc: String,
     pub method: String,
     #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub params: Option<Value>,
+    pub params: Option<Box<RawValue>>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub state: Option<Value>,
+    pub state: Option<Box<RawValue>>,
+}
+
+fn raw_value<T: Serialize + ?Sized>(value: &T) -> Box<RawValue> {
+    let bytes = to_bytes(value).expect("value serializes");
+    RawValue::from_string(String::from_utf8(bytes).unwrap()).expect("serialized JSON is raw")
 }
 
 impl Notification {
@@ -129,8 +137,23 @@ impl Notification {
         Self {
             jsonrpc: "2.0".to_string(),
             method: method.into(),
-            params,
-            state,
+            params: params.map(|v| raw_value(&v)),
+            state: state.map(|v| raw_value(&v)),
+        }
+    }
+
+    /// Builds a notification whose payloads serialize directly from
+    /// typed values, preserving Go struct field order.
+    pub fn from_serializable<P: Serialize + ?Sized, S: Serialize + ?Sized>(
+        method: impl Into<String>,
+        params: Option<&P>,
+        state: Option<&S>,
+    ) -> Self {
+        Self {
+            jsonrpc: "2.0".to_string(),
+            method: method.into(),
+            params: params.map(raw_value),
+            state: state.map(raw_value),
         }
     }
 
@@ -190,7 +213,7 @@ impl Formatter for GoFormatter {
 
 /// Serializes a value the way Go's `encoding/json` does, including HTML
 /// escaping of `<`, `>` and `&`, so raw output bytes match the Go daemon.
-pub fn to_bytes<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
+pub fn to_bytes<T: Serialize + ?Sized>(value: &T) -> io::Result<Vec<u8>> {
     let mut out = Vec::new();
     let mut ser = serde_json::Serializer::with_formatter(&mut out, GoFormatter);
     value.serialize(&mut ser)?;
@@ -198,7 +221,7 @@ pub fn to_bytes<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
 }
 
 /// Serializes a value plus the trailing newline framing.
-pub fn to_line<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
+pub fn to_line<T: Serialize + ?Sized>(value: &T) -> io::Result<Vec<u8>> {
     let mut out = to_bytes(value)?;
     out.push(b'\n');
     Ok(out)
@@ -298,7 +321,10 @@ pub fn read_value<R: Read>(reader: &mut LimitedReader<R>) -> Result<Option<Value
 }
 
 /// Writes one framed value to a writer.
-pub fn write_value<W: io::Write, T: Serialize>(writer: &mut W, value: &T) -> io::Result<()> {
+pub fn write_value<W: io::Write, T: Serialize + ?Sized>(
+    writer: &mut W,
+    value: &T,
+) -> io::Result<()> {
     writer.write_all(&to_line(value)?)
 }
 
