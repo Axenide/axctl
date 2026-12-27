@@ -22,6 +22,7 @@ axctl-mpris = { path = "crates/axctl-mpris" }
 axctl-keymon = { path = "crates/axctl-keymon" }
 axctl-niri = { path = "crates/axctl-niri" }
 axctl-protocol = { path = "crates/axctl-protocol" }
+axctl-screenshot = { path = "crates/axctl-screenshot" }
 axctl-server = { path = "crates/axctl-server" }
 axctl-transport = { path = "crates/axctl-transport" }
 serde = { version = "1", features = ["derive"] }
