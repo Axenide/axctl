@@ -41,6 +41,7 @@ pub const MAX_BYTES: usize = 16 << 20;
 pub const MAX_FORMATS: usize = 16;
 const MAX_MIME_BYTES: usize = 4096;
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(3);
+const RECEIVE_POLL_SLICE: Duration = Duration::from_millis(250);
 
 const ERR_UNAVAILABLE: &str =
     "Wayland clipboard requires a seat and ext-data-control or wlr-data-control";
@@ -610,8 +611,12 @@ impl Inner {
         if rc != 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }
-        let (read_fd, write_fd) = (fds[0], fds[1]);
-        let write_owned = unsafe { OwnedFd::from_raw_fd(write_fd) };
+        let read_owned = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+        let read_fd = read_owned.as_raw_fd();
+        let write_owned = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+        if self.state.lock().unwrap().generation != generation {
+            return Err("cancelled".to_string());
+        }
         offer.receive(mime, write_owned.as_fd());
         if let Some(conn) = self.wl.lock().unwrap().conn.clone() {
             let _ = conn.flush();
@@ -621,24 +626,22 @@ impl Inner {
         let mut data: Vec<u8> = Vec::new();
         loop {
             if self.state.lock().unwrap().generation != generation {
-                unsafe { libc::close(read_fd) };
                 return Err("cancelled".to_string());
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                unsafe { libc::close(read_fd) };
                 return Err("timed out".to_string());
             }
+            let slice = remaining.min(RECEIVE_POLL_SLICE);
             let mut pfd = libc::pollfd {
                 fd: read_fd,
                 events: libc::POLLIN,
                 revents: 0,
             };
-            let timeout_ms = remaining.as_millis().min(i32::MAX as u128) as i32;
+            let timeout_ms = slice.as_millis().min(i32::MAX as u128) as i32;
             let prc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
             if prc < 0 {
                 let e = std::io::Error::last_os_error();
-                unsafe { libc::close(read_fd) };
                 if e.kind() == std::io::ErrorKind::Interrupted {
                     continue;
                 }
@@ -656,8 +659,9 @@ impl Inner {
                 unsafe { libc::read(read_fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
             if n < 0 {
                 let e = std::io::Error::last_os_error();
-                unsafe { libc::close(read_fd) };
-                if e.kind() == std::io::ErrorKind::Interrupted {
+                if e.kind() == std::io::ErrorKind::Interrupted
+                    || e.kind() == std::io::ErrorKind::WouldBlock
+                {
                     continue;
                 }
                 return Err(e.to_string());
@@ -667,11 +671,9 @@ impl Inner {
             }
             data.extend_from_slice(&buf[..n as usize]);
             if data.len() > budget {
-                unsafe { libc::close(read_fd) };
                 return Err(ERR_PROTOCOL.to_string());
             }
         }
-        unsafe { libc::close(read_fd) };
         Ok(data)
     }
 
@@ -742,6 +744,13 @@ fn serve_fd(fd: OwnedFd, payload: &[u8]) {
     // Non-blocking writes with a 3s overall deadline, like Go's serve.
     let deadline = Instant::now() + TRANSFER_TIMEOUT;
     let raw = fd.as_raw_fd();
+    let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
+    if flags < 0 {
+        return;
+    }
+    if unsafe { libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return;
+    }
     let mut offset = 0usize;
     while offset < payload.len() {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -771,7 +780,9 @@ fn serve_fd(fd: OwnedFd, payload: &[u8]) {
         };
         if n < 0 {
             let e = std::io::Error::last_os_error();
-            if e.kind() == std::io::ErrorKind::Interrupted {
+            if e.kind() == std::io::ErrorKind::Interrupted
+                || e.kind() == std::io::ErrorKind::WouldBlock
+            {
                 continue;
             }
             break;
@@ -807,8 +818,8 @@ impl Manager {
         let qh = queue.handle();
         let display = conn.display();
 
-        let token: [u8; 16] = crate::random_bytes();
-        let marker = format!("application/x-axctl-clipboard-{}-", hex::encode(token));
+        let token = crate::random_bytes::<16>()?;
+        let marker = format!("application/x-axctl-clipboard-{}-", hex::encode(&token));
 
         let inner = Arc::new(Inner {
             state: Mutex::new(State::default()),

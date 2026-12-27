@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use zbus::proxy::MethodFlags;
@@ -51,6 +51,7 @@ fn secret_key_attributes() -> HashMap<String, String> {
 }
 
 static ACCESS: Mutex<()> = Mutex::new(());
+static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
 /// Reads (or optionally creates) the clipboard history key without
 /// prompting or unlocking. Access is serialized process-wide, like Go.
@@ -60,10 +61,12 @@ pub fn secret_key(allow_create: bool) -> Result<Vec<u8>, KeyError> {
     let address = resolve_address()?;
     let _ = address;
 
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| KeyError::Other(e.to_string()))?;
+    let runtime = RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("build tokio runtime")
+    });
     let result = runtime.block_on(async move {
         match tokio::time::timeout(Duration::from_secs(5), secret_key_async(allow_create)).await {
             Ok(result) => result,
@@ -253,7 +256,7 @@ impl Ring<'_> {
             Err(e) => return Err(e),
         }
 
-        let value: [u8; SECRET_SIZE] = crate::random_bytes();
+        let value = crate::random_bytes::<SECRET_SIZE>().map_err(KeyError::Other)?;
         let mut properties: HashMap<String, OwnedVariant> = HashMap::new();
         properties.insert(
             format!("{SECRET_API}Item.Label"),
@@ -266,7 +269,7 @@ impl Ring<'_> {
         let secret = (
             zbus::ObjectPath::try_from(session).map_err(|_| KeyError::Unavailable)?,
             Vec::<u8>::new(),
-            value.to_vec(),
+            value,
             SECRET_MIME.to_string(),
         );
         let (item, prompt): (OwnedObjectPath, OwnedObjectPath) = call(

@@ -7,7 +7,7 @@ use std::fs::{File, OpenOptions};
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
@@ -120,14 +120,13 @@ impl History {
     }
 
     pub fn list(&self) -> Result<Vec<Entry>, String> {
-        let mut inner = self.mu.lock().unwrap();
-        self.unlock(&mut inner, false)?;
+        let (inner, _) = self.lock_and_unlock(false)?;
         Ok(inner.entries.clone())
     }
 
     pub fn read(&self, id: &str) -> Result<HashMap<String, Vec<u8>>, String> {
-        let mut inner = self.mu.lock().unwrap();
-        let aead = match self.unlock(&mut inner, false)? {
+        let (inner, unlocked) = self.lock_and_unlock(false)?;
+        let aead = match unlocked {
             Some(aead) => aead,
             None => Aes256Gcm::new((&[0u8; 32]).into()),
         };
@@ -155,13 +154,17 @@ impl History {
     }
 
     pub fn add(&self, formats: &HashMap<String, Vec<u8>>, date: SystemTime) -> Result<(), String> {
-        let mut inner = self.mu.lock().unwrap();
-        add_inner(self, &mut inner, formats, date)
+        let (entry, data) = prepare_add(formats, date)?;
+        let (mut inner, unlocked) = self.lock_and_unlock(true)?;
+        let aead = match unlocked {
+            Some(aead) => aead,
+            None => Aes256Gcm::new((&[0u8; 32]).into()),
+        };
+        add_inner(self, &mut inner, &aead, entry, data)
     }
 
     pub fn clear(&self) -> Result<(), String> {
-        let mut inner = self.mu.lock().unwrap();
-        let aead = self.unlock(&mut inner, false)?;
+        let (mut inner, aead) = self.lock_and_unlock(false)?;
         if inner.entries.is_empty() {
             return Ok(());
         }
@@ -172,8 +175,7 @@ impl History {
     }
 
     pub fn delete(&self, id: &str) -> Result<(), String> {
-        let mut inner = self.mu.lock().unwrap();
-        let aead = self.unlock(&mut inner, false)?;
+        let (mut inner, aead) = self.lock_and_unlock(false)?;
         let i = entry_index(&inner, id)?;
         let aead = aead.unwrap_or_else(|| Aes256Gcm::new((&[0u8; 32]).into()));
         let removed = vec![inner.entries[i].clone()];
@@ -184,8 +186,7 @@ impl History {
     }
 
     pub fn move_entry(&self, id: &str, position: i64) -> Result<(), String> {
-        let mut inner = self.mu.lock().unwrap();
-        let aead = self.unlock(&mut inner, false)?;
+        let (mut inner, aead) = self.lock_and_unlock(false)?;
         let i = entry_index(&inner, id)?;
         if position < 1 || position > inner.entries.len() as i64 {
             return Err(format!(
@@ -204,12 +205,40 @@ impl History {
         Ok(())
     }
 
+    /// Resolves the key via the provider without holding `mu` (the
+    /// keyring call can take seconds), then locks `mu` and refreshes
+    /// the in-memory index. Retries once if a concurrent operation
+    /// flipped `seen` while the key was being resolved, so the
+    /// allow-create basis matches the locked state.
+    fn lock_and_unlock(
+        &self,
+        create: bool,
+    ) -> Result<(MutexGuard<'_, HistoryInner>, Option<Aes256Gcm>), String> {
+        loop {
+            let cached_seen = self.mu.lock().unwrap().seen;
+            let file_seen = std::fs::symlink_metadata(self.dir_path.join(HISTORY_INDEX)).is_ok();
+            let allow_create = create && !cached_seen && !file_seen;
+            let key_result = (self.key)(allow_create);
+            let mut inner = self.mu.lock().unwrap();
+            if inner.seen != cached_seen {
+                continue;
+            }
+            let aead = self.unlock(&mut inner, create, key_result)?;
+            return Ok((inner, aead));
+        }
+    }
+
     /// Mirrors Go `unlock`: refreshes the in-memory index when the file
     /// or key changed. Returns Ok(None) in the Go `(nil, nil)` case
     /// (no index yet and no key and creation not allowed); callers then
     /// only touch the (empty) entry list.
-    fn unlock(&self, inner: &mut HistoryInner, create: bool) -> Result<Option<Aes256Gcm>, String> {
-        match self.unlock_inner(inner, create) {
+    fn unlock(
+        &self,
+        inner: &mut HistoryInner,
+        create: bool,
+        key_result: Result<Vec<u8>, KeyError>,
+    ) -> Result<Option<Aes256Gcm>, String> {
+        match self.unlock_inner(inner, create, key_result) {
             Ok(v) => Ok(v),
             Err(e) => {
                 clear_index(inner);
@@ -222,6 +251,7 @@ impl History {
         &self,
         inner: &mut HistoryInner,
         create: bool,
+        key_result: Result<Vec<u8>, KeyError>,
     ) -> Result<Option<Aes256Gcm>, String> {
         let index_path = self.dir_path.join(HISTORY_INDEX);
         let stat = std::fs::symlink_metadata(&index_path);
@@ -235,7 +265,7 @@ impl History {
             Err(e) => return Err(format!("stat clipboard history index: {}", io_err_text(e))),
         }
 
-        let key = match (self.key)(create && !inner.seen) {
+        let key = match key_result {
             Ok(key) => key,
             Err(KeyError::NotFound) if !inner.seen && !create => {
                 clear_index(inner);
@@ -390,8 +420,8 @@ impl History {
     }
 
     fn write_encrypted(&self, aead: &Aes256Gcm, name: &str, data: &[u8]) -> Result<(), String> {
-        let id: [u8; 16] = crate::random_bytes();
-        let tmp = format!(".tmp-{}", hex::encode(id));
+        let id = crate::random_bytes::<16>()?;
+        let tmp = format!(".tmp-{}", hex::encode(&id));
         let tmp_path = self.dir_path.join(&tmp);
         let result = (|| -> Result<(), String> {
             let mut f = OpenOptions::new()
@@ -401,7 +431,7 @@ impl History {
                 .open(&tmp_path)
                 .map_err(|e| io_err_text(&e))?;
             use std::io::Write;
-            let sealed = encrypt(aead, name, data);
+            let sealed = encrypt(aead, name, data)?;
             f.write_all(&sealed).map_err(|e| io_err_text(&e))?;
             f.sync_all().map_err(|e| io_err_text(&e))?;
             drop(f);
@@ -413,12 +443,10 @@ impl History {
     }
 }
 
-fn add_inner(
-    history: &History,
-    inner: &mut HistoryInner,
+fn prepare_add(
     formats: &HashMap<String, Vec<u8>>,
     date: SystemTime,
-) -> Result<(), String> {
+) -> Result<(Entry, Vec<u8>), String> {
     if formats.is_empty() || formats.len() > MAX_FORMATS {
         return Err("invalid number of clipboard representations".to_string());
     }
@@ -436,34 +464,38 @@ fn add_inner(
         });
     }
     entry_formats.sort_by(|a, b| a.mime_type.cmp(&b.mime_type));
-    let id: [u8; 16] = crate::random_bytes();
+    let id = crate::random_bytes::<16>()?;
     let entry = Entry {
-        id: hex::encode(id),
+        id: hex::encode(&id),
         date: format_rfc3339(date),
         formats: entry_formats,
     };
-
-    let aead = match history.unlock(inner, true)? {
-        Some(aead) => aead,
-        None => Aes256Gcm::new((&[0u8; 32]).into()),
-    };
-
-    let mut next: Vec<Entry> = vec![entry.clone()];
-    next.extend(inner.entries.iter().cloned());
-    let retained = retained_entries(&next);
-
     let mut data: Vec<u8> = Vec::with_capacity(size);
     for format in &entry.formats {
         data.extend_from_slice(&formats[&format.mime_type]);
     }
+    Ok((entry, data))
+}
+
+fn add_inner(
+    history: &History,
+    inner: &mut HistoryInner,
+    aead: &Aes256Gcm,
+    entry: Entry,
+    data: Vec<u8>,
+) -> Result<(), String> {
+    let mut next: Vec<Entry> = vec![entry.clone()];
+    next.extend(inner.entries.iter().cloned());
+    let retained = retained_entries(&next);
+
     let name = payload_name(&entry.id);
-    history.write_encrypted(&aead, &name, &data)?;
+    history.write_encrypted(aead, &name, &data)?;
     if let Err(e) = history.dir_file.sync_all() {
         let _ = std::fs::remove_file(history.dir_path.join(&name));
         return Err(io_err_text(&e));
     }
     let published_entries: Vec<Entry> = next[..retained].to_vec();
-    match history.commit_index(inner, &aead, published_entries) {
+    match history.commit_index(inner, aead, published_entries) {
         Ok(_) => {}
         Err(e) => {
             let _ = std::fs::remove_file(history.dir_path.join(&name));
@@ -495,8 +527,8 @@ fn aead_tag_len() -> usize {
     16
 }
 
-fn encrypt(aead: &Aes256Gcm, name: &str, data: &[u8]) -> Vec<u8> {
-    let nonce_bytes: [u8; 12] = crate::random_bytes();
+fn encrypt(aead: &Aes256Gcm, name: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+    let nonce_bytes = crate::random_bytes::<12>()?;
     let nonce = Nonce::from_slice(&nonce_bytes);
     let ct = aead
         .encrypt(
@@ -506,11 +538,11 @@ fn encrypt(aead: &Aes256Gcm, name: &str, data: &[u8]) -> Vec<u8> {
                 aad: history_aad(name).as_bytes(),
             },
         )
-        .expect("aes-gcm encrypt");
+        .map_err(|e| e.to_string())?;
     let mut out = Vec::with_capacity(nonce_bytes.len() + ct.len());
     out.extend_from_slice(&nonce_bytes);
     out.extend_from_slice(&ct);
-    out
+    Ok(out)
 }
 
 fn decrypt(aead: &Aes256Gcm, name: &str, data: &[u8]) -> Result<Vec<u8>, String> {

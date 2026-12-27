@@ -45,10 +45,28 @@ pub(crate) fn go_io_error_text(e: &std::io::Error) -> String {
 }
 
 /// Reads cryptographically random bytes (Go `crypto/rand` equivalent).
-pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
-    use std::io::Read;
-    let mut buf = [0u8; N];
-    let mut f = std::fs::File::open("/dev/urandom").expect("open /dev/urandom");
-    f.read_exact(&mut buf).expect("read /dev/urandom");
-    buf
+pub(crate) fn random_bytes<const N: usize>() -> Result<Vec<u8>, String> {
+    let mut buf = vec![0u8; N];
+    let mut filled = 0usize;
+    while filled < N {
+        let rc = unsafe {
+            libc::getrandom(
+                buf[filled..].as_mut_ptr() as *mut libc::c_void,
+                N - filled,
+                0,
+            )
+        };
+        if rc < 0 {
+            let e = std::io::Error::last_os_error();
+            if e.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(format!("read random bytes: {}", go_io_error_text(&e)));
+        }
+        if rc == 0 {
+            return Err("read random bytes: input/output error".to_string());
+        }
+        filled += rc as usize;
+    }
+    Ok(buf)
 }
