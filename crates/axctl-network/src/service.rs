@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use tokio::sync::mpsc as tokio_mpsc;
 
@@ -216,20 +217,34 @@ impl Service {
 
     pub fn start(&self) {
         {
-            let mut state = self.inner.state.lock().unwrap();
+            let state = self.inner.state.lock().unwrap();
             if state.disabled || state.started {
                 return;
             }
-            state.started = true;
         }
-        let _ = runtime::call::<()>(&self.inner, |reply| Command::StartWatchers { reply });
+        match runtime::call::<()>(&self.inner, |reply| Command::StartWatchers { reply }) {
+            Ok(()) => {
+                self.inner.state.lock().unwrap().started = true;
+            }
+            Err(e) => {
+                self.inner.state.lock().unwrap().started = false;
+                eprintln!("[network] start watchers: {e}");
+            }
+        }
     }
 
     pub fn close(&self) -> Result<(), String> {
         self.inner.shutdown.store(true, Ordering::SeqCst);
         let _ = runtime::call::<()>(&self.inner, |reply| Command::Shutdown { reply });
         if let Some(handle) = self.thread.lock().unwrap().take() {
-            let _ = handle.join();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = handle.join();
+                let _ = tx.send(());
+            });
+            if rx.recv_timeout(Duration::from_secs(5)).is_err() {
+                eprintln!("[network] timed out waiting for runtime thread to stop");
+            }
         }
         *self.inner.backend_tx.lock().unwrap() = None;
         Ok(())

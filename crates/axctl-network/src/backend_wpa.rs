@@ -18,10 +18,27 @@ use crate::types::{
 
 pub const BACKEND_WPA: &str = "wpa_supplicant";
 
+#[derive(Clone)]
 pub struct WpaBackend {
     pub control_dir: String,
     pub runtime_dir: String,
-    counter: AtomicU64,
+    counter: Arc<AtomicU64>,
+}
+
+struct TempSocketPath {
+    path: String,
+}
+
+impl TempSocketPath {
+    fn path(&self) -> &str {
+        &self.path
+    }
+}
+
+impl Drop for TempSocketPath {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 impl Default for WpaBackend {
@@ -46,7 +63,7 @@ impl WpaBackend {
         Self {
             control_dir,
             runtime_dir,
-            counter: AtomicU64::new(0),
+            counter: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -105,11 +122,13 @@ impl WpaBackend {
         )
     }
 
-    fn dial(&self, socket_path: &str) -> Result<(UnixDatagram, String), String> {
-        let local = self.local_path(socket_path);
-        let _ = std::fs::remove_file(&local);
-        let conn =
-            UnixDatagram::bind(&local).map_err(|e| format!("bind {}: {}", local, go_errno(&e)))?;
+    fn dial(&self, socket_path: &str) -> Result<(UnixDatagram, TempSocketPath), String> {
+        let local = TempSocketPath {
+            path: self.local_path(socket_path),
+        };
+        let _ = std::fs::remove_file(local.path());
+        let conn = UnixDatagram::bind(local.path())
+            .map_err(|e| format!("bind {}: {}", local.path(), go_errno(&e)))?;
         conn.set_read_timeout(Some(Duration::from_secs(10)))
             .map_err(|e| go_errno(&e))?;
         conn.set_write_timeout(Some(Duration::from_secs(10)))
@@ -120,10 +139,9 @@ impl WpaBackend {
     }
 
     pub fn request(&self, socket_path: &str, cmd: &str) -> Result<String, String> {
-        let (conn, local) = self.dial(socket_path)?;
+        let (conn, _local) = self.dial(socket_path)?;
         let result = request_on_conn(&conn, cmd);
         drop(conn);
-        let _ = std::fs::remove_file(&local);
         result
     }
 
@@ -424,13 +442,24 @@ impl WpaBackend {
         for s in socks {
             let emit = emit.clone();
             let shutdown = shutdown.clone();
-            let backend = WpaBackend {
-                control_dir: self.control_dir.clone(),
-                runtime_dir: self.runtime_dir.clone(),
-                counter: AtomicU64::new(0),
-            };
+            let backend = self.clone();
             handles.push(std::thread::spawn(move || {
-                let _ = backend.watch_socket(&s, &emit, &shutdown);
+                let mut backoff = Duration::from_secs(1);
+                loop {
+                    if shutdown.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let started = std::time::Instant::now();
+                    let _ = backend.watch_socket(&s, &emit, &shutdown);
+                    if shutdown.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    if started.elapsed() > Duration::from_secs(30) {
+                        backoff = Duration::from_secs(1);
+                    }
+                    sleep_while_shutdown(&shutdown, backoff);
+                    backoff = (backoff * 2).min(Duration::from_secs(30));
+                }
             }));
         }
         for h in handles {
@@ -450,19 +479,19 @@ impl WpaBackend {
     ) -> Result<(), String> {
         let emit_fn: &dyn Fn(Event) = emit.as_ref();
         let emit = emit_fn;
-        let (conn, local) = self.dial(socket)?;
+        let (conn, _local) = self.dial(socket)?;
         let result = (|| -> Result<(), String> {
             let resp = request_on_conn(&conn, "ATTACH")?;
             if resp.trim() != "OK" {
                 return Err(format!("{ERR_PERMISSION}: wpa_supplicant ATTACH refused"));
             }
+            conn.set_read_timeout(Some(Duration::from_millis(200)))
+                .map_err(|e| go_errno(&e))?;
             let mut buf = [0u8; 4096];
             loop {
                 if shutdown.load(Ordering::SeqCst) {
                     break;
                 }
-                conn.set_read_timeout(Some(Duration::from_secs(30)))
-                    .map_err(|e| go_errno(&e))?;
                 match conn.recv(&mut buf) {
                     Ok(n) => {
                         let msg = String::from_utf8_lossy(&buf[..n]).into_owned();
@@ -502,8 +531,18 @@ impl WpaBackend {
             Ok(())
         })();
         drop(conn);
-        let _ = std::fs::remove_file(&local);
         result
+    }
+}
+
+fn sleep_while_shutdown(shutdown: &AtomicBool, duration: Duration) {
+    let started = std::time::Instant::now();
+    while started.elapsed() < duration {
+        if shutdown.load(Ordering::SeqCst) {
+            return;
+        }
+        let remaining = duration.saturating_sub(started.elapsed());
+        std::thread::sleep(remaining.min(Duration::from_millis(200)));
     }
 }
 

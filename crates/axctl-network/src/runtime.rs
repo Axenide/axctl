@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_lite::StreamExt;
 use tokio::sync::mpsc as tokio_mpsc;
@@ -219,6 +219,29 @@ pub(crate) fn call<R>(
     }
 }
 
+async fn run_blocking<T>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+{
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => result,
+        Err(_) => Err(format!("{ERR_UNAVAILABLE}: network backend closed")),
+    }
+}
+
+fn sleep_while_shutdown(shutdown: &std::sync::atomic::AtomicBool, duration: Duration) {
+    let started = Instant::now();
+    while started.elapsed() < duration {
+        if shutdown.load(Ordering::SeqCst) {
+            return;
+        }
+        let remaining = duration.saturating_sub(started.elapsed());
+        std::thread::sleep(remaining.min(Duration::from_millis(200)));
+    }
+}
+
 pub(crate) fn run_runtime(
     inner: Arc<ServiceInner>,
     mut rx: tokio_mpsc::UnboundedReceiver<Command>,
@@ -237,6 +260,8 @@ pub(crate) fn run_runtime(
             observer: Arc::new(Observer::new()),
             wpa: Arc::new(WpaBackend::default()),
             watch_started: false,
+            observer_watch_started: false,
+            wpa_watch_started: false,
         };
         while let Some(command) = rx.recv().await {
             match command {
@@ -251,7 +276,10 @@ pub(crate) fn run_runtime(
                                 let c = state.nm_conn().await?;
                                 backend_iwd::probe(&c).await
                             }
-                            ProbeKind::Wpa => state.wpa.probe(),
+                            ProbeKind::Wpa => {
+                                let wpa = state.wpa.clone();
+                                run_blocking(move || wpa.probe()).await
+                            }
                             ProbeKind::Networkd => {
                                 let c = state.nm_conn().await?;
                                 backend_networkd::probe(&c).await
@@ -262,13 +290,16 @@ pub(crate) fn run_runtime(
                     reply.send(result);
                 }
                 Command::ObserverSnapshot { reply } => {
-                    reply.send(state.observer.snapshot());
+                    let observer = state.observer.clone();
+                    reply.send(run_blocking(move || observer.snapshot()).await);
                 }
                 Command::ObserverCachedAPs { device, reply } => {
-                    reply.send(state.observer.cached_access_points(&device));
+                    let observer = state.observer.clone();
+                    reply.send(run_blocking(move || observer.cached_access_points(&device)).await);
                 }
                 Command::ObserverScan { device, reply } => {
-                    reply.send(state.observer.scan_access_points(&device));
+                    let observer = state.observer.clone();
+                    reply.send(run_blocking(move || observer.scan_access_points(&device)).await);
                 }
                 Command::NmListDevices { reply } => {
                     let result = async {
@@ -479,36 +510,44 @@ pub(crate) fn run_runtime(
                     reply.send(result);
                 }
                 Command::WpaListDevices { reply } => {
-                    reply.send(state.wpa.list_devices());
+                    let wpa = state.wpa.clone();
+                    reply.send(run_blocking(move || wpa.list_devices()).await);
                 }
                 Command::WpaAccessPoints {
                     device,
                     scan,
                     reply,
                 } => {
-                    reply.send(state.wpa.access_points(&device, scan));
+                    let wpa = state.wpa.clone();
+                    reply.send(run_blocking(move || wpa.access_points(&device, scan)).await);
                 }
                 Command::WpaConnect { device, req, reply } => {
-                    reply.send(state.wpa.connect_wifi(&device, &req));
+                    let wpa = state.wpa.clone();
+                    reply.send(run_blocking(move || wpa.connect_wifi(&device, &req)).await);
                 }
                 Command::WpaDisconnect { device, reply } => {
-                    reply.send(state.wpa.disconnect_device(&device));
+                    let wpa = state.wpa.clone();
+                    reply.send(run_blocking(move || wpa.disconnect_device(&device)).await);
                 }
                 Command::WpaForget {
                     device,
                     ssid,
                     reply,
                 } => {
-                    reply.send(state.wpa.forget_wifi(&device, &ssid));
+                    let wpa = state.wpa.clone();
+                    reply.send(run_blocking(move || wpa.forget_wifi(&device, &ssid)).await);
                 }
                 Command::WpaProfiles { reply } => {
-                    reply.send(state.wpa.profiles());
+                    let wpa = state.wpa.clone();
+                    reply.send(run_blocking(move || wpa.profiles()).await);
                 }
                 Command::WpaActivate { profile, reply } => {
-                    reply.send(state.wpa.activate_profile(&profile));
+                    let wpa = state.wpa.clone();
+                    reply.send(run_blocking(move || wpa.activate_profile(&profile)).await);
                 }
                 Command::WpaDeactivate { profile, reply } => {
-                    reply.send(state.wpa.deactivate_profile(&profile));
+                    let wpa = state.wpa.clone();
+                    reply.send(run_blocking(move || wpa.deactivate_profile(&profile)).await);
                 }
                 Command::NetworkdListDevices { reply } => {
                     let result = async {
@@ -519,11 +558,20 @@ pub(crate) fn run_runtime(
                     reply.send(result);
                 }
                 Command::StartWatchers { reply } => {
-                    if !state.watch_started {
-                        state.watch_started = true;
-                        state.start_watchers().await;
+                    if state.watch_started {
+                        reply.send(Ok(()));
+                    } else {
+                        match state.start_watchers().await {
+                            Ok(()) => {
+                                state.watch_started = true;
+                                reply.send(Ok(()));
+                            }
+                            Err(e) => {
+                                state.watch_started = false;
+                                reply.send(Err(e));
+                            }
+                        }
                     }
-                    reply.send(Ok(()));
                 }
                 Command::Shutdown { reply } => {
                     reply.send(Ok(()));
@@ -540,6 +588,8 @@ struct RuntimeState {
     observer: Arc<Observer>,
     wpa: Arc<WpaBackend>,
     watch_started: bool,
+    observer_watch_started: bool,
+    wpa_watch_started: bool,
 }
 
 impl RuntimeState {
@@ -548,6 +598,7 @@ impl RuntimeState {
             return Ok(conn.clone());
         }
         let conn = zbus::connection::Builder::system()
+            .method_timeout(Duration::from_secs(30))
             .build()
             .await
             .map_err(|e| format!("{ERR_UNAVAILABLE}: system bus: {e}"))?;
@@ -555,15 +606,16 @@ impl RuntimeState {
         Ok(conn)
     }
 
-    async fn start_watchers(&mut self) {
+    async fn start_watchers(&mut self) -> Result<(), String> {
         let inner = self.inner.clone();
         // Observer rtnetlink watch on a dedicated std thread.
-        {
+        if !self.observer_watch_started {
             let emit_inner = inner.clone();
             std::thread::spawn(move || observer_watch_thread(emit_inner));
+            self.observer_watch_started = true;
         }
         // wpa watch threads.
-        {
+        if !self.wpa_watch_started {
             let wpa = self.wpa.clone();
             let emit_inner = inner.clone();
             std::thread::spawn(move || {
@@ -573,6 +625,7 @@ impl RuntimeState {
                         return;
                     }
                     let watch_inner = emit_inner.clone();
+                    let started = Instant::now();
                     let _ = wpa.watch(
                         Arc::new(move |ev: Event| watch_inner.emit(ev)),
                         emit_inner.shutdown.clone(),
@@ -580,28 +633,32 @@ impl RuntimeState {
                     if emit_inner.shutdown.load(Ordering::SeqCst) {
                         return;
                     }
-                    std::thread::sleep(backoff);
+                    if started.elapsed() > Duration::from_secs(30) {
+                        backoff = Duration::from_secs(1);
+                    }
+                    sleep_while_shutdown(&emit_inner.shutdown, backoff);
                     backoff = (backoff * 2).min(Duration::from_secs(30));
                 }
             });
+            self.wpa_watch_started = true;
         }
         // D-Bus watchers on the runtime.
-        if let Ok(conn) = self.nm_conn().await {
-            let inner_nm = inner.clone();
-            let conn_nm = conn.clone();
-            tokio::spawn(async move {
-                watch_supervisor(inner_nm, conn_nm, WatchKind::Nm).await;
-            });
-            let inner_iwd = inner.clone();
-            let conn_iwd = conn.clone();
-            tokio::spawn(async move {
-                watch_supervisor(inner_iwd, conn_iwd, WatchKind::Iwd).await;
-            });
-            let inner_nd = inner.clone();
-            tokio::spawn(async move {
-                watch_supervisor(inner_nd, conn, WatchKind::Networkd).await;
-            });
-        }
+        let conn = self.nm_conn().await?;
+        let inner_nm = inner.clone();
+        let conn_nm = conn.clone();
+        tokio::spawn(async move {
+            watch_supervisor(inner_nm, conn_nm, WatchKind::Nm).await;
+        });
+        let inner_iwd = inner.clone();
+        let conn_iwd = conn.clone();
+        tokio::spawn(async move {
+            watch_supervisor(inner_iwd, conn_iwd, WatchKind::Iwd).await;
+        });
+        let inner_nd = inner.clone();
+        tokio::spawn(async move {
+            watch_supervisor(inner_nd, conn, WatchKind::Networkd).await;
+        });
+        Ok(())
     }
 }
 
@@ -618,9 +675,13 @@ async fn watch_supervisor(inner: Arc<ServiceInner>, conn: Connection, kind: Watc
         if inner.shutdown.load(Ordering::SeqCst) {
             return;
         }
+        let started = Instant::now();
         let _ = watch_once(&inner, &conn, kind).await;
         if inner.shutdown.load(Ordering::SeqCst) {
             return;
+        }
+        if started.elapsed() > Duration::from_secs(30) {
+            backoff = Duration::from_secs(1);
         }
         tokio::time::sleep(backoff).await;
         backoff = (backoff * 2).min(Duration::from_secs(30));
@@ -710,11 +771,15 @@ fn observer_watch_thread(inner: Arc<ServiceInner>) {
         if inner.shutdown.load(Ordering::SeqCst) {
             return;
         }
+        let started = Instant::now();
         let _ = observer_watch_once(&inner);
         if inner.shutdown.load(Ordering::SeqCst) {
             return;
         }
-        std::thread::sleep(backoff);
+        if started.elapsed() > Duration::from_secs(30) {
+            backoff = Duration::from_secs(1);
+        }
+        sleep_while_shutdown(&inner.shutdown, backoff);
         backoff = (backoff * 2).min(Duration::from_secs(30));
     }
 }
