@@ -8,6 +8,7 @@ description = "Daemon transport loop, request dispatch, and event broadcast"
 [dependencies]
 axctl-applications.workspace = true
 axctl-icons.workspace = true
+axctl-bluetooth.workspace = true
 axctl-brightness.workspace = true
 axctl-clipboard.workspace = true
 axctl-config.workspace = true
