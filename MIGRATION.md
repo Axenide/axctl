@@ -46,12 +46,13 @@ Build/test during migration:
 | `axctl-ipc` domain (types, cache, capability traits, config types) | Done |
 | `axctl-config` (types/paths/loader/state Plan-Commit/handler/apply/watcher) | Done |
 | Compositor handlers Window/Workspace/Monitor/Layout/System/Config | Done (Config handler registered in daemon) |
+| niri adapter (JSON-RPC socket, events, KDL generator) | Done (fake-socket tests; no live niri session here) |
+| Services: darkmode, brightness (sysfs+DDC, live-verified), applications+icons (live-verified), keymon, mpris (zbus, live-verified), notifications (zbus server, private-bus verified) | Done |
 | Hyprland adapter (IPC, events+geometry poll, generators) | Done, live-verified |
 | Mock compositor (`axctl-ipc-mock`) | Done |
-| niri adapter | Pending |
 | Mango adapter (+ dwl-ipc Wayland) | Pending |
 | Wayland client contexts: idle, clipboard manager, screenshot | Pending |
-| Services: applications, icons, notifications, tray, mpris, keymon, brightness, darkmode, network, audio (Pulse), bluetooth, clipboard history | Pending (CLI sides for media/clipboard/screenshot/bluetooth are done) |
+| Services: tray, network, audio (Pulse), bluetooth, clipboard history | Pending (CLI sides for media/clipboard/screenshot/bluetooth are done) |
 | `Service.Status` availability flags | Pending service wiring (currently all false) |
 | Nix packaging (`flake.nix` rust build, vendorHash) | Pending |
 

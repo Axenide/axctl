@@ -154,6 +154,21 @@ impl EventHub {
         }
     }
 
+    /// Broadcasts without a state snapshot, params as pre-encoded raw
+    /// JSON (preserves Go struct field order for event payloads).
+    pub fn broadcast_standalone_raw(&self, method: &str, params: &serde_json::value::RawValue) {
+        if !self.has_clients() {
+            return;
+        }
+        if let Ok(line) = to_line(&Notification::from_serializable(
+            method,
+            Some(params),
+            None::<&serde_json::Value>,
+        )) {
+            self.fanout(line);
+        }
+    }
+
     /// Broadcasts without a state snapshot (service-owned events).
     pub fn broadcast_standalone(&self, method: &str, params: Value) {
         if !self.has_clients() {

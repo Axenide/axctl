@@ -159,6 +159,7 @@ extern "C" fn on_signal(_signum: i32) {
 struct MainStatusProbe {
     applications: bool,
     media: bool,
+    notifications: Option<Arc<axctl_notifications::Service>>,
 }
 
 impl axctl_server::ServiceStatusProbe for MainStatusProbe {
@@ -167,6 +168,10 @@ impl axctl_server::ServiceStatusProbe for MainStatusProbe {
             applications: self.applications,
             icons: true,
             media: self.media,
+            notifications: self
+                .notifications
+                .as_ref()
+                .is_some_and(|service| service.status() == "available"),
             ..Default::default()
         }
     }
@@ -321,6 +326,20 @@ fn run_daemon(custom_config: &str) -> i32 {
             media_connect_error.clone(),
         )),
     );
+    let notifications_service: Option<Arc<axctl_notifications::Service>> =
+        match axctl_notifications::Service::new() {
+            Ok(service) => Some(Arc::new(service)),
+            Err(err) => {
+                println!("Warning: Failed to initialize notification service: {err}");
+                None
+            }
+        };
+    handlers.insert(
+        axctl_server::Category::Notification,
+        Arc::new(axctl_server::NotificationHandler::new(
+            notifications_service.clone(),
+        )),
+    );
     let brightness_service = Arc::new(axctl_brightness::Service::new(Default::default()));
     brightness_service.warm();
     handlers.insert(
@@ -338,6 +357,7 @@ fn run_daemon(custom_config: &str) -> i32 {
             status_probe: Some(Arc::new(MainStatusProbe {
                 applications: catalog.is_some(),
                 media: media_client.is_some(),
+                notifications: notifications_service.clone(),
             })),
             ..Default::default()
         },
@@ -353,6 +373,29 @@ fn run_daemon(custom_config: &str) -> i32 {
                 "Event.BrightnessChanged",
                 Some(serde_json::Value::Object(params)),
             );
+        }));
+    }
+
+    let mut notifications_events: Option<std::thread::JoinHandle<()>> = None;
+    if let Some(service) = &notifications_service {
+        let (receiver, _unsubscribe) = service.subscribe();
+        if let Err(err) = service.start() {
+            println!("Warning: Notification D-Bus service: {err}");
+        }
+        let hub_cb = server.hub();
+        notifications_events = Some(thread::spawn(move || {
+            for event in receiver {
+                let method = match event.event_type.as_str() {
+                    "received" => "Event.NotificationReceived",
+                    "action-invoked" => "Event.NotificationActionInvoked",
+                    "closed" => "Event.NotificationClosed",
+                    "deleted" => "Event.NotificationDeleted",
+                    "history-cleared" => "Event.NotificationHistoryCleared",
+                    "dnd-changed" => "Event.NotificationDNDChanged",
+                    _ => continue,
+                };
+                hub_cb.broadcast_standalone_raw(method, &axctl_protocol::raw_value(&event));
+            }
         }));
     }
 
@@ -388,10 +431,7 @@ fn run_daemon(custom_config: &str) -> i32 {
                 "seeked" => "Event.MediaSeeked",
                 _ => return,
             };
-            hub_cb.broadcast_standalone(
-                method,
-                serde_json::to_value(&event).unwrap_or(serde_json::Value::Null),
-            );
+            hub_cb.broadcast_standalone_raw(method, &axctl_protocol::raw_value(&event));
         })) {
             Ok(handle) => media_watch = Some(handle),
             Err(err) => println!("Warning: Failed to watch MPRIS players: {err}"),
@@ -498,6 +538,10 @@ fn run_daemon(custom_config: &str) -> i32 {
         handle.stop();
     }
     brightness_service.close();
+    if let Some(service) = &notifications_service {
+        let _ = service.close();
+    }
+    drop(notifications_events);
     let _ = std::fs::remove_file(&socket_path);
     0
 }

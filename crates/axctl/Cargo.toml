@@ -16,6 +16,7 @@ axctl-brightness.workspace = true
 axctl-config.workspace = true
 axctl-hyprland.workspace = true
 axctl-ipc.workspace = true
+axctl-notifications.workspace = true
 axctl-mpris.workspace = true
 axctl-keymon.workspace = true
 axctl-niri.workspace = true
