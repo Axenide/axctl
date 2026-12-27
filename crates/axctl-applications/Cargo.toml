@@ -10,3 +10,5 @@ libc.workspace = true
 notify = "9"
 serde.workspace = true
 serde_json.workspace = true
+tokio = { version = "1", features = ["rt", "time"] }
+zbus = { version = "6", features = ["tokio"] }

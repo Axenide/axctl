@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::Path;
 
 use super::{Action, Entry};
@@ -155,8 +156,21 @@ fn parse_bool(value: &str) -> bool {
     value.trim().eq_ignore_ascii_case("true")
 }
 
+const MAX_DESKTOP_FILE_SIZE: u64 = 1024 * 1024;
+
 pub(crate) fn parse_entry(path: &Path, id: &str, locale: &str) -> Result<Entry, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(MAX_DESKTOP_FILE_SIZE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_DESKTOP_FILE_SIZE {
+        return Err(format!(
+            "desktop file exceeds 1 MiB limit: {}",
+            path.display()
+        ));
+    }
+    let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
     let mut sections: HashMap<String, HashMap<String, String>> = HashMap::new();
     let mut section = String::new();
     for raw_line in text.lines() {

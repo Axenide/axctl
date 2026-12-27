@@ -270,7 +270,8 @@ impl Catalog {
         }
 
         if entry.dbus_activatable {
-            let activation = match &*self.inner.activator.lock().unwrap() {
+            let activator = self.inner.activator.lock().unwrap().clone();
+            let activation = match &activator {
                 Some(activator) => activator(&entry, action_id, uris),
                 None => Err("dbus activation unavailable".to_string()),
             };
@@ -328,13 +329,24 @@ impl Catalog {
         .map_err(|e| e.to_string())?;
 
         let dirs = self.dirs();
+        let mut watch_error: Option<String> = None;
         for root in &dirs {
             let root_path = PathBuf::from(root);
-            if root_path.exists() {
-                let _ = watcher.watch(&root_path, RecursiveMode::Recursive);
+            let result = if root_path.exists() {
+                Some(watcher.watch(&root_path, RecursiveMode::Recursive))
             } else if let Some(parent) = root_path.parent() {
-                let _ = watcher.watch(parent, RecursiveMode::NonRecursive);
+                Some(watcher.watch(parent, RecursiveMode::NonRecursive))
+            } else {
+                None
+            };
+            if let Some(Err(err)) = result
+                && watch_error.is_none()
+            {
+                watch_error = Some(err.to_string());
             }
+        }
+        if let Some(err) = watch_error {
+            return Err(err);
         }
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = stop.clone();

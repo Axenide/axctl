@@ -109,6 +109,8 @@ dependencies = [
  "notify",
  "serde",
  "serde_json",
+ "tokio",
+ "zbus",
 ]
 
 [[package]]

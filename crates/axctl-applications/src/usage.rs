@@ -18,6 +18,7 @@ pub struct Usage {
 pub struct UsageStore {
     path: PathBuf,
     values: Mutex<HashMap<String, Usage>>,
+    persist_lock: Mutex<()>,
 }
 
 fn now_millis() -> i64 {
@@ -36,6 +37,7 @@ impl UsageStore {
         let mut store = Self {
             path,
             values: Mutex::new(HashMap::new()),
+            persist_lock: Mutex::new(()),
         };
         store.load()?;
         Ok(store)
@@ -57,11 +59,15 @@ impl UsageStore {
         if id.is_empty() {
             return Err("application ID is required".to_string());
         }
-        let mut values = self.values.lock().unwrap();
-        let entry = values.entry(id.to_string()).or_default();
-        entry.count += 1;
-        entry.last_used = now_millis();
-        self.save_locked(&values)
+        let _persist_guard = self.persist_lock.lock().unwrap();
+        let snapshot = {
+            let mut values = self.values.lock().unwrap();
+            let entry = values.entry(id.to_string()).or_default();
+            entry.count += 1;
+            entry.last_used = now_millis();
+            values.clone()
+        };
+        self.persist_snapshot(&snapshot)
     }
 
     pub fn snapshot(&self) -> HashMap<String, Usage> {
@@ -69,19 +75,23 @@ impl UsageStore {
     }
 
     pub fn import(&self, imported: HashMap<String, Usage>) -> Result<(), String> {
-        let mut values = self.values.lock().unwrap();
-        for (id, entry) in imported {
-            if id.is_empty() || entry.count < 1 {
-                continue;
-            }
-            match values.get(&id) {
-                Some(existing) if existing.last_used >= entry.last_used => {}
-                _ => {
-                    values.insert(id, entry);
+        let _persist_guard = self.persist_lock.lock().unwrap();
+        let snapshot = {
+            let mut values = self.values.lock().unwrap();
+            for (id, entry) in imported {
+                if id.is_empty() || entry.count < 1 {
+                    continue;
+                }
+                match values.get(&id) {
+                    Some(existing) if existing.last_used >= entry.last_used => {}
+                    _ => {
+                        values.insert(id, entry);
+                    }
                 }
             }
-        }
-        self.save_locked(&values)
+            values.clone()
+        };
+        self.persist_snapshot(&snapshot)
     }
 
     fn load(&mut self) -> Result<(), String> {
@@ -96,7 +106,7 @@ impl UsageStore {
         Ok(())
     }
 
-    fn save_locked(&self, values: &HashMap<String, Usage>) -> Result<(), String> {
+    fn persist_snapshot(&self, values: &HashMap<String, Usage>) -> Result<(), String> {
         let dir = self
             .path
             .parent()

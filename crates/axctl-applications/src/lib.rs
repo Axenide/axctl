@@ -2,11 +2,13 @@
 //! (including D-Bus activation seam and terminal wrapping), usage
 //! tracking, and directory watching.
 
+pub mod activator;
 pub mod catalog;
 pub mod exec;
 pub mod parse;
 pub mod usage;
 
+pub use activator::dbus_activator;
 pub use catalog::{Activator, Catalog, SearchResult, WatchHandle};
 pub use usage::{Usage, UsageStore};
 
