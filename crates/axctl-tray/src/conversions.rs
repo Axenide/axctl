@@ -16,33 +16,43 @@ pub struct IconPixmap {
     pub data: Vec<u8>,
 }
 
+/// Unwraps nested variants: values taken from parsed menu-node
+/// dictionaries arrive as `Variant::Variant(inner)`.
+fn variant_inner(value: &OwnedVariant) -> &Variant<'_> {
+    let mut inner = &**value;
+    while let Variant::Variant(next) = inner {
+        inner = next;
+    }
+    inner
+}
+
 pub(crate) fn variant_string(value: Option<&OwnedVariant>, fallback: &str) -> String {
-    match value.map(|v| &**v) {
+    match value.map(variant_inner) {
         Some(Variant::Str(s)) => s.to_string(),
         _ => fallback.to_string(),
     }
 }
 
 pub(crate) fn variant_object_path(value: Option<&OwnedVariant>) -> String {
-    match value.map(|v| &**v) {
+    match value.map(variant_inner) {
         Some(Variant::ObjectPath(p)) => p.to_string(),
         _ => String::new(),
     }
 }
 
 pub(crate) fn variant_bool(value: Option<&OwnedVariant>) -> bool {
-    matches!(value.map(|v| &**v), Some(Variant::Bool(true)))
+    matches!(value.map(variant_inner), Some(Variant::Bool(true)))
 }
 
 pub(crate) fn variant_bool_default(value: Option<&OwnedVariant>, fallback: bool) -> bool {
-    match value.map(|v| &**v) {
+    match value.map(variant_inner) {
         Some(Variant::Bool(b)) => *b,
         _ => fallback,
     }
 }
 
 pub(crate) fn variant_i32(value: Option<&OwnedVariant>) -> i32 {
-    match value.map(|v| &**v) {
+    match value.map(variant_inner) {
         Some(Variant::I32(v)) => *v,
         _ => 0,
     }
@@ -50,7 +60,7 @@ pub(crate) fn variant_i32(value: Option<&OwnedVariant>) -> i32 {
 
 pub(crate) fn variant_bytes(value: Option<&OwnedVariant>) -> Result<String, String> {
     use base64::Engine;
-    let Some(Variant::Array(array)) = value.map(|v| &**v) else {
+    let Some(Variant::Array(array)) = value.map(variant_inner) else {
         return Err("invalid menu icon data".to_string());
     };
     let mut data: Vec<u8> = Vec::with_capacity(array.len());
@@ -238,7 +248,12 @@ pub(crate) struct MenuNode {
 }
 
 pub(crate) fn parse_menu_node(value: &OwnedVariant) -> Option<MenuNode> {
-    let Variant::Structure(structure) = &**value else {
+    // Elements of an `av` arrive wrapped as Variant::Variant(Structure).
+    let mut node = &**value;
+    while let Variant::Variant(inner) = node {
+        node = inner;
+    }
+    let Variant::Structure(structure) = node else {
         return None;
     };
     let fields = structure.fields();
