@@ -63,11 +63,21 @@ impl EventHub {
         }
     }
 
+    /// Snapshot for the initial `State.Dump` a subscriber receives. The
+    /// Go implementation always omits `overview_open` here, even when it
+    /// is already known; later broadcasts include it.
+    fn snapshot_for_register(&self) -> StateDump {
+        StateDump {
+            overview_open: None,
+            ..self.snapshot()
+        }
+    }
+
     /// Registers a subscribed connection and queues its initial
     /// `State.Dump` snapshot taken at registration time.
     pub fn register(&self, id: u64, stream: UnixStream) {
         let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(EVENT_CLIENT_QUEUE_SIZE);
-        let snapshot = self.snapshot();
+        let snapshot = self.snapshot_for_register();
         let dump = Notification::from_serializable("State.Dump", None::<&Value>, Some(&snapshot));
         if let Ok(line) = to_line(&dump) {
             let _ = sender.send(line);

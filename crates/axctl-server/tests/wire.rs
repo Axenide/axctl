@@ -152,6 +152,8 @@ fn registered_handler_receives_action_and_params() {
 #[test]
 fn subscribe_sends_state_dump_then_broadcasts_in_order() {
     let fixture = start(ServerOptions::default());
+    // Known before subscribing: the initial dump still omits it (Go quirk).
+    fixture.server.set_overview_open(Some(true));
     let mut client = Client::connect(&fixture.path);
     let line = client.call("{\"id\":1,\"method\":\"System.Subscribe\",\"params\":{}}\n");
     assert_eq!(line, "{\"id\":1,\"result\":\"subscribed\"}\n");
@@ -177,7 +179,7 @@ fn subscribe_sends_state_dump_then_broadcasts_in_order() {
     let event = client.read_line();
     assert_eq!(
         event,
-        "{\"jsonrpc\":\"2.0\",\"method\":\"Event.WindowFocused\",\"params\":{\"window_id\":\"0x1\"},\"state\":{\"windows\":[],\"workspaces\":[],\"monitors\":[]}}\n"
+        "{\"jsonrpc\":\"2.0\",\"method\":\"Event.WindowFocused\",\"params\":{\"window_id\":\"0x1\"},\"state\":{\"windows\":[],\"workspaces\":[],\"monitors\":[],\"overview_open\":true}}\n"
     );
 }
 

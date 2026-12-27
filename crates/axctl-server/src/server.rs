@@ -248,7 +248,7 @@ impl Server {
 
     fn handle_connection(&self, stream: UnixStream) {
         if let Err(error) = verify_peer_uid(&stream) {
-            eprintln!("[axctl] rejected connection: {error}");
+            println!("[axctl] rejected connection: {error}");
             return;
         }
         let client_id = self.next_client_id.fetch_add(1, Ordering::Relaxed);
