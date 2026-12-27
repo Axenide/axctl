@@ -13,6 +13,7 @@ path = "src/main.rs"
 axctl-applications.workspace = true
 axctl-icons.workspace = true
 axctl-brightness.workspace = true
+axctl-clipboard.workspace = true
 axctl-config.workspace = true
 axctl-hyprland.workspace = true
 axctl-idle.workspace = true

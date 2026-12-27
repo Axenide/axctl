@@ -338,6 +338,13 @@ fn run_daemon(custom_config: &str) -> i32 {
             None
         }
     };
+    let clipboard_bindings = Arc::new(axctl_clipboard::ClipboardBindings::new());
+    handlers.insert(
+        axctl_server::Category::Clipboard,
+        Arc::new(axctl_server::ClipboardHandler::new(
+            clipboard_bindings.clone(),
+        )),
+    );
     handlers.insert(
         axctl_server::Category::Tray,
         Arc::new(axctl_server::TrayHandler::new(tray_service.clone())),
@@ -513,6 +520,25 @@ fn run_daemon(custom_config: &str) -> i32 {
             }
             Ok(cfg) => {
                 println!("[axctl-config] Loaded config from {config_path}");
+                if cfg
+                    .clipboard
+                    .as_ref()
+                    .and_then(|c| c.enabled)
+                    .unwrap_or(false)
+                {
+                    let with_history = cfg
+                        .clipboard
+                        .as_ref()
+                        .and_then(|c| c.history)
+                        .unwrap_or(false);
+                    match axctl_clipboard::ClipboardService::start(with_history) {
+                        Ok(service) => clipboard_bindings.set_service(service),
+                        Err(err) => {
+                            clipboard_bindings.set_err(err.clone());
+                            println!("Warning: Failed to start clipboard manager: {err}");
+                        }
+                    }
+                }
                 // Network/audio/bluetooth/clipboard service toggles from
                 // [network]/[audio]/[bluetooth]/[clipboard] wire in with
                 // their service crates.
@@ -607,6 +633,7 @@ fn run_daemon(custom_config: &str) -> i32 {
     if let Some(manager) = &idle_manager {
         let _ = manager.close();
     }
+    clipboard_bindings.close();
     drop(tray_events);
     drop(notifications_events);
     let _ = std::fs::remove_file(&socket_path);
