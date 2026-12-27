@@ -88,7 +88,7 @@ pub trait CapabilityProvider: Send + Sync {
 /// Optional self-description for adapters, so application code never
 /// type-switches on concrete backend types.
 pub trait BackendDescriptor: Send + Sync {
-    fn backend_name(&self) -> &str;
+    fn backend_name(&self) -> String;
     fn config_generators(
         &self,
     ) -> (
@@ -129,10 +129,17 @@ impl Bundle {
             && self.capabilities.is_none()
     }
 
-    pub fn backend_name(&self) -> &str {
+    pub fn backend_name(&self) -> String {
         match &self.descriptor {
-            Some(descriptor) if !descriptor.backend_name().is_empty() => descriptor.backend_name(),
-            _ => "unknown",
+            Some(descriptor) => {
+                let name = descriptor.backend_name();
+                if name.is_empty() {
+                    "unknown".to_string()
+                } else {
+                    name
+                }
+            }
+            None => "unknown".to_string(),
         }
     }
 
@@ -216,8 +223,8 @@ mod tests {
     struct Named(&'static str);
 
     impl BackendDescriptor for Named {
-        fn backend_name(&self) -> &str {
-            self.0
+        fn backend_name(&self) -> String {
+            self.0.to_string()
         }
     }
 

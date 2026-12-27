@@ -48,6 +48,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "axctl-ipc-mock"
+version = "0.1.0"
+dependencies = [
+ "axctl-ipc",
+ "serde_json",
+]
+
+[[package]]
 name = "axctl-protocol"
 version = "0.1.0"
 dependencies = [

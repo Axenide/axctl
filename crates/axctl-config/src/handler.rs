@@ -56,7 +56,8 @@ impl ConfigHandler {
 
     pub fn new_with_output(bundle: &Bundle, primary_path: &str, alt_path: &str) -> Self {
         let (generator, lua_generator) = bundle.config_generators();
-        let mut paths = paths_for_compositor(bundle.backend_name());
+        let backend = bundle.backend_name();
+        let mut paths = paths_for_compositor(&backend);
         if !primary_path.is_empty() || !alt_path.is_empty() {
             paths = ConfigPaths::new(primary_path, alt_path);
         }
@@ -301,8 +302,8 @@ mod tests {
     fn apply_via_bundle_descriptor() {
         struct Desc;
         impl axctl_ipc::BackendDescriptor for Desc {
-            fn backend_name(&self) -> &str {
-                "hyprland"
+            fn backend_name(&self) -> String {
+                "hyprland".into()
             }
             fn config_generators(
                 &self,

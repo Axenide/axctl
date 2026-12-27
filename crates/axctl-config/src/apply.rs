@@ -36,8 +36,9 @@ pub fn apply_config_with_renderers(
         ),
         None => (String::new(), String::new(), String::new()),
     };
+    let backend_name = bundle.backend_name();
     let paths = paths_for_compositor_with_target(
-        bundle.backend_name(),
+        &backend_name,
         &hyprland_target,
         &niri_target,
         &mango_target,
@@ -53,7 +54,7 @@ pub fn apply_config_with_renderers(
             .map_err(|e| format!("failed to apply keyboard config: {e}"))?;
     }
 
-    let active_name = bundle.backend_name();
+    let active_name = backend_name.clone();
     if active_name != "hyprland" && !hyprland_target.is_empty() {
         let desc = renderers
             .get("hyprland")
@@ -190,8 +191,8 @@ mod tests {
 
     struct Desc(&'static str, &'static str);
     impl BackendDescriptor for Desc {
-        fn backend_name(&self) -> &str {
-            self.0
+        fn backend_name(&self) -> String {
+            self.0.into()
         }
         fn config_generators(
             &self,
