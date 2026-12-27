@@ -12,6 +12,7 @@ axctl-brightness = { path = "crates/axctl-brightness" }
 axctl-config = { path = "crates/axctl-config" }
 axctl-darkmode = { path = "crates/axctl-darkmode" }
 axctl-hyprland = { path = "crates/axctl-hyprland" }
+axctl-idle = { path = "crates/axctl-idle" }
 axctl-icons = { path = "crates/axctl-icons" }
 axctl-ipc = { path = "crates/axctl-ipc" }
 axctl-notifications = { path = "crates/axctl-notifications" }
