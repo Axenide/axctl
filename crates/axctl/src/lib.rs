@@ -1,3 +1,5 @@
+pub mod bluetooth;
+pub mod bluetooth_usage;
 pub mod bundled;
 pub mod clipboard;
 pub mod docs;
