@@ -40,6 +40,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "axctl-hyprland"
+version = "0.1.0"
+dependencies = [
+ "axctl-ipc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "axctl-ipc"
 version = "0.1.0"
 dependencies = [

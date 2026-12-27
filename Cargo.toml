@@ -8,6 +8,7 @@ license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
 axctl-config = { path = "crates/axctl-config" }
+axctl-hyprland = { path = "crates/axctl-hyprland" }
 axctl-ipc = { path = "crates/axctl-ipc" }
 axctl-protocol = { path = "crates/axctl-protocol" }
 axctl-server = { path = "crates/axctl-server" }
