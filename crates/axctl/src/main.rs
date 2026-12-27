@@ -156,28 +156,75 @@ extern "C" fn on_signal(_signum: i32) {
     SIGNAL_RECEIVED.store(true, Ordering::SeqCst);
 }
 
-/// Compositor detection placeholder until the adapters land: reports no
-/// compositor, matching the daemon's zero-bundle startup path.
-fn detect_compositor() -> (Bundle, Option<String>) {
-    (
-        Bundle::default(),
-        Some("MANGO_INSTANCE_SIGNATURE not set".to_string()),
-    )
+fn mango_session_detected() -> bool {
+    if !std::env::var("MANGO_INSTANCE_SIGNATURE")
+        .unwrap_or_default()
+        .is_empty()
+    {
+        return true;
+    }
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .split(':')
+        .any(|desktop| desktop.trim().eq_ignore_ascii_case("mango"))
+}
+
+struct Detected {
+    bundle: Bundle,
+    type_name: Option<&'static str>,
+    descriptor: Option<Arc<dyn axctl_ipc::BackendDescriptor>>,
+}
+
+fn detect_compositor() -> (Detected, Option<String>) {
+    if mango_session_detected() {
+        // Mango adapter lands later; a Mango session tries Mango only.
+        return (
+            Detected {
+                bundle: Bundle::default(),
+                type_name: None,
+                descriptor: None,
+            },
+            Some("MANGO_INSTANCE_SIGNATURE not set".to_string()),
+        );
+    }
+    match axctl_hyprland::Hyprland::new() {
+        Ok(hyprland) => {
+            let instance = Arc::new(hyprland);
+            let descriptor: Arc<dyn axctl_ipc::BackendDescriptor> = instance.clone();
+            (
+                Detected {
+                    bundle: instance.bundle(),
+                    type_name: Some("*hyprland.Hyprland"),
+                    descriptor: Some(descriptor),
+                },
+                None,
+            )
+        }
+        Err(_) => (
+            Detected {
+                bundle: Bundle::default(),
+                type_name: None,
+                descriptor: None,
+            },
+            Some("MANGO_INSTANCE_SIGNATURE not set".to_string()),
+        ),
+    }
 }
 
 fn run_daemon(custom_config: &str) -> i32 {
-    let _ = custom_config;
-    let (bundle, detect_err) = detect_compositor();
+    let (detected, detect_err) = detect_compositor();
+    let bundle = detected.bundle.clone();
     match &detect_err {
-        None => {}
+        None => {
+            if let Some(type_name) = detected.type_name {
+                println!("Detected compositor: {type_name}");
+            }
+        }
         Some(err) => {
             println!(
                 "No supported compositor detected; starting without compositor-dependent features: {err}"
             );
         }
-    }
-    if detect_err.is_none() {
-        println!("Detected compositor: {}", bundle.backend_name());
     }
     println!("Creating server...");
 
@@ -195,9 +242,97 @@ fn run_daemon(custom_config: &str) -> i32 {
         }
     }
 
-    let server = Arc::new(Server::new(bundle, socket_path.clone()));
-    let runner = server.clone();
+    let mut renderers: axctl_config::RendererRegistry = Default::default();
+    if let Some(descriptor) = &detected.descriptor {
+        renderers.insert("hyprland".to_string(), descriptor.clone());
+    }
+
+    let has_compositor = !bundle.is_zero();
+    let server = Arc::new(Server::with_options(
+        bundle.clone(),
+        socket_path.clone(),
+        axctl_server::ServerOptions {
+            handlers: axctl_server::compositor_handlers(),
+            ..Default::default()
+        },
+    ));
+    server.start_event_watching();
+
     println!("Starting axctl daemon on {}", socket_path.display());
+
+    let config_path = if custom_config.is_empty() {
+        axctl_config::default_config_path()
+    } else {
+        custom_config.to_string()
+    };
+    let mut watcher: Option<axctl_config::ConfigWatcher> = None;
+    if std::path::Path::new(&config_path).exists() {
+        match axctl_config::load_config(&config_path) {
+            Err(err) => {
+                println!("[axctl-config] Error loading config: {err}");
+            }
+            Ok(cfg) => {
+                println!("[axctl-config] Loaded config from {config_path}");
+                // Network/audio/bluetooth/clipboard service toggles from
+                // [network]/[audio]/[bluetooth]/[clipboard] wire in with
+                // their service crates.
+                if has_compositor {
+                    let config_dir = std::path::Path::new(&config_path)
+                        .parent()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    match axctl_config::apply_config_with_renderers(
+                        &cfg,
+                        &bundle,
+                        &config_dir,
+                        &renderers,
+                    ) {
+                        Err(err) => {
+                            println!("[axctl-config] Error applying config: {err}")
+                        }
+                        Ok(()) => server.seed_config_state(cfg.to_ipc_config()),
+                    }
+                    match axctl_config::ConfigWatcher::new() {
+                        Ok(mut config_watcher) => {
+                            let server_cb = server.clone();
+                            let bundle_cb = bundle.clone();
+                            let renderers_cb = renderers.clone();
+                            let dir_cb = config_dir.clone();
+                            config_watcher.start(
+                                config_path.clone(),
+                                Arc::new(move |new_cfg: &axctl_config::TomlConfig| {
+                                    println!("[axctl-config] Config changed, reloading...");
+                                    match axctl_config::apply_config_with_renderers(
+                                        new_cfg,
+                                        &bundle_cb,
+                                        &dir_cb,
+                                        &renderers_cb,
+                                    ) {
+                                        Err(err) => {
+                                            println!("[axctl-config] Error applying config: {err}")
+                                        }
+                                        Ok(()) => {
+                                            server_cb.seed_config_state(new_cfg.to_ipc_config())
+                                        }
+                                    }
+                                }),
+                            );
+                            watcher = Some(config_watcher);
+                        }
+                        Err(err) => {
+                            println!("[axctl-config] Warning: could not start watcher: {err}")
+                        }
+                    }
+                }
+            }
+        }
+    } else if has_compositor {
+        println!("[axctl-config] No config file at {config_path}, skipping");
+    } else {
+        println!("[axctl-config] Skipping compositor configuration without a supported compositor");
+    }
+
+    let runner = server.clone();
     thread::spawn(move || {
         if let Err(err) = runner.start() {
             println!("Server error: {err}");
@@ -212,6 +347,9 @@ fn run_daemon(custom_config: &str) -> i32 {
     }
     while !SIGNAL_RECEIVED.load(Ordering::SeqCst) {
         std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    if let Some(mut watcher) = watcher.take() {
+        watcher.stop();
     }
     let _ = std::fs::remove_file(&socket_path);
     0

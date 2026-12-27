@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread;
 
-use axctl_ipc::{Bundle, StateCache};
+use axctl_config::ConfigState;
+use axctl_ipc::{Bundle, ConfigUniversal, StateCache};
 use axctl_protocol::{
     ERR_NO_COMPOSITOR, ERR_NOT_SUPPORTED, LimitedReader, MAX_REQUEST_BYTES, RESULT_SUBSCRIBED,
     Request, Response, read_value, write_value,
@@ -105,6 +106,9 @@ pub struct ServerOptions {
 
 pub struct Server {
     bundle: Bundle,
+    cfg_state: Arc<ConfigState>,
+    /// Serializes config mutations (plan -> write/compositor -> commit).
+    pub apply_mu: std::sync::Mutex<()>,
     socket_path: PathBuf,
     cache: Arc<StateCache>,
     overview_open: Arc<RwLock<Option<bool>>>,
@@ -162,6 +166,8 @@ impl Server {
         }
         Self {
             bundle,
+            cfg_state: Arc::new(ConfigState::new()),
+            apply_mu: std::sync::Mutex::new(()),
             socket_path,
             cache,
             overview_open,
@@ -184,6 +190,16 @@ impl Server {
 
     pub fn cache(&self) -> Arc<StateCache> {
         self.cache.clone()
+    }
+
+    pub fn cfg_state(&self) -> Arc<ConfigState> {
+        self.cfg_state.clone()
+    }
+
+    /// Seeds the cached config payload (called after a successful
+    /// startup/reload apply).
+    pub fn seed_config_state(&self, payload: ConfigUniversal) {
+        self.cfg_state.seed(payload);
     }
 
     pub fn socket_path(&self) -> &PathBuf {
