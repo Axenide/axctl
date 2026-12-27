@@ -1,6 +1,6 @@
 //! Domain types mirroring Go `pkg/audio/types.go`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use serde::Serialize;
 

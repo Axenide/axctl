@@ -8,7 +8,7 @@ pub mod types;
 pub use backend_pulse::PulseBackend;
 pub use types::*;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

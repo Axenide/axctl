@@ -1,7 +1,7 @@
 //! Pulse backend: snapshot conversion and control ops, ported from
 //! Go `pkg/audio/backend_pulse.go`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
