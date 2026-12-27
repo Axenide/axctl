@@ -9,6 +9,7 @@ pub mod loader;
 pub mod paths;
 pub mod state;
 pub mod types;
+pub mod watcher;
 
 pub use apply::{RendererRegistry, apply_config, apply_config_with_renderers};
 pub use handler::ConfigHandler;
@@ -22,3 +23,4 @@ pub use types::{
     AudioConfig, BluetoothConfig, ClipboardConfig, ExecList, GeneralConfig, InputConfig,
     KeyboardConfig, NetworkConfig, StartupConfig, TargetConfig, TomlConfig,
 };
+pub use watcher::{ConfigCallback, ConfigWatcher};
