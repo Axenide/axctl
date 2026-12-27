@@ -86,10 +86,17 @@ pub trait CapabilityProvider: Send + Sync {
 }
 
 /// Optional self-description for adapters, so application code never
-/// type-switches on concrete backend types. Config generators join this
-/// trait's owner bundle once the config types land in this crate.
+/// type-switches on concrete backend types.
 pub trait BackendDescriptor: Send + Sync {
     fn backend_name(&self) -> &str;
+    fn config_generators(
+        &self,
+    ) -> (
+        Option<Arc<dyn crate::config::ConfigGenerator>>,
+        Option<Arc<dyn crate::config::LuaConfigGenerator>>,
+    ) {
+        (None, None)
+    }
 }
 
 /// Capability interfaces of one backend instance. There is deliberately
@@ -126,6 +133,18 @@ impl Bundle {
         match &self.descriptor {
             Some(descriptor) if !descriptor.backend_name().is_empty() => descriptor.backend_name(),
             _ => "unknown",
+        }
+    }
+
+    pub fn config_generators(
+        &self,
+    ) -> (
+        Option<Arc<dyn crate::config::ConfigGenerator>>,
+        Option<Arc<dyn crate::config::LuaConfigGenerator>>,
+    ) {
+        match &self.descriptor {
+            Some(descriptor) => descriptor.config_generators(),
+            None => (None, None),
         }
     }
 
