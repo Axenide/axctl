@@ -5,6 +5,7 @@
 
 pub mod applications;
 pub mod brightness;
+pub mod clipboard;
 pub mod compositor;
 pub mod config_rpc;
 pub mod darkmode;
@@ -20,6 +21,7 @@ pub mod tray;
 
 pub use applications::{ApplicationHandler, IconHandler};
 pub use brightness::BrightnessHandler;
+pub use clipboard::ClipboardHandler;
 pub use compositor::{
     LayoutHandler, MonitorHandler, SystemHandler, WindowHandler, WorkspaceHandler,
     compositor_handlers,

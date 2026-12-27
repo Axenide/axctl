@@ -9,6 +9,7 @@ description = "Daemon transport loop, request dispatch, and event broadcast"
 axctl-applications.workspace = true
 axctl-icons.workspace = true
 axctl-brightness.workspace = true
+axctl-clipboard.workspace = true
 axctl-config.workspace = true
 axctl-darkmode.workspace = true
 axctl-idle.workspace = true
@@ -19,6 +20,7 @@ axctl-mpris.workspace = true
 axctl-keymon.workspace = true
 axctl-protocol.workspace = true
 axctl-transport.workspace = true
+base64 = "0.22"
 serde.workspace = true
 serde_json.workspace = true
 
