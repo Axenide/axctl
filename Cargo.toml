@@ -9,6 +9,7 @@ license = "AGPL-3.0-or-later"
 [workspace.dependencies]
 axctl-ipc = { path = "crates/axctl-ipc" }
 axctl-protocol = { path = "crates/axctl-protocol" }
+axctl-server = { path = "crates/axctl-server" }
 axctl-transport = { path = "crates/axctl-transport" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }

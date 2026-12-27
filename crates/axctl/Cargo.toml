@@ -1,0 +1,19 @@
+[package]
+name = "axctl"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "axctl daemon and CLI (Rust rewrite)"
+
+[[bin]]
+name = "axctl"
+path = "src/main.rs"
+
+[dependencies]
+axctl-ipc.workspace = true
+axctl-protocol.workspace = true
+axctl-server.workspace = true
+axctl-transport.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex = "1"
