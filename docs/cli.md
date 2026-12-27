@@ -496,8 +496,12 @@ axctl screenshot record --encoder=cpu --codec=hevc --output ~/clip.mp4
 `record` accepts the same mutually exclusive target flags as `capture`
 (`--monitor`, `--window`, `--region`, `--all`; default focused monitor) plus
 `--cursor`, `--output PATH`, `--fps N` (default 30), `--encoder auto|gpu|cpu`
-(default `auto`), `--codec h264|hevc|av1|vp9` (default `h264`), and
-`--source native|portal` (default `native`). With `--source portal`, frames
+(default `auto`), `--codec h264|hevc|av1|vp9` (default `h264`),
+`--source native|portal` (default `native`), and `--bitrate RATE` (for
+example `800k`, `12M`, or bits/s as a plain integer). GPU encoders default
+to quality-based encoding (NVENC uses VBR with CQ 23; VAAPI uses about
+0.1 bit per pixel) unless `--bitrate` is given, in which case the explicit
+bitrate overrides that default. With `--source portal`, frames
 come from an xdg-desktop-portal ScreenCast session via PipeWire
 (`gst-launch-1.0` required): a selection dialog may appear on first use
 (later runs reuse the stored restore token where the backend supports it),

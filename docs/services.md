@@ -225,21 +225,22 @@ Semantics to know:
 - Per-output frames are captured **sequentially**, not as an atomic
   multi-output snapshot: a frame from one output can be newer than a frame
   from another. The same applies across the outputs a region spans.
-- `window` mode first tries a **real surface capture** via
-  `ext-image-copy-capture-v1` +
-  `ext_foreign_toplevel_image_capture_source_manager_v1` (direct Wayland:
-  no portal, no PipeWire, no selection dialog). The toplevel is matched by
-  identifier, else app_id+title; an ambiguous match falls back. If the
-  compositor does not offer the protocol, the session stops, or the window
-  is on a hidden workspace and delivers no frame (damage-driven
-  implementations, including niri's, only deliver frames for visible
-  windows), capture falls back to an **output-region crop** of the window's
-  logical geometry (including occluding windows) — except when the window
-  is known not to be on the active workspace (or is hidden), where it fails
-  with an error instead of returning a crop of whatever is currently on
-  screen at those coordinates. The result's `windowCapture` field reports `surface`
-  or `crop`. On Hyprland 0.57.2, `create_source` currently closes the client
-  connection, so window captures there use the crop fallback.
+- `window` mode first tries a **real surface capture** (direct Wayland: no
+  portal, no PipeWire, no selection dialog): via
+  `hyprland_toplevel_export_manager_v1` where advertised (Hyprland; matched
+  by app_id+title, delivers frames even for windows on hidden workspaces),
+  else via `ext-image-copy-capture-v1` +
+  `ext_foreign_toplevel_image_capture_source_manager_v1` (matched by
+  identifier, else app_id+title; damage-driven implementations, including
+  niri's, only deliver frames for visible windows — and on Hyprland 0.57.2
+  the ext session currently never emits constraints, so the export path is
+  the one that serves Hyprland). An ambiguous match falls back. If no
+  surface backend delivers a frame, capture falls back to an
+  **output-region crop** of the window's logical geometry (including
+  occluding windows) — except when the window is known not to be on the
+  active workspace (or is hidden), where it fails with an error instead of
+  returning a crop of whatever is currently on screen at those coordinates.
+  The result's `windowCapture` field reports `surface` or `crop`.
 - Rotated and flipped outputs are remapped to their logical orientation on
   a best-effort basis before cropping and stitching.
 - When the compositor does not advertise
@@ -264,7 +265,9 @@ faking a file. The container (`format`) is derived from the output extension
 before any capture (`.mp4`, `.mov`, `.mkv`, `.webm`; other extensions are
 rejected), and the requested codec/encoder preference is validated at the
 same time: `codec` is `h264` (default), `hevc`, `av1`, or `vp9`, and
-`encoder` is `auto` (default), `gpu`, or `cpu`. The codec/container matrix
+`encoder` is `auto` (default), `gpu`, or `cpu`, and an optional `bitrate`
+(digits with an optional `k`/`K`, `m`/`M`, or `g`/`G` suffix, or a plain
+bits/s integer) is validated at the same time. The codec/container matrix
 is: `h264` and `av1` in every supported container, `hevc` only in
 mp4/mov/mkv (never webm), and `vp9` only in webm/mkv. With the native
 source, the requested target is still captured once first to validate it
@@ -283,10 +286,15 @@ piped to ffmpeg's stdin as `rawvideo` with wall-clock timestamps and
 resampled by its `fps` filter (ffmpeg runs with `-nostdin` so its
 interactive stdin handling cannot steal pipe bytes, and frames are queued
 through a bounded writer so a stalled ffmpeg can never wedge the capture
-loop — excess frames are dropped instead); VAAPI encoders add
-`-vaapi_device /dev/dri/renderD128` and an `fps=<n>,format=nv12,hwupload`
-filter. A frame whose dimensions differ from the validated size, or a
-failed write to ffmpeg, stops the session with an error, which the stop
+loop — excess frames are dropped instead); VAAPI encoders add a
+`-vaapi_device` argument pointing at the first `/dev/dri/renderD*` node
+(discovered by glob, falling back to `/dev/dri/renderD128`) and an
+`fps=<n>,format=nv12,hwupload` filter. Without an explicit `bitrate`,
+NVENC encodes in quality mode (`-rc vbr -cq 23`) and VAAPI defaults to
+about 0.1 bit per pixel (`width*height*fps/10` bits/s); an explicit
+`bitrate` overrides those defaults for every encoder. A frame whose
+dimensions differ from the validated size, or a failed write to ffmpeg,
+stops the session with an error, which the stop
 call then reports. Daemon exit stops sessions and closes ffmpeg's stdin,
 so ffmpeg finalizes the container on shutdown.
 
