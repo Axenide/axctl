@@ -73,9 +73,23 @@ impl EventHub {
         }
     }
 
+    fn lock_clients(&self) -> std::sync::MutexGuard<'_, HashMap<u64, EventClient>> {
+        self.inner
+            .clients
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// Registers a subscribed connection and queues its initial
     /// `State.Dump` snapshot taken at registration time.
     pub fn register(&self, id: u64, stream: UnixStream) {
+        let cloned = match stream.try_clone() {
+            Ok(cloned) => cloned,
+            Err(_) => {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+                return;
+            }
+        };
         let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(EVENT_CLIENT_QUEUE_SIZE);
         let snapshot = self.snapshot_for_register();
         let dump = Notification::from_serializable("State.Dump", None::<&Value>, Some(&snapshot));
@@ -83,14 +97,14 @@ impl EventHub {
             let _ = sender.send(line);
         }
         {
-            let mut clients = self.inner.clients.lock().unwrap();
+            let mut clients = self.lock_clients();
             if let Some(previous) = clients.remove(&id) {
                 let _ = previous.stream.shutdown(std::net::Shutdown::Both);
             }
             clients.insert(
                 id,
                 EventClient {
-                    stream: stream.try_clone().unwrap(),
+                    stream: cloned,
                     out: sender,
                 },
             );
@@ -108,19 +122,19 @@ impl EventHub {
     }
 
     pub fn unregister(&self, id: u64) {
-        self.inner.clients.lock().unwrap().remove(&id);
+        self.lock_clients().remove(&id);
     }
 
     pub fn client_count(&self) -> usize {
-        self.inner.clients.lock().unwrap().len()
+        self.lock_clients().len()
     }
 
     fn has_clients(&self) -> bool {
-        !self.inner.clients.lock().unwrap().is_empty()
+        !self.lock_clients().is_empty()
     }
 
     fn fanout(&self, data: Vec<u8>) {
-        let clients = self.inner.clients.lock().unwrap();
+        let clients = self.lock_clients();
         for client in clients.values() {
             if client.out.try_send(data.clone()).is_err() {
                 // Queue full (or writer gone): drop the client, like Go.

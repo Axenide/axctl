@@ -72,6 +72,7 @@ impl CategoryHandler for ScreenshotHandler {
         }
         let p: ScreenshotParams = match params {
             None => ScreenshotParams::default(),
+            Some(raw) if raw.get().trim() == "null" => ScreenshotParams::default(),
             Some(raw) => {
                 serde_json::from_str(raw.get()).map_err(|e| format!("invalid params: {e}"))?
             }
@@ -296,16 +297,19 @@ fn resolve_window(ctx: &HandlerCtx, id: &str) -> Result<ResolvedWindow, String> 
             || (!active_workspace_id.is_empty()
                 && !w.workspace_id.is_empty()
                 && w.workspace_id != active_workspace_id);
+        let checked = |value: i64| {
+            i32::try_from(value).map_err(|_| format!("window {window_id} has no geometry"))
+        };
         return Ok(ResolvedWindow {
             window_id: window_id.clone(),
             monitor_id: w.monitor_id.clone(),
             title: w.title.clone(),
             app_id: w.app_id.clone(),
             region: axctl_screenshot::Rect {
-                x: w.x as i32,
-                y: w.y as i32,
-                width: w.width as i32,
-                height: w.height as i32,
+                x: checked(w.x)?,
+                y: checked(w.y)?,
+                width: checked(w.width)?,
+                height: checked(w.height)?,
             },
             hidden,
         });

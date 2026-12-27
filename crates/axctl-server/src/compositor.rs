@@ -5,9 +5,12 @@ use serde_json::{Value, value::RawValue};
 
 use crate::server::{CategoryHandler, HandlerCtx};
 
-fn decode<T: serde::de::DeserializeOwned>(params: Option<&RawValue>) -> Result<T, String> {
+fn decode<T: serde::de::DeserializeOwned + Default>(
+    params: Option<&RawValue>,
+) -> Result<T, String> {
     match params {
         None => Err("invalid params: unexpected end of JSON input".to_string()),
+        Some(raw) if raw.get().trim() == "null" => Ok(T::default()),
         Some(raw) => serde_json::from_str(raw.get()).map_err(|e| format!("invalid params: {e}")),
     }
 }

@@ -6,9 +6,12 @@ use serde_json::{Map, Value, value::RawValue};
 
 use crate::server::{CategoryHandler, HandlerCtx};
 
-fn decode<T: serde::de::DeserializeOwned>(params: Option<&RawValue>) -> Result<T, String> {
+fn decode<T: serde::de::DeserializeOwned + Default>(
+    params: Option<&RawValue>,
+) -> Result<T, String> {
     match params {
         None => Err("unexpected end of JSON input".to_string()),
+        Some(raw) if raw.get().trim() == "null" => Ok(T::default()),
         Some(raw) => serde_json::from_str(raw.get()).map_err(|e| e.to_string()),
     }
 }
@@ -124,7 +127,11 @@ impl CategoryHandler for ApplicationHandler {
             }
             "RecordUsage" => {
                 let p: IdParams = decode(params)?;
-                self.catalog()?.record_usage(&p.id)?;
+                let catalog = self.catalog()?;
+                if catalog.get(&p.id).is_none() {
+                    return Err(format!("application \"{}\" not found", p.id));
+                }
+                catalog.record_usage(&p.id)?;
                 Ok(None)
             }
             "Revision" => {

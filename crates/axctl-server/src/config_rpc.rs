@@ -14,9 +14,12 @@ use crate::server::{CategoryHandler, HandlerCtx};
 
 type HandlerResult = Result<Option<Box<RawValue>>, String>;
 
-fn decode<T: serde::de::DeserializeOwned>(params: Option<&RawValue>) -> Result<T, String> {
+fn decode<T: serde::de::DeserializeOwned + Default>(
+    params: Option<&RawValue>,
+) -> Result<T, String> {
     match params {
         None => Err("invalid params: unexpected end of JSON input".to_string()),
+        Some(raw) if raw.get().trim() == "null" => Ok(T::default()),
         Some(raw) => serde_json::from_str(raw.get()).map_err(|e| format!("invalid params: {e}")),
     }
 }
@@ -147,10 +150,9 @@ fn apply_modifier_bind(ctx: &HandlerCtx, bind: Keybind) -> Result<(), String> {
     if let Some(err) = err {
         return Err(err);
     }
-    if let Ok(planned) = planned {
-        ctx.cfg_state.commit(planned);
-        sync_key_monitor(ctx);
-    }
+    let planned = planned?;
+    ctx.cfg_state.commit(planned);
+    sync_key_monitor(ctx);
     Ok(())
 }
 
@@ -172,10 +174,9 @@ fn apply_modifier_unbind(ctx: &HandlerCtx, mods: &str, key: &str) -> Result<(), 
     if let Some(err) = err {
         return Err(err);
     }
-    if let Ok(planned) = planned {
-        ctx.cfg_state.commit(planned);
-        sync_key_monitor(ctx);
-    }
+    let planned = planned?;
+    ctx.cfg_state.commit(planned);
+    sync_key_monitor(ctx);
     Ok(())
 }
 
@@ -218,6 +219,7 @@ impl CategoryHandler for ConfigRpcHandler {
                 let p: PayloadParams = decode(params)?;
                 let payload: ConfigUniversal = serde_json::from_str(&p.payload)
                     .map_err(|e| format!("invalid json payload: {e}"))?;
+                let _guard = ctx.apply_mu.lock().unwrap();
                 GeneratedConfigHandler::new(&ctx.bundle).apply_config(&payload)?;
                 ctx.cfg_state.seed(payload);
                 sync_key_monitor(ctx);
@@ -267,9 +269,8 @@ impl CategoryHandler for ConfigRpcHandler {
                     .batch_keybinds(&p.payload)
                     .map_err(|e| e.to_string())?;
                 if let Ok(payload) = serde_json::from_str::<BatchKeybindsPayload>(&p.payload) {
-                    if ctx.cfg_state.apply_keybinds(payload).is_ok() {
-                        sync_key_monitor(ctx);
-                    }
+                    ctx.cfg_state.apply_keybinds(payload)?;
+                    sync_key_monitor(ctx);
                 }
                 Ok(None)
             }

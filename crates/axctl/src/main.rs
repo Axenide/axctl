@@ -357,6 +357,9 @@ fn run_daemon(custom_config: &str) -> i32 {
             None
         }
     };
+    if let Some(catalog) = &catalog {
+        catalog.set_activator(axctl_applications::dbus_activator());
+    }
     let icon_resolver = Arc::new(axctl_icons::Resolver::new());
     handlers.insert(
         axctl_server::Category::Application,
@@ -469,6 +472,9 @@ fn run_daemon(custom_config: &str) -> i32 {
             ..Default::default()
         },
     ));
+    if bundle.backend_name() == "mango" && !server.cfg_state().has() {
+        server.seed_config_state(axctl_ipc::ConfigUniversal::default());
+    }
     if let Some(manager) = &idle_manager {
         let hub = server.hub();
         manager.set_idle_monitor_callback(Arc::new(move |id, is_idle| {
@@ -707,13 +713,15 @@ fn run_daemon(custom_config: &str) -> i32 {
                     match axctl_config::ConfigWatcher::new() {
                         Ok(mut config_watcher) => {
                             let server_cb = server.clone();
+                            let apply_mu = server.apply_lock();
                             let bundle_cb = bundle.clone();
                             let renderers_cb = renderers.clone();
                             let dir_cb = config_dir.clone();
-                            config_watcher.start(
+                            match config_watcher.start(
                                 config_path.clone(),
                                 Arc::new(move |new_cfg: &axctl_config::TomlConfig| {
                                     println!("[axctl-config] Config changed, reloading...");
+                                    let _guard = apply_mu.lock().unwrap();
                                     match axctl_config::apply_config_with_renderers(
                                         new_cfg,
                                         &bundle_cb,
@@ -728,8 +736,12 @@ fn run_daemon(custom_config: &str) -> i32 {
                                         }
                                     }
                                 }),
-                            );
-                            watcher = Some(config_watcher);
+                            ) {
+                                Ok(()) => watcher = Some(config_watcher),
+                                Err(err) => println!(
+                                    "[axctl-config] Warning: could not start watcher: {err}"
+                                ),
+                            }
                         }
                         Err(err) => {
                             println!("[axctl-config] Warning: could not start watcher: {err}")

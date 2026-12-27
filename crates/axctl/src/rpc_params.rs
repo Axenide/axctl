@@ -303,7 +303,21 @@ pub fn build_rpc_params(
                     Ok(Value::Object(configs)) => {
                         params.insert("configs".into(), Value::Object(configs));
                     }
-                    Ok(_) => abort!("Error parsing JSON: json: cannot unmarshal value into map"),
+                    Ok(Value::Null) => {
+                        params.insert("configs".into(), Value::Object(Map::new()));
+                    }
+                    Ok(value) => {
+                        let kind = match value {
+                            Value::Array(_) => "array",
+                            Value::String(_) => "string",
+                            Value::Number(_) => "number",
+                            Value::Bool(_) => "bool",
+                            _ => "value",
+                        };
+                        abort!(format!(
+                            "Error parsing JSON: json: cannot unmarshal {kind} into Go value of type map[string]interface {{}}"
+                        ));
+                    }
                     Err(err) => abort!(format!("Error parsing JSON: {err}")),
                 }
             }
@@ -801,6 +815,27 @@ mod tests {
         let (params, out) = build("Audio.StreamVolume", &["stream-volume", "nope", "0.5"]);
         assert!(params.is_none());
         assert_eq!(out, "Error: invalid stream index \"nope\"\n");
+    }
+
+    #[test]
+    fn config_batch_non_object_errors() {
+        for (input, kind) in [
+            ("[]", "array"),
+            ("\"x\"", "string"),
+            ("3", "number"),
+            ("true", "bool"),
+        ] {
+            let (params, out) = build("Config.Batch", &["batch", input]);
+            assert!(params.is_none(), "{input}");
+            assert_eq!(
+                out,
+                format!(
+                    "Error parsing JSON: json: cannot unmarshal {kind} into Go value of type map[string]interface {{}}\n"
+                )
+            );
+        }
+        let (params, _) = build("Config.Batch", &["batch", r#"{"a":1}"#]);
+        assert_eq!(params.unwrap()["configs"], serde_json::json!({"a": 1}));
     }
 
     #[test]

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::{BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread;
 
@@ -124,8 +124,11 @@ pub struct Server {
     keymon_status: Option<Arc<dyn KeymonStatusProbe>>,
     max_request_bytes: usize,
     next_client_id: AtomicU64,
+    active_connections: AtomicUsize,
     watch_started: AtomicBool,
 }
+
+const MAX_SIMULTANEOUS_CONNECTIONS: usize = 256;
 
 /// Seeds the state cache from the live bundle (errors ignored, as in
 /// Go's `initCache`).
@@ -186,6 +189,7 @@ impl Server {
             keymon_status: options.keymon_status,
             max_request_bytes: options.max_request_bytes.unwrap_or(MAX_REQUEST_BYTES),
             next_client_id: AtomicU64::new(1),
+            active_connections: AtomicUsize::new(0),
             watch_started: AtomicBool::new(false),
         }
     }
@@ -204,6 +208,10 @@ impl Server {
 
     pub fn cfg_state(&self) -> Arc<ConfigState> {
         self.cfg_state.clone()
+    }
+
+    pub fn apply_lock(&self) -> Arc<std::sync::Mutex<()>> {
+        self.apply_mu.clone()
     }
 
     /// Seeds the cached config payload (called after a successful
@@ -301,8 +309,23 @@ impl Server {
         } else {
             self.handlers.get(&category)
         };
+        let null_raw = RawValue::from_string("null".to_string()).unwrap();
+        let params_arg: Option<&RawValue> = match &req.params {
+            None => None,
+            Some(None) => {
+                if matches!(
+                    category,
+                    Category::Clipboard | Category::Bluetooth | Category::Darkmode
+                ) {
+                    None
+                } else {
+                    Some(&*null_raw)
+                }
+            }
+            Some(Some(raw)) => Some(raw.as_ref()),
+        };
         let outcome = match handler {
-            Some(handler) => handler.handle(&self.ctx(), action, req.params.as_deref()),
+            Some(handler) => handler.handle(&self.ctx(), action, params_arg),
             None => {
                 if category == Category::System && is_idle_action(action) {
                     Err("Idle management not supported on this session".to_string())
@@ -330,8 +353,18 @@ impl Server {
         for stream in listener.incoming() {
             match stream {
                 Ok(stream) => {
+                    let active = self.active_connections.fetch_add(1, Ordering::SeqCst) + 1;
+                    if active > MAX_SIMULTANEOUS_CONNECTIONS {
+                        self.active_connections.fetch_sub(1, Ordering::SeqCst);
+                        eprintln!("[axctl] rejected connection: too many simultaneous connections");
+                        drop(stream);
+                        continue;
+                    }
                     let server = self.clone();
-                    thread::spawn(move || server.handle_connection(stream));
+                    thread::spawn(move || {
+                        server.handle_connection(stream);
+                        server.active_connections.fetch_sub(1, Ordering::SeqCst);
+                    });
                 }
                 Err(_) => continue,
             }
@@ -438,10 +471,37 @@ impl Server {
                 return false;
             }
         };
+        let events = events.clone();
         let server = self.clone();
         thread::spawn(move || {
-            for event in receiver {
-                server.handle_compositor_event(event);
+            let mut receiver = receiver;
+            let mut backoff = std::time::Duration::from_millis(500);
+            loop {
+                for event in &receiver {
+                    server.handle_compositor_event(event);
+                }
+                server.watch_started.store(false, Ordering::SeqCst);
+                loop {
+                    thread::sleep(backoff);
+                    backoff = (backoff * 2).min(std::time::Duration::from_secs(5));
+                    if server.bundle.events.is_none() {
+                        return;
+                    }
+                    if server.watch_started.swap(true, Ordering::SeqCst) {
+                        return;
+                    }
+                    match events.subscribe() {
+                        Ok(new_receiver) => {
+                            receiver = new_receiver;
+                            backoff = std::time::Duration::from_millis(500);
+                            break;
+                        }
+                        Err(err) => {
+                            println!("[Server] Error subscribing to events: {err}");
+                            server.watch_started.store(false, Ordering::SeqCst);
+                        }
+                    }
+                }
             }
         });
         true

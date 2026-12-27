@@ -183,6 +183,7 @@ impl CategoryHandler for MediaHandler {
         params: Option<&RawValue>,
     ) -> Result<Option<Box<RawValue>>, String> {
         let p: MediaParams = match params {
+            Some(raw) if raw.get().trim() == "null" => MediaParams::default(),
             Some(raw) => {
                 serde_json::from_str(raw.get()).map_err(|e| format!("invalid params: {e}"))?
             }

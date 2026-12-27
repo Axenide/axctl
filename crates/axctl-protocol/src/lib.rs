@@ -31,14 +31,58 @@ fn is_empty_error(error: &str) -> bool {
 ///
 /// `id` is echoed back verbatim (number, string, or null); `params` keeps
 /// the raw JSON so category handlers decode their own field shapes.
+/// `params` is nested so absent (`None`) and explicit JSON null
+/// (`Some(None)`) stay distinct, matching Go's `json.RawMessage`
+/// (`len(raw) == 0` only when the field is omitted).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
     #[serde(default)]
     pub id: Value,
     #[serde(default)]
     pub method: String,
-    #[serde(default)]
-    pub params: Option<Box<RawValue>>,
+    #[serde(default, deserialize_with = "de_params")]
+    pub params: Option<Option<Box<RawValue>>>,
+}
+
+fn de_params<'de, D>(deserializer: D) -> Result<Option<Option<Box<RawValue>>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::{self, Visitor};
+
+    struct ParamsVisitor;
+
+    impl<'de> Visitor<'de> for ParamsVisitor {
+        type Value = Option<Option<Box<RawValue>>>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("any JSON value")
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(Some(None))
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(Some(None))
+        }
+
+        fn visit_some<D2>(self, deserializer: D2) -> Result<Self::Value, D2::Error>
+        where
+            D2: serde::Deserializer<'de>,
+        {
+            let raw = Box::<RawValue>::deserialize(deserializer)?;
+            Ok(Some(Some(raw)))
+        }
+    }
+
+    deserializer.deserialize_option(ParamsVisitor)
 }
 
 impl Request {
@@ -47,8 +91,16 @@ impl Request {
         Self {
             id,
             method: method.into(),
-            params: Some(raw),
+            params: Some(Some(raw)),
         }
+    }
+
+    pub fn params_raw(&self) -> Option<&RawValue> {
+        self.params.as_ref().and_then(|params| params.as_deref())
+    }
+
+    pub fn params_is_explicit_null(&self) -> bool {
+        matches!(self.params, Some(None))
     }
 }
 
@@ -203,6 +255,24 @@ impl Formatter for GoFormatter {
             }
         }
         writer.write_all(&bytes[start..])
+    }
+
+    fn write_f64<W>(&mut self, writer: &mut W, value: f64) -> io::Result<()>
+    where
+        W: ?Sized + io::Write,
+    {
+        if value.is_finite() && value.fract() == 0.0 {
+            if value >= -9223372036854775808.0 && value < 9223372036854775808.0 {
+                return writer.write_all(format!("{}", value as i64).as_bytes());
+            }
+            if value >= 9223372036854775808.0 && value < 18446744073709551616.0 {
+                return writer.write_all(format!("{}", value as u64).as_bytes());
+            }
+        }
+        match serde_json::Number::from_f64(value) {
+            Some(number) => writer.write_all(number.to_string().as_bytes()),
+            None => writer.write_all(b"null"),
+        }
     }
 
     fn write_char_escape<W>(&mut self, writer: &mut W, char_escape: CharEscape) -> io::Result<()>
@@ -527,11 +597,19 @@ mod tests {
         assert_eq!(req.id, Value::String("abc".to_string()));
         assert_eq!(req.method, "Window.List");
         assert!(req.params.is_none());
+        assert!(req.params_raw().is_none());
+        assert!(!req.params_is_explicit_null());
 
         let req: Request =
             serde_json::from_str(r#"{"id":1,"method":"Window.Focus","params":{"id":"0x1"}}"#)
                 .unwrap();
-        assert_eq!(req.params.unwrap().get(), r#"{"id":"0x1"}"#);
+        assert_eq!(req.params.unwrap().unwrap().get(), r#"{"id":"0x1"}"#);
+
+        let req: Request =
+            serde_json::from_str(r#"{"id":1,"method":"Window.Focus","params":null}"#).unwrap();
+        assert!(matches!(req.params, Some(None)));
+        assert!(req.params_is_explicit_null());
+        assert!(req.params_raw().is_none());
     }
 
     #[test]
@@ -572,6 +650,16 @@ mod tests {
         assert_eq!(f64_value(60.0).to_string(), "60");
         assert_eq!(f64_value(0.5).to_string(), "0.5");
         assert_eq!(f64_value(1.25).to_string(), "1.25");
+    }
+
+    #[test]
+    fn formatter_writes_integral_f64_as_integer() {
+        assert_eq!(text(&to_bytes(&60.0_f64).unwrap()), "60");
+        assert_eq!(text(&to_bytes(&0.5_f64).unwrap()), "0.5");
+        assert_eq!(
+            text(&to_bytes(&serde_json::json!({"v": 60.0})).unwrap()),
+            r#"{"v":60}"#
+        );
     }
 
     #[test]
