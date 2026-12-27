@@ -182,7 +182,7 @@ pub struct PairingPrompt {
     pub entered: u16,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub uuid: String,
-    #[serde(rename = "expiresAt")]
+    #[serde(rename = "expires_at")]
     pub expires_at: i64,
 }
 
@@ -374,6 +374,7 @@ pub(crate) struct ServiceInner {
     pub state: Mutex<State>,
     pub prompts: Mutex<PromptState>,
     pub discoveries: Mutex<HashSet<String>>,
+    pub device_names: Arc<Mutex<HashMap<String, String>>>,
     pub agent_registered: AtomicBool,
     pub backend_tx: Mutex<Option<tokio_mpsc::UnboundedSender<bluez::Command>>>,
     pub shutdown: AtomicBool,
@@ -387,6 +388,38 @@ impl ServiceInner {
         let callback = self.state.lock().unwrap().on_event.clone();
         if let Some(callback) = callback {
             callback(ev);
+        }
+    }
+
+    pub(crate) fn cache_device_name(&self, address: &str, name: &str) {
+        let address = address.trim().to_uppercase();
+        if address.is_empty() || name.is_empty() {
+            return;
+        }
+        self.device_names
+            .lock()
+            .unwrap()
+            .insert(address, name.to_string());
+    }
+
+    pub(crate) fn remove_device_name(&self, address: &str) {
+        let address = address.trim().to_uppercase();
+        if address.is_empty() {
+            return;
+        }
+        self.device_names.lock().unwrap().remove(&address);
+    }
+
+    pub(crate) fn update_device_names(&self, snap: &Snapshot) {
+        for device in &snap.devices {
+            let name = if !device.name.is_empty() {
+                &device.name
+            } else if !device.alias.is_empty() {
+                &device.alias
+            } else {
+                continue;
+            };
+            self.cache_device_name(&device.address, name);
         }
     }
 
@@ -458,7 +491,7 @@ impl ServiceInner {
         device_path: &str,
         fill: Option<PromptFill>,
     ) -> Result<ReplyResult, PromptError> {
-        let name = self.lookup_device_name(device_path).await;
+        let name = self.lookup_device_name(device_path);
         let (id, prompt) = {
             let mut prompts = self.prompts.lock().unwrap();
             if prompts.closed {
@@ -571,7 +604,7 @@ impl ServiceInner {
                 prompts.display.remove(&key);
             }
         }
-        let name = self.lookup_device_name(device_path).await;
+        let name = self.lookup_device_name(device_path);
         let (id, prompt, generation) = {
             let mut prompts = self.prompts.lock().unwrap();
             if prompts.closed {
@@ -672,26 +705,24 @@ impl ServiceInner {
         });
     }
 
-    async fn lookup_device_name(&self, device_path: &str) -> String {
-        let Ok(snapshot) = self.snapshot().await else {
+    pub(crate) fn lookup_device_name(&self, device_path: &str) -> String {
+        let address = address_from_path(device_path).to_uppercase();
+        if address.is_empty() {
             return String::new();
-        };
-        for d in &snapshot.devices {
-            if d.path == device_path {
-                if !d.name.is_empty() {
-                    return d.name.clone();
-                }
-                if !d.alias.is_empty() {
-                    return d.alias.clone();
-                }
-                return d.address.clone();
-            }
         }
-        String::new()
+        self.device_names
+            .lock()
+            .unwrap()
+            .get(&address)
+            .cloned()
+            .unwrap_or_default()
     }
 
+    #[allow(dead_code)]
     pub(crate) async fn snapshot(&self) -> Result<Snapshot, String> {
-        bluez::snapshot(self).await
+        let snap = bluez::snapshot(self).await?;
+        self.update_device_names(&snap);
+        Ok(snap)
     }
 }
 
@@ -747,6 +778,7 @@ impl Service {
             }),
             prompts: Mutex::new(PromptState::default()),
             discoveries: Mutex::new(HashSet::new()),
+            device_names: Arc::new(Mutex::new(HashMap::new())),
             agent_registered: AtomicBool::new(false),
             backend_tx: Mutex::new(None),
             shutdown: AtomicBool::new(false),
@@ -874,7 +906,9 @@ impl Service {
     }
 
     pub fn fetch_snapshot(&self) -> Result<Snapshot, String> {
-        self.send_command(|reply| bluez::Command::Snapshot { reply })
+        let snap = self.send_command(|reply| bluez::Command::Snapshot { reply })?;
+        self.inner.update_device_names(&snap);
+        Ok(snap)
     }
 
     pub fn status(&self) -> Result<Status, String> {

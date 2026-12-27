@@ -4,9 +4,9 @@
 //! facade. Ported from Go `backend_bluez.go`/`agent.go`/`bluezutil.go`.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use futures_lite::StreamExt;
 use tokio::sync::{mpsc as tokio_mpsc, oneshot};
@@ -36,6 +36,7 @@ const AGENT_PATH: &str = "/org/axctl/bluetooth/agent";
 // ---------------------------------------------------------------------
 // Command bridge (sync facade -> runtime thread).
 
+#[allow(dead_code)]
 pub(crate) enum Reply<T> {
     Std(std::sync::mpsc::Sender<Result<T, String>>),
     Tokio(oneshot::Sender<Result<T, String>>),
@@ -159,6 +160,7 @@ pub(crate) fn call<R>(
     }
 }
 
+#[allow(dead_code)]
 pub(crate) async fn snapshot(inner: &ServiceInner) -> Result<Snapshot, String> {
     let (tx, rx) = oneshot::channel();
     let sender = inner
@@ -208,8 +210,45 @@ fn agent_error(err: PromptError) -> AgentError {
     AgentError { name, msg }
 }
 
+type AgentConn = Arc<Mutex<Option<Connection>>>;
+
 struct AgentIface {
     inner: Arc<ServiceInner>,
+    conn: AgentConn,
+}
+
+impl AgentIface {
+    async fn prime_device_name_cache(&self, device_path: &str) {
+        if !self.inner.lookup_device_name(device_path).is_empty() {
+            return;
+        }
+        let conn = { self.conn.lock().unwrap().clone() };
+        let Some(conn) = conn else {
+            return;
+        };
+        let Ok(proxy) = Proxy::new(&conn, BLUEZ_DEST, device_path.to_string(), DEVICE_IFACE).await
+        else {
+            return;
+        };
+        let name = tokio::time::timeout(Duration::from_secs(2), async {
+            if let Ok(name) = proxy.get_property::<String>("Name").await {
+                if !name.is_empty() {
+                    return Some(name);
+                }
+            }
+            if let Ok(alias) = proxy.get_property::<String>("Alias").await {
+                if !alias.is_empty() {
+                    return Some(alias);
+                }
+            }
+            None
+        })
+        .await;
+        if let Ok(Some(name)) = name {
+            self.inner
+                .cache_device_name(&address_from_path(device_path), &name);
+        }
+    }
 }
 
 #[interface(name = "org.bluez.Agent1")]
@@ -219,6 +258,7 @@ impl AgentIface {
     }
 
     async fn request_pin_code(&self, device: zbus::ObjectPath<'_>) -> Result<String, AgentError> {
+        self.prime_device_name_cache(device.as_str()).await;
         match self
             .inner
             .ask_prompt("pin-code-request", device.as_str(), None)
@@ -234,6 +274,7 @@ impl AgentIface {
         device: zbus::ObjectPath<'_>,
         pincode: String,
     ) -> Result<(), AgentError> {
+        self.prime_device_name_cache(device.as_str()).await;
         self.inner
             .display_prompt(
                 "pin-code-display",
@@ -245,6 +286,7 @@ impl AgentIface {
     }
 
     async fn request_passkey(&self, device: zbus::ObjectPath<'_>) -> Result<u32, AgentError> {
+        self.prime_device_name_cache(device.as_str()).await;
         match self
             .inner
             .ask_prompt("passkey-request", device.as_str(), None)
@@ -261,6 +303,7 @@ impl AgentIface {
         passkey: u32,
         entered: u16,
     ) -> Result<(), AgentError> {
+        self.prime_device_name_cache(device.as_str()).await;
         self.inner
             .display_prompt(
                 "passkey-display",
@@ -276,6 +319,7 @@ impl AgentIface {
         device: zbus::ObjectPath<'_>,
         passkey: u32,
     ) -> Result<(), AgentError> {
+        self.prime_device_name_cache(device.as_str()).await;
         match self
             .inner
             .ask_prompt(
@@ -299,6 +343,7 @@ impl AgentIface {
     }
 
     async fn request_authorization(&self, device: zbus::ObjectPath<'_>) -> Result<(), AgentError> {
+        self.prime_device_name_cache(device.as_str()).await;
         match self
             .inner
             .ask_prompt("authorize", device.as_str(), None)
@@ -322,6 +367,7 @@ impl AgentIface {
         device: zbus::ObjectPath<'_>,
         uuid: String,
     ) -> Result<(), AgentError> {
+        self.prime_device_name_cache(device.as_str()).await;
         match self
             .inner
             .ask_prompt(
@@ -355,7 +401,97 @@ impl AgentIface {
 struct RuntimeState {
     inner: Arc<ServiceInner>,
     conn: Option<Connection>,
+    agent_conn: AgentConn,
     watch_started: bool,
+}
+
+async fn build_agent_connection(
+    inner: &Arc<ServiceInner>,
+    conn_holder: &AgentConn,
+) -> Result<Connection, String> {
+    let iface = AgentIface {
+        inner: inner.clone(),
+        conn: conn_holder.clone(),
+    };
+    let conn = zbus::connection::Builder::system()
+        .serve_at(AGENT_PATH, iface)
+        .build()
+        .await
+        .map_err(|e| format!("{ERR_UNAVAILABLE}: connecting to system bus: {e}"))?;
+    *conn_holder.lock().unwrap() = Some(conn.clone());
+    Ok(conn)
+}
+
+async fn managed_objects_conn(
+    conn: &Connection,
+) -> Result<HashMap<String, HashMap<String, HashMap<String, OwnedVariant>>>, String> {
+    probe_conn(conn).await?;
+    let proxy = Proxy::new(conn, BLUEZ_DEST, "/", OBJ_MGR_IFACE)
+        .await
+        .map_err(|e| map_bluez_error(&e))?;
+    let result: Option<HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedVariant>>>> =
+        proxy
+            .call_with_flags("GetManagedObjects", MethodFlags::NO_AUTO_START, &())
+            .await
+            .map_err(|e| map_bluez_error(&e))?;
+    let objects =
+        result.ok_or_else(|| "bluez: parsing managed objects: missing reply".to_string())?;
+    Ok(objects
+        .into_iter()
+        .map(|(path, ifaces)| (path.to_string(), ifaces))
+        .collect())
+}
+
+async fn snapshot_conn(conn: &Connection) -> Result<Snapshot, String> {
+    let objects = managed_objects_conn(conn).await?;
+    Ok(parse_managed_objects(objects))
+}
+
+async fn resolve_device_path_conn(
+    inner: &Arc<ServiceInner>,
+    conn: &Connection,
+    adapter_id: &str,
+    address: &str,
+) -> Result<String, String> {
+    let snap = snapshot_conn(conn).await?;
+    inner.update_device_names(&snap);
+    for d in &snap.devices {
+        if d.adapter.eq_ignore_ascii_case(adapter_id) && d.address.eq_ignore_ascii_case(address) {
+            return Ok(d.path.clone());
+        }
+    }
+    Err(format!(
+        "{ERR_NOT_FOUND}: bluetooth device {address:?} on adapter {adapter_id:?}"
+    ))
+}
+
+async fn call_method_conn(
+    conn: &Connection,
+    path: &str,
+    iface: &str,
+    method: &str,
+    body: &(impl serde::Serialize + zbus::DynamicType),
+) -> Result<(), String> {
+    let proxy = Proxy::new(conn, BLUEZ_DEST, path.to_string(), iface)
+        .await
+        .map_err(|e| map_bluez_error(&e))?;
+    let _: Option<()> = proxy
+        .call_with_flags(method, MethodFlags::NO_AUTO_START, body)
+        .await
+        .map_err(|e| map_bluez_error(&e))?;
+    Ok(())
+}
+
+async fn device_call_conn(
+    inner: &Arc<ServiceInner>,
+    conn: &Connection,
+    adapter_id: &str,
+    address: &str,
+    method: &str,
+    body: &(impl serde::Serialize + zbus::DynamicType),
+) -> Result<(), String> {
+    let path = resolve_device_path_conn(inner, conn, adapter_id, address).await?;
+    call_method_conn(conn, &path, DEVICE_IFACE, method, body).await
 }
 
 impl RuntimeState {
@@ -363,14 +499,7 @@ impl RuntimeState {
         if let Some(conn) = &self.conn {
             return Ok(conn.clone());
         }
-        let iface = AgentIface {
-            inner: self.inner.clone(),
-        };
-        let conn = zbus::connection::Builder::system()
-            .serve_at(AGENT_PATH, iface)
-            .build()
-            .await
-            .map_err(|e| format!("{ERR_UNAVAILABLE}: connecting to system bus: {e}"))?;
+        let conn = build_agent_connection(&self.inner, &self.agent_conn).await?;
         self.conn = Some(conn.clone());
         Ok(conn)
     }
@@ -384,27 +513,15 @@ impl RuntimeState {
     async fn managed_objects(
         &mut self,
     ) -> Result<HashMap<String, HashMap<String, HashMap<String, OwnedVariant>>>, String> {
-        let conn = self.probe().await?;
-        let proxy = Proxy::new(&conn, BLUEZ_DEST, "/", OBJ_MGR_IFACE)
-            .await
-            .map_err(|e| map_bluez_error(&e))?;
-        let result: Option<
-            HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedVariant>>>,
-        > = proxy
-            .call_with_flags("GetManagedObjects", MethodFlags::NO_AUTO_START, &())
-            .await
-            .map_err(|e| map_bluez_error(&e))?;
-        let objects =
-            result.ok_or_else(|| "bluez: parsing managed objects: missing reply".to_string())?;
-        Ok(objects
-            .into_iter()
-            .map(|(path, ifaces)| (path.to_string(), ifaces))
-            .collect())
+        let conn = self.ensure_conn().await?;
+        managed_objects_conn(&conn).await
     }
 
     async fn snapshot(&mut self) -> Result<Snapshot, String> {
         let objects = self.managed_objects().await?;
-        Ok(parse_managed_objects(objects))
+        let snap = parse_managed_objects(objects);
+        self.inner.update_device_names(&snap);
+        Ok(snap)
     }
 
     async fn resolve_adapter_path(&mut self, adapter_id: &str) -> Result<String, String> {
@@ -422,16 +539,8 @@ impl RuntimeState {
         adapter_id: &str,
         address: &str,
     ) -> Result<String, String> {
-        let snap = self.snapshot().await?;
-        for d in &snap.devices {
-            if d.adapter.eq_ignore_ascii_case(adapter_id) && d.address.eq_ignore_ascii_case(address)
-            {
-                return Ok(d.path.clone());
-            }
-        }
-        Err(format!(
-            "{ERR_NOT_FOUND}: bluetooth device {address:?} on adapter {adapter_id:?}"
-        ))
+        let conn = self.ensure_conn().await?;
+        resolve_device_path_conn(&self.inner, &conn, adapter_id, address).await
     }
 
     async fn call_method(
@@ -442,14 +551,7 @@ impl RuntimeState {
         body: &(impl serde::Serialize + zbus::DynamicType),
     ) -> Result<(), String> {
         let conn = self.ensure_conn().await?;
-        let proxy = Proxy::new(&conn, BLUEZ_DEST, path.to_string(), iface)
-            .await
-            .map_err(|e| map_bluez_error(&e))?;
-        let _: Option<()> = proxy
-            .call_with_flags(method, MethodFlags::NO_AUTO_START, body)
-            .await
-            .map_err(|e| map_bluez_error(&e))?;
-        Ok(())
+        call_method_conn(&conn, path, iface, method, body).await
     }
 
     async fn set_property(
@@ -538,6 +640,7 @@ pub(crate) fn run_runtime(
         let mut state = RuntimeState {
             inner: inner.clone(),
             conn: None,
+            agent_conn: Arc::new(Mutex::new(None)),
             watch_started: false,
         };
         while let Some(command) = rx.recv().await {
@@ -597,13 +700,23 @@ pub(crate) fn run_runtime(
                     adapter_id,
                     address,
                     reply,
-                } => {
-                    reply.send(
-                        state
-                            .op_device_call(&adapter_id, &address, "Pair", ())
-                            .await,
-                    );
-                }
+                } => match state.ensure_conn().await {
+                    Ok(conn) => {
+                        let inner = state.inner.clone();
+                        tokio::spawn(async move {
+                            let result =
+                                device_call_conn(&inner, &conn, &adapter_id, &address, "Pair", &())
+                                    .await;
+                            if result.is_ok() {
+                                if let Ok(snap) = snapshot_conn(&conn).await {
+                                    inner.update_device_names(&snap);
+                                }
+                            }
+                            reply.send(result);
+                        });
+                    }
+                    Err(e) => reply.send(Err(e)),
+                },
                 Command::CancelPairing {
                     adapter_id,
                     address,
@@ -619,13 +732,29 @@ pub(crate) fn run_runtime(
                     adapter_id,
                     address,
                     reply,
-                } => {
-                    reply.send(
-                        state
-                            .op_device_call(&adapter_id, &address, "Connect", ())
-                            .await,
-                    );
-                }
+                } => match state.ensure_conn().await {
+                    Ok(conn) => {
+                        let inner = state.inner.clone();
+                        tokio::spawn(async move {
+                            let result = device_call_conn(
+                                &inner,
+                                &conn,
+                                &adapter_id,
+                                &address,
+                                "Connect",
+                                &(),
+                            )
+                            .await;
+                            if result.is_ok() {
+                                if let Ok(snap) = snapshot_conn(&conn).await {
+                                    inner.update_device_names(&snap);
+                                }
+                            }
+                            reply.send(result);
+                        });
+                    }
+                    Err(e) => reply.send(Err(e)),
+                },
                 Command::Disconnect {
                     adapter_id,
                     address,
@@ -642,18 +771,30 @@ pub(crate) fn run_runtime(
                     address,
                     uuid,
                     reply,
-                } => {
-                    reply.send(
-                        state
-                            .op_device_call(
+                } => match state.ensure_conn().await {
+                    Ok(conn) => {
+                        let inner = state.inner.clone();
+                        tokio::spawn(async move {
+                            let body = (uuid.as_str(),);
+                            let result = device_call_conn(
+                                &inner,
+                                &conn,
                                 &adapter_id,
                                 &address,
                                 "ConnectProfile",
-                                (uuid.as_str(),),
+                                &body,
                             )
-                            .await,
-                    );
-                }
+                            .await;
+                            if result.is_ok() {
+                                if let Ok(snap) = snapshot_conn(&conn).await {
+                                    inner.update_device_names(&snap);
+                                }
+                            }
+                            reply.send(result);
+                        });
+                    }
+                    Err(e) => reply.send(Err(e)),
+                },
                 Command::DisconnectProfile {
                     adapter_id,
                     address,
@@ -701,30 +842,11 @@ pub(crate) fn run_runtime(
                     if !state.watch_started {
                         state.watch_started = true;
                         let inner_clone = state.inner.clone();
-                        let conn_result = state.ensure_conn().await;
-                        match conn_result {
-                            Ok(conn) => {
-                                tokio::spawn(async move {
-                                    watch_loop(inner_clone, conn).await;
-                                });
-                            }
-                            Err(_) => {
-                                // Watch task retries connection on its
-                                // own loop iterations via ensure below.
-                                let inner_clone = state.inner.clone();
-                                tokio::spawn(async move {
-                                    let retry_inner = inner_clone.clone();
-                                    watch_loop(
-                                        inner_clone,
-                                        match state_conn_retry(&retry_inner).await {
-                                            Some(c) => c,
-                                            None => return,
-                                        },
-                                    )
-                                    .await;
-                                });
-                            }
-                        }
+                        let holder = state.agent_conn.clone();
+                        let existing = state.conn.clone();
+                        tokio::spawn(async move {
+                            watch_supervisor(inner_clone, existing, holder).await;
+                        });
                     }
                     reply.send(Ok(()));
                 }
@@ -737,15 +859,35 @@ pub(crate) fn run_runtime(
     });
 }
 
-async fn state_conn_retry(inner: &Arc<ServiceInner>) -> Option<Connection> {
-    let iface = AgentIface {
-        inner: inner.clone(),
+async fn watch_supervisor(
+    inner: Arc<ServiceInner>,
+    existing: Option<Connection>,
+    holder: AgentConn,
+) {
+    let conn = if let Some(conn) = existing {
+        conn
+    } else {
+        let mut backoff = Duration::from_secs(1);
+        loop {
+            if inner.shutdown.load(Ordering::SeqCst) {
+                return;
+            }
+            match build_agent_connection(&inner, &holder).await {
+                Ok(conn) => break conn,
+                Err(_) => {
+                    if inner.shutdown.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    tokio::time::sleep(backoff).await;
+                    if inner.shutdown.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    backoff = (backoff * 2).min(Duration::from_secs(30));
+                }
+            }
+        }
     };
-    zbus::connection::Builder::system()
-        .serve_at(AGENT_PATH, iface)
-        .build()
-        .await
-        .ok()
+    watch_loop(inner, conn).await;
 }
 
 impl RuntimeState {
@@ -1189,9 +1331,13 @@ pub(crate) async fn watch_loop(inner: Arc<ServiceInner>, conn: Connection) {
         if inner.shutdown.load(Ordering::SeqCst) {
             return;
         }
+        let started = Instant::now();
         watch_once(&inner, &conn).await;
         if inner.shutdown.load(Ordering::SeqCst) {
             return;
+        }
+        if started.elapsed() > Duration::from_secs(30) {
+            backoff = Duration::from_secs(1);
         }
         inner.emit(Event {
             event_type: "service-changed".to_string(),
@@ -1388,6 +1534,17 @@ fn handle_om_signal(inner: &Arc<ServiceInner>, msg: &zbus::Message) -> SignalAct
                         adapter,
                         ..Default::default()
                     });
+                    if let Some(props) = ifaces.get(DEVICE_IFACE) {
+                        let mut address = prop_string(props, "Address").to_uppercase();
+                        if address.is_empty() {
+                            address = address_from_path(&path);
+                        }
+                        let mut name = prop_string(props, "Name");
+                        if name.is_empty() {
+                            name = prop_string(props, "Alias");
+                        }
+                        inner.cache_device_name(&address, &name);
+                    }
                 }
             }
         }
@@ -1412,6 +1569,7 @@ fn handle_om_signal(inner: &Arc<ServiceInner>, msg: &zbus::Message) -> SignalAct
                         adapter,
                         ..Default::default()
                     });
+                    inner.remove_device_name(&address_from_path(&path));
                 }
             }
         }
@@ -1421,9 +1579,9 @@ fn handle_om_signal(inner: &Arc<ServiceInner>, msg: &zbus::Message) -> SignalAct
 }
 
 fn handle_props_signal(inner: &Arc<ServiceInner>, msg: &zbus::Message) {
-    let Ok((iface, _, _)) = msg
-        .body()
-        .deserialize::<(String, HashMap<String, OwnedVariant>, Vec<String>)>()
+    let Ok((iface, changed_props, _)) =
+        msg.body()
+            .deserialize::<(String, HashMap<String, OwnedVariant>, Vec<String>)>()
     else {
         return;
     };
@@ -1448,6 +1606,13 @@ fn handle_props_signal(inner: &Arc<ServiceInner>, msg: &zbus::Message) {
                 adapter,
                 ..Default::default()
             });
+            if iface == DEVICE_IFACE {
+                let mut name = prop_string(&changed_props, "Name");
+                if name.is_empty() {
+                    name = prop_string(&changed_props, "Alias");
+                }
+                inner.cache_device_name(&address_from_path(&path), &name);
+            }
         }
         _ => {}
     }
