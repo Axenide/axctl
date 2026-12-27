@@ -53,10 +53,6 @@ type Server struct {
 	brightness    *brightness.Service
 	screenshot    *screenshot.Service
 
-	screenshotMu       sync.Mutex
-	screenshotSessions map[string]*activeScreenshotSession
-	screenshotCounter  uint64
-
 	network   *network.Service
 	audio     *audio.Service
 	bluetooth *bluetooth.Service

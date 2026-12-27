@@ -1,8 +1,12 @@
 package screenshot
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"image"
+	"os"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -259,4 +263,46 @@ func (c *surfaceConnection) capture(target *toplevelInfo, overlayCursor bool) (*
 		return nil, fmt.Errorf("window capture failed")
 	}
 	return convertFrame(data, format, int(width), int(height), stride, int32(transform), false)
+}
+
+var errPumpTimeout = errors.New("timed out waiting for compositor frame")
+
+func isTimeoutErr(err error) bool {
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "i/o timeout") || strings.Contains(msg, "would block") || strings.Contains(msg, "temporarily unavailable")
+}
+
+func pumpDisplayCtx(ctx context.Context, display *client.Display, cond func() bool) error {
+	return pumpDisplayCtxMax(ctx, display, cond, 0)
+}
+
+func pumpDisplayCtxMax(ctx context.Context, display *client.Display, cond func() bool, maxDur time.Duration) error {
+	var deadline time.Time
+	if maxDur > 0 {
+		deadline = time.Now().Add(maxDur)
+	}
+	for !cond() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if maxDur > 0 && time.Now().After(deadline) {
+			return errPumpTimeout
+		}
+		_ = display.Context().SetReadDeadline(time.Now().Add(250 * time.Millisecond))
+		err := display.Context().GetDispatch()()
+		_ = display.Context().SetReadDeadline(time.Time{})
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if isTimeoutErr(err) {
+				continue
+			}
+			return err
+		}
+	}
+	return nil
 }

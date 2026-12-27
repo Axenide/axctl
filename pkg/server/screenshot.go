@@ -22,13 +22,6 @@ type screenshotParams struct {
 	Output        string           `json:"output"`
 	OverlayCursor bool             `json:"overlayCursor"`
 	Clipboard     bool             `json:"clipboard"`
-	FPS           *int             `json:"fps"`
-	IntervalMs    *int             `json:"intervalMs"`
-	Encoder       string           `json:"encoder"`
-	Codec         string           `json:"codec"`
-	Bitrate       string           `json:"bitrate"`
-	Source        string           `json:"source"`
-	SessionID     string           `json:"sessionId"`
 }
 
 func parseScreenshotParams(raw json.RawMessage) (screenshotParams, error) {
@@ -86,29 +79,15 @@ func (s *Server) resolveScreenshotRequest(p screenshotParams) (screenshot.Reques
 }
 
 func (s *Server) handleScreenshot(action string, raw json.RawMessage) (any, error) {
-	switch action {
-	case "Capture", "RecordStart", "RecordStop", "StreamStart", "StreamStop":
-	default:
+	if action != "Capture" {
 		return nil, fmt.Errorf("method not found")
 	}
 	p, err := parseScreenshotParams(raw)
 	if err != nil {
 		return nil, err
 	}
-	switch action {
-	case "RecordStop":
-		return s.handleScreenshotRecordStop(p)
-	case "StreamStop":
-		return s.handleScreenshotStreamStop(p)
-	}
 	if s.screenshot == nil {
 		return nil, fmt.Errorf("screenshot service unavailable")
-	}
-	switch action {
-	case "RecordStart":
-		return s.handleScreenshotRecordStart(p)
-	case "StreamStart":
-		return s.handleScreenshotStreamStart(p)
 	}
 
 	req, windowID, windowMonitorID, err := s.resolveScreenshotRequest(p)

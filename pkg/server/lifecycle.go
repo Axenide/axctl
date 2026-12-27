@@ -7,7 +7,6 @@ import (
 )
 
 func (s *Server) Close() {
-	s.stopAllScreenshotSessions()
 	if s.servicesStop != nil {
 		s.servicesStop()
 	}
