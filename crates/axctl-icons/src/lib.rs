@@ -3,8 +3,12 @@
 //! and unthemed pixmaps fallback.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
 use std::sync::RwLock;
+use std::thread;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
 struct Directory {
@@ -92,7 +96,13 @@ impl Resolver {
         if path.is_empty() {
             path = self.find_fallback(name);
         }
-        self.inner.write().unwrap().cache.insert(key, path.clone());
+        {
+            let mut inner = self.inner.write().unwrap();
+            if inner.cache.len() >= 8192 {
+                inner.cache.clear();
+            }
+            inner.cache.insert(key, path.clone());
+        }
         path
     }
 
@@ -285,10 +295,11 @@ fn selected_theme() -> String {
             return value.to_string();
         }
     }
-    if let Ok(output) = std::process::Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", "icon-theme"])
-        .output()
-    {
+    if let Some(output) = command_output_with_timeout(
+        "gsettings",
+        &["get", "org.gnome.desktop.interface", "icon-theme"],
+        Duration::from_secs(2),
+    ) {
         if output.status.success() {
             let text = String::from_utf8_lossy(&output.stdout);
             let value = text.trim().trim_matches(['\'', '"']);
@@ -298,6 +309,44 @@ fn selected_theme() -> String {
         }
     }
     "hicolor".to_string()
+}
+
+fn command_output_with_timeout(name: &str, args: &[&str], timeout: Duration) -> Option<Output> {
+    let mut child = Command::new(name)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let mut stdout = Vec::new();
+                if let Some(mut pipe) = child.stdout.take() {
+                    let _ = pipe.read_to_end(&mut stdout);
+                }
+                let mut stderr = Vec::new();
+                if let Some(mut pipe) = child.stderr.take() {
+                    let _ = pipe.read_to_end(&mut stderr);
+                }
+                return Some(Output {
+                    status,
+                    stdout,
+                    stderr,
+                });
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => return None,
+        }
+    }
 }
 
 fn parse_ini(data: &str) -> HashMap<String, HashMap<String, String>> {
