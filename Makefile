@@ -1,10 +1,13 @@
-.PHONY: build install build-rust test-rust
+.PHONY: build build-go install build-rust test-rust
 
 build:
+	cargo build -p axctl --release
+	cp target/release/axctl axctl
+
+build-go:
 	go build -o axctl .
 
-build-rust:
-	cargo build -p axctl --release
+build-rust: build
 
 test-rust:
 	cargo test --workspace
