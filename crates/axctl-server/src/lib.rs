@@ -16,6 +16,7 @@ pub mod idle;
 pub mod keymon_probe;
 pub mod media;
 pub mod notifications;
+pub mod screenshot;
 pub mod server;
 pub mod tray;
 
@@ -37,6 +38,7 @@ pub use hub::{EventHub, StateDump};
 pub use idle::IdleHandler;
 pub use media::{MediaClient, MediaHandler};
 pub use notifications::NotificationHandler;
+pub use screenshot::ScreenshotHandler;
 pub use server::{
     CategoryHandler, HandlerCtx, KeymonStatusProbe, Server, ServerOptions, ServiceStatusFlags,
     ServiceStatusProbe, StaticServiceStatusProbe,
