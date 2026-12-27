@@ -1,0 +1,8 @@
+[package]
+name = "axctl-darkmode"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Dark/light color-scheme via gsettings"
+
+[dependencies]

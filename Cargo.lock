@@ -42,6 +42,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "axctl-darkmode"
+version = "0.1.0"
+
+[[package]]
 name = "axctl-hyprland"
 version = "0.1.0"
 dependencies = [
@@ -79,6 +83,7 @@ name = "axctl-server"
 version = "0.1.0"
 dependencies = [
  "axctl-config",
+ "axctl-darkmode",
  "axctl-ipc",
  "axctl-ipc-mock",
  "axctl-protocol",

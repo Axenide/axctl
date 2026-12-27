@@ -7,6 +7,7 @@ description = "Daemon transport loop, request dispatch, and event broadcast"
 
 [dependencies]
 axctl-config.workspace = true
+axctl-darkmode.workspace = true
 axctl-ipc.workspace = true
 axctl-protocol.workspace = true
 axctl-transport.workspace = true

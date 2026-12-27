@@ -253,6 +253,10 @@ fn run_daemon(custom_config: &str) -> i32 {
         axctl_server::Category::Config,
         Arc::new(axctl_server::ConfigRpcHandler),
     );
+    handlers.insert(
+        axctl_server::Category::Darkmode,
+        Arc::new(axctl_server::DarkmodeHandler::new()),
+    );
     let server = Arc::new(Server::with_options(
         bundle.clone(),
         socket_path.clone(),
