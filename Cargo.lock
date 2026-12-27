@@ -74,6 +74,7 @@ name = "axctl"
 version = "0.1.0"
 dependencies = [
  "axctl-applications",
+ "axctl-bluetooth",
  "axctl-brightness",
  "axctl-clipboard",
  "axctl-config",
@@ -105,6 +106,18 @@ dependencies = [
  "notify",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "axctl-bluetooth"
+version = "0.1.0"
+dependencies = [
+ "futures-lite",
+ "libc",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zbus",
 ]
 
 [[package]]
@@ -264,6 +277,7 @@ name = "axctl-server"
 version = "0.1.0"
 dependencies = [
  "axctl-applications",
+ "axctl-bluetooth",
  "axctl-brightness",
  "axctl-clipboard",
  "axctl-config",
