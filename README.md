@@ -48,9 +48,9 @@ axctl docs --help                  # List available topics
 axctl docs ipc-api                  # Read a topic
 axctl docs find "Unix socket"       # Search the bundled Markdown
 axctl skill                        # Print the agent guide (SKILL.md)
-axctl source list pkg/server       # Browse the bundled source snapshot
-axctl source search 'net\.Listen' pkg/server
-axctl source read main.go:1:80     # Read a 1-based line range
+axctl source list crates/axctl-server       # Browse the bundled source snapshot
+axctl source search 'UnixListener' crates/axctl-server
+axctl source read crates/axctl/src/main.rs:1:80     # Read a 1-based line range
 ```
 
 ## Architecture overview
@@ -76,10 +76,10 @@ writing to `/usr/local/bin`. On other distros it also adds your user to the
 
 ### Build from source
 
-Requires Go 1.27.1 or newer.
+Requires a stable Rust toolchain.
 
 ```bash
-go build -o axctl .
+make build
 ./axctl --version
 ```
 
@@ -398,7 +398,7 @@ root config may therefore conflict with the generated bind.
 From a Mango session, run the optional live checks with:
 
 ```bash
-AXCTL_MANGO_LIVE=1 go test ./pkg/ipc/mango -run '^TestMangoLive' -count=1
+cargo test -p axctl-mango
 ```
 
 They query the active session, validate a temporary generated config with

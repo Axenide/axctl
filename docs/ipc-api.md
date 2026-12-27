@@ -1,7 +1,7 @@
 # IPC API
 
 axctl uses a local Unix socket. This document describes the API implemented by
-`pkg/server.Server`; it is not the native IPC protocol of Hyprland, niri, or
+`axctl_server::Server`; it is not the native IPC protocol of Hyprland, niri, or
 Mango.
 
 ## Framing and format

@@ -41,9 +41,9 @@ never reads the current checkout. Use `axctl source --help` for the full forms.
 
 ```sh
 axctl source list
-axctl source list pkg/server
-axctl source search 'net\.Listen' pkg/server
-axctl source read pkg/server/server.go:1:80
+axctl source list crates/axctl-server
+axctl source search 'UnixListener' crates/axctl-server
+axctl source read crates/axctl-server/src/server.rs:1:80
 axctl source read docs/cli.md:20:
 ```
 

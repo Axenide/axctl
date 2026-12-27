@@ -10,7 +10,7 @@ axctl is distributed as a single executable with two roles:
    IPC method, and displays the result. `axctl subscribe` keeps a connection
    open to receive changes.
 
-Backend contracts are the capability interfaces in `pkg/ipc` (`WindowManager`, `WorkspaceManager`, `MonitorManager`, `LayoutManager`, `ConfigManager`, `SystemManager`, `EventSource`, `CapabilityProvider`), assembled per instance into an `ipc.Bundle`; there is no single unified compositor interface. Each backend
+Backend contracts are the capability interfaces in `crates/axctl-ipc` (`WindowManager`, `WorkspaceManager`, `MonitorManager`, `LayoutManager`, `ConfigManager`, `SystemManager`, `EventSource`, `CapabilityProvider`), assembled per instance into an `ipc.Bundle`; there is no single unified compositor interface. Each backend
 translates normalized operations to its native protocol: Hyprland sockets,
 niri JSON-RPC, or Mango's mmsg protocol. axctl clients therefore do not need
 to know about those transports.

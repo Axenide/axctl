@@ -17,9 +17,9 @@ axctl docs cli
 axctl docs configuration
 axctl docs find "Unix socket"
 axctl skill
-axctl source list pkg/server
-axctl source search 'net\.Listen' pkg/server
-axctl source read pkg/server/server.go:1:80
+axctl source list crates/axctl-server
+axctl source search 'UnixListener' crates/axctl-server
+axctl source read crates/axctl-server/src/server.rs:1:80
 ```
 
 Use the page's filename without `.md` as its topic name. The index is `index`

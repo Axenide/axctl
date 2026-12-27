@@ -20,9 +20,9 @@ When the documentation is not enough, inspect the source snapshot built into
 the same binary:
 
 ```sh
-axctl source list pkg/server
-axctl source search 'net\.Listen' pkg/server
-axctl source read pkg/server/server.go:1:80
+axctl source list crates/axctl-server
+axctl source search 'UnixListener' crates/axctl-server
+axctl source read crates/axctl-server/src/server.rs:1:80
 ```
 
 Source paths are relative, slash-separated paths inside that snapshot. Do not

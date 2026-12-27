@@ -1,6 +1,6 @@
 # Backends and differences
 
-All methods are routed through the capability interfaces in `pkg/ipc`
+All methods are routed through the capability interfaces in `crates/axctl-ipc`
 (assembled per backend into an `ipc.Bundle`), but compositors do not
 have identical capabilities. `System.GetCapabilities` reports the
 behavioral differences (`layout_introspection`, `layout_set_supported`,

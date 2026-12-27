@@ -1,6 +1,6 @@
 # Data model
 
-axctl's common types are defined in `pkg/ipc/types.go`. The `metadata` fields
+axctl's common types are defined in `crates/axctl-ipc/src/types.rs`. The `metadata` fields
 preserve compositor-specific information without imposing false semantics on
 all backends.
 
