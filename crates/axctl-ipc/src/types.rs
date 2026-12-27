@@ -17,6 +17,19 @@ fn zero_f64(v: &f64) -> bool {
     *v == 0.0
 }
 
+/// Serializes a float the way Go's `encoding/json` does: integral values
+/// print without a decimal point (`60`, not `60.0`).
+fn ser_go_f64<S>(v: &f64, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    if v.fract() == 0.0 && v.abs() <= 9.0e15 {
+        serializer.serialize_i64(*v as i64)
+    } else {
+        serializer.serialize_f64(*v)
+    }
+}
+
 fn empty_metadata(v: &Option<Map<String, Value>>) -> bool {
     v.as_ref().is_none_or(|m| m.is_empty())
 }
@@ -87,9 +100,17 @@ pub struct Monitor {
     pub logical_width: i64,
     #[serde(default, skip_serializing_if = "zero_i64")]
     pub logical_height: i64,
-    #[serde(default, skip_serializing_if = "zero_f64")]
+    #[serde(
+        default,
+        skip_serializing_if = "zero_f64",
+        serialize_with = "ser_go_f64"
+    )]
     pub refresh_rate: f64,
-    #[serde(default, skip_serializing_if = "zero_f64")]
+    #[serde(
+        default,
+        skip_serializing_if = "zero_f64",
+        serialize_with = "ser_go_f64"
+    )]
     pub scale: f64,
     #[serde(default, skip_serializing_if = "zero_i64")]
     pub x: i64,
@@ -376,6 +397,28 @@ mod tests {
         assert_eq!(e.resolved_window_id(), "w1");
         assert_eq!(e.resolved_title(), "Win");
         assert_eq!(Event::default().resolved_window_id(), "");
+    }
+
+    #[test]
+    fn monitor_floats_serialize_like_go() {
+        let m = Monitor {
+            id: "0".to_string(),
+            name: "HDMI-A-1".to_string(),
+            width: 1920,
+            height: 1080,
+            logical_width: 1920,
+            logical_height: 1080,
+            refresh_rate: 60.0,
+            scale: 1.0,
+            active_workspace_id: "4".to_string(),
+            is_focused: true,
+            ..Default::default()
+        };
+        let s = text(&serde_json::to_vec(&m).unwrap());
+        assert!(s.contains("\"refresh_rate\":60"), "{s}");
+        assert!(s.contains("\"scale\":1"), "{s}");
+        assert!(s.contains("\"active_workspace\":\"4\""), "{s}");
+        assert!(!s.contains("60.0"), "{s}");
     }
 
     #[test]
