@@ -18,6 +18,7 @@ axctl-hyprland = { path = "crates/axctl-hyprland" }
 axctl-idle = { path = "crates/axctl-idle" }
 axctl-icons = { path = "crates/axctl-icons" }
 axctl-ipc = { path = "crates/axctl-ipc" }
+axctl-mango = { path = "crates/axctl-mango" }
 axctl-network = { path = "crates/axctl-network" }
 axctl-notifications = { path = "crates/axctl-notifications" }
 axctl-tray = { path = "crates/axctl-tray" }

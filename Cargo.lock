@@ -84,6 +84,7 @@ dependencies = [
  "axctl-idle",
  "axctl-ipc",
  "axctl-keymon",
+ "axctl-mango",
  "axctl-mpris",
  "axctl-network",
  "axctl-niri",
@@ -222,6 +223,16 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "serde",
+]
+
+[[package]]
+name = "axctl-mango"
+version = "0.1.0"
+dependencies = [
+ "axctl-ipc",
+ "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
