@@ -147,7 +147,7 @@ fn mango_bind_flags(flags: &str) -> String {
         return String::new();
     }
     let mut out = String::new();
-    let mut append_flag = |flag: char, out: &mut String| {
+    let append_flag = |flag: char, out: &mut String| {
         if !out.contains(flag) {
             out.push(flag);
         }

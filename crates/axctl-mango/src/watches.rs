@@ -7,7 +7,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
-use axctl_ipc::error::{IpcError, Result};
+use axctl_ipc::error::IpcError;
 use axctl_ipc::types::{Event, EventType, Window};
 
 use crate::client::Mango;
@@ -22,7 +22,6 @@ pub(crate) enum InternalEvent {
 pub struct WatchSession {
     conns: Vec<UnixStream>,
     done: Arc<AtomicBool>,
-    updates: std::sync::Mutex<Option<mpsc::Receiver<InternalEvent>>>,
 }
 
 impl WatchSession {
@@ -344,7 +343,6 @@ pub(crate) fn open_watch_session(
     let session = Arc::new(WatchSession {
         conns,
         done: done.clone(),
-        updates: std::sync::Mutex::new(None),
     });
     let mut handles = Vec::new();
     for conn in &session.conns {
