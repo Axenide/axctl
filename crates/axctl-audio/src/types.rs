@@ -59,7 +59,11 @@ pub struct ChannelVolume {
     pub value: u32,
     #[serde(serialize_with = "ser_go_f64")]
     pub percent: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none", serialize_with = "ser_opt_go_f64")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "ser_opt_go_f64"
+    )]
     pub db: Option<f64>,
 }
 
@@ -130,7 +134,11 @@ pub struct Device {
     pub active_port: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<Port>,
-    #[serde(default, skip_serializing_if = "is_zero_f64", serialize_with = "ser_go_f64")]
+    #[serde(
+        default,
+        skip_serializing_if = "is_zero_f64",
+        serialize_with = "ser_go_f64"
+    )]
     pub base_volume: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub properties: Option<BTreeMap<String, String>>,

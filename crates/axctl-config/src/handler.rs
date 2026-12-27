@@ -143,6 +143,7 @@ impl ConfigHandler {
         println!("Generated Keybinds:\n{binds}");
         println!("Generated Window Rules:\n{rules}");
         println!("Generated Layer Rules:\n{layers}");
+
         self.load_generated_config(&config_path)
     }
 
