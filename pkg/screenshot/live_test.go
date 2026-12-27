@@ -2,10 +2,13 @@ package screenshot
 
 import (
 	"bytes"
+	"errors"
 	"image/png"
 	"os"
 	"testing"
 	"time"
+
+	"axctl/pkg/ipc"
 )
 
 func TestScreenshotLive(t *testing.T) {
@@ -64,6 +67,34 @@ func TestScreenshotLiveWindowSurface(t *testing.T) {
 		t.Fatalf("png size %v != result %dx%d", img.Bounds(), res.Width, res.Height)
 	}
 	t.Logf("window %q (%s) source=%s size=%dx%d", target.title, target.appID, res.WindowSource, res.Width, res.Height)
+}
+
+func TestScreenshotLiveExportWindow(t *testing.T) {
+	if os.Getenv("AXCTL_SCREENSHOT_LIVE") == "" {
+		t.Skip("set AXCTL_SCREENSHOT_LIVE=1 to run against the live compositor")
+	}
+	conn, err := connectExport()
+	if errors.Is(err, ipc.ErrNotSupported) {
+		t.Skipf("export manager not advertised: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(conn.handles) == 0 {
+		conn.close()
+		t.Skip("compositor advertises no toplevels")
+	}
+	target := conn.handles[0]
+	conn.close()
+
+	img, err := captureWindowExport(target.appID, target.title, false)
+	if err != nil {
+		t.Fatalf("export capture: %v", err)
+	}
+	if img.Bounds().Dx() <= 0 || img.Bounds().Dy() <= 0 {
+		t.Fatalf("empty image %v", img.Bounds())
+	}
+	t.Logf("export window %q (%s) size=%dx%d", target.title, target.appID, img.Bounds().Dx(), img.Bounds().Dy())
 }
 
 func TestScreenshotLiveSessionRegion(t *testing.T) {

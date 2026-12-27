@@ -139,6 +139,13 @@ func pumpDisplay(display *client.Display, cond func() bool, timeout time.Duratio
 }
 
 func captureWindowSurface(windowID, appID, title string, overlayCursor bool) (*image.RGBA, error) {
+	if img, err := captureWindowExport(appID, title, overlayCursor); err == nil {
+		return img, nil
+	}
+	return captureWindowSurfaceExt(windowID, appID, title, overlayCursor)
+}
+
+func captureWindowSurfaceExt(windowID, appID, title string, overlayCursor bool) (*image.RGBA, error) {
 	conn, err := connectSurface()
 	if err != nil {
 		return nil, err

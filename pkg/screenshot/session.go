@@ -130,7 +130,17 @@ func (s *Service) runSession(ctx context.Context, req Request, onFrame FrameFunc
 		return s.runWlrSession(ctx, req, onFrame)
 	}
 	delivered := false
-	err := s.runExtWindowSession(ctx, req, onFrame, &delivered)
+	err := s.runExportWindowSession(ctx, req, onFrame, &delivered)
+	if ctx.Err() != nil {
+		return nil
+	}
+	if err == nil {
+		return nil
+	}
+	if delivered {
+		return err
+	}
+	err = s.runExtWindowSession(ctx, req, onFrame, &delivered)
 	if ctx.Err() != nil {
 		return nil
 	}
