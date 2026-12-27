@@ -136,8 +136,14 @@ fn main() {
         collect_files(&root, Path::new(dir), &mut files);
     }
 
+    // Sort by slash-string path, not PathBuf component order: the
+    // generated table is binary-searched with plain string comparison.
+    let mut sorted: Vec<PathBuf> = files.into_iter().collect();
+    sorted.sort_by(|a, b| a.to_string_lossy().cmp(&b.to_string_lossy()));
+    sorted.dedup();
+
     let mut code = String::from("pub static BUNDLED_FILES: &[(&str, &[u8])] = &[\n");
-    for rel in &files {
+    for rel in &sorted {
         let rel_str = rel.to_string_lossy().replace('\\', "/");
         let src = root.join(rel);
         let dest = dest_root.join(rel);

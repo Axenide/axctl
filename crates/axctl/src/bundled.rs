@@ -18,7 +18,9 @@ pub fn is_directory(path: &str) -> bool {
         return true;
     }
     let prefix = format!("{path}/");
-    BUNDLED_FILES.iter().any(|(candidate, _)| candidate.starts_with(&prefix))
+    BUNDLED_FILES
+        .iter()
+        .any(|(candidate, _)| candidate.starts_with(&prefix))
 }
 
 /// All bundled files at or under `dir` ("." means everything), in table
@@ -65,6 +67,8 @@ mod tests {
         assert!(lookup("docs/ipc-api.md").is_some());
         assert!(lookup("Cargo.toml").is_some());
         assert!(lookup("crates/axctl-protocol/src/lib.rs").is_some());
+        assert!(lookup("crates/axctl/src/main.rs").is_some());
+        assert!(lookup("crates/axctl-server/src/server.rs").is_some());
         assert!(lookup("main.go").is_some());
         assert!(lookup("pkg/server/server.go").is_some());
     }
