@@ -619,8 +619,7 @@ impl<I: Read, O: Write> PairSession<'_, I, O> {
         }
     }
 
-    fn reply(&self, mut params: Map<String, Value>) {
-        let _ = params;
+    fn reply(&self, params: Map<String, Value>) {
         let _ = rpc_call("Bluetooth.PairingReply", Value::Object(params), false);
     }
 

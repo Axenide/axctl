@@ -10,3 +10,4 @@ pub mod rpc_client;
 pub mod rpc_params;
 pub mod screenshot;
 pub mod source;
+pub mod usage;
