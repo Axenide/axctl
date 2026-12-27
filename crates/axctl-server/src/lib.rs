@@ -11,6 +11,7 @@ pub mod darkmode;
 pub mod dispatch;
 pub mod events;
 pub mod hub;
+pub mod idle;
 pub mod keymon_probe;
 pub mod media;
 pub mod notifications;
@@ -31,6 +32,7 @@ pub use dispatch::{
 };
 pub use events::event_wire_params;
 pub use hub::{EventHub, StateDump};
+pub use idle::IdleHandler;
 pub use media::{MediaClient, MediaHandler};
 pub use notifications::NotificationHandler;
 pub use server::{
