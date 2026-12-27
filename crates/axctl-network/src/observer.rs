@@ -21,8 +21,6 @@ const NLMSG_DONE: u16 = 3;
 const NLM_F_REQUEST: u16 = 0x01;
 const NLM_F_DUMP: u16 = 0x300;
 
-const AF_INET6: u8 = 10;
-
 const RTM_NEWLINK: u16 = 16;
 const RTM_DELLINK: u16 = 17;
 const RTM_GETLINK: u16 = 18;
@@ -158,10 +156,20 @@ impl NlSocket {
         if prc <= 0 {
             return Err("timed out waiting for netlink reply".to_string());
         }
-        let mut buf = vec![0u8; 1 << 20];
-        let n = unsafe { libc::recv(self.fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len(), 0) };
+        let mut buf = vec![0u8; 16 << 20];
+        let mut iov = libc::iovec {
+            iov_base: buf.as_mut_ptr() as *mut libc::c_void,
+            iov_len: buf.len(),
+        };
+        let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+        msg.msg_iov = &mut iov;
+        msg.msg_iovlen = 1;
+        let n = unsafe { libc::recvmsg(self.fd, &mut msg, 0) };
         if n < 0 {
             return Err(go_errno(&io::Error::last_os_error()));
+        }
+        if msg.msg_flags & libc::MSG_TRUNC != 0 {
+            return Err("netlink reply truncated".to_string());
         }
         buf.truncate(n as usize);
         Ok(buf)
@@ -326,18 +334,15 @@ impl Observer {
     fn wifi_conn(&self) -> Result<(), String> {
         let mut guard = self.wifi.lock().unwrap();
         if guard.is_none() {
-            *guard = Some(match Nl80211::open() {
+            match Nl80211::open() {
                 Ok(nl) => {
                     drop(nl);
-                    Ok(())
+                    *guard = Some(Ok(()));
                 }
-                Err(e) => Err(e),
-            });
+                Err(e) => return Err(e),
+            }
         }
-        match guard.as_ref().unwrap() {
-            Ok(()) => Ok(()),
-            Err(e) => Err(e.clone()),
-        }
+        Ok(())
     }
 
     pub fn snapshot(&self) -> Result<(Vec<Device>, Vec<Route>), String> {
@@ -440,19 +445,27 @@ impl Observer {
                 msg.payload[7],
             ]);
             let attrs = parse_attrs(&msg.payload[8..]);
-            let addr_bytes = attrs
-                .iter()
-                .find(|(t, _)| *t == 1)
-                .or_else(|| attrs.iter().find(|(t, _)| *t == 2))
-                .map(|(_, v)| v.clone());
+            let address_bytes = attrs.iter().find(|(t, _)| *t == 1).map(|(_, v)| v.clone());
+            let local_bytes = attrs.iter().find(|(t, _)| *t == 2).map(|(_, v)| v.clone());
+            let addr_bytes = local_bytes.clone().or_else(|| address_bytes.clone());
             let Some(addr_bytes) = addr_bytes else {
                 continue;
             };
             if addr_bytes.is_empty() {
                 continue;
             }
+            let effective_prefixlen = match (&local_bytes, &address_bytes) {
+                (Some(local), Some(address)) if local != address => {
+                    if local.len() == 16 {
+                        128
+                    } else {
+                        32
+                    }
+                }
+                _ => prefixlen,
+            };
             if let Some(&idx) = by_index.get(&index) {
-                let s = format!("{}/{}", ip_string(&addr_bytes), prefixlen);
+                let s = format!("{}/{}", ip_string(&addr_bytes), effective_prefixlen);
                 devices[idx].addresses.get_or_insert_with(Vec::new).push(s);
             }
         }
@@ -462,23 +475,29 @@ impl Observer {
             if msg.payload.len() < 12 {
                 continue;
             }
-            let family = msg.payload[0];
             let dst_len = msg.payload[1];
             let table = msg.payload[4];
+            let flags = u32::from_ne_bytes([
+                msg.payload[8],
+                msg.payload[9],
+                msg.payload[10],
+                msg.payload[11],
+            ]);
+            if flags & 0x0200 != 0 {
+                continue;
+            }
             let attrs = parse_attrs(&msg.payload[12..]);
-            let table = attr_u32(&attrs, 15).unwrap_or(table as u32);
-            if table != 254 && table != 0 {
+            let effective_table = if table != 0 {
+                table as u32
+            } else {
+                attr_u32(&attrs, 15).unwrap_or(254)
+            };
+            if effective_table != 254 {
                 continue;
             }
             let dst_bytes = attrs.iter().find(|(t, _)| *t == 1).map(|(_, v)| v.clone());
             let dest = match &dst_bytes {
-                None => {
-                    if family == AF_INET6 {
-                        "::/0".to_string()
-                    } else {
-                        "0.0.0.0/0".to_string()
-                    }
-                }
+                None => "default".to_string(),
                 Some(b) => format!("{}/{}", ip_string(b), dst_len),
             };
             let gw = attrs
@@ -488,19 +507,13 @@ impl Observer {
                 .unwrap_or_default();
             let metric = attr_u32(&attrs, 6).unwrap_or(0);
             if let Some((_, mp)) = attrs.iter().find(|(t, _)| *t == 9) {
-                // Multipath: one route per nexthop.
-                for nh in parse_nexthops(mp) {
-                    let dev = by_index
-                        .get(&nh.ifindex)
-                        .map(|&i| devices[i].name.clone())
-                        .unwrap_or_default();
-                    routes.push(Route {
-                        destination: dest.clone(),
-                        gateway: nh.gateway.clone(),
-                        device: dev,
-                        metric,
-                    });
-                }
+                let _nexthops = parse_nexthops(mp);
+                routes.push(Route {
+                    destination: dest,
+                    gateway: String::new(),
+                    device: String::new(),
+                    metric,
+                });
                 continue;
             }
             let oif = attr_u32(&attrs, 4).unwrap_or(0) as i32;
@@ -515,17 +528,13 @@ impl Observer {
                 metric,
             });
         }
-        routes.sort_by(|a, b| {
-            let a_def = a.destination == "default";
-            let b_def = b.destination == "default";
-            if a_def && !b_def {
-                return std::cmp::Ordering::Less;
-            }
-            if b_def && !a_def {
-                return std::cmp::Ordering::Greater;
-            }
-            a.destination.cmp(&b.destination)
-        });
+        routes.sort_by(
+            |a, b| match (a.destination == "default", b.destination == "default") {
+                (true, false) => std::cmp::Ordering::Less,
+                (false, true) => std::cmp::Ordering::Greater,
+                _ => std::cmp::Ordering::Equal,
+            },
+        );
         Ok((devices, routes))
     }
 
@@ -577,6 +586,7 @@ impl Observer {
     pub fn close(&self) {}
 }
 
+#[allow(dead_code)]
 struct Nexthop {
     ifindex: i32,
     gateway: String,
@@ -586,7 +596,7 @@ fn parse_nexthops(mp: &[u8]) -> Vec<Nexthop> {
     let mut out = Vec::new();
     let mut off = 0usize;
     while off + 8 <= mp.len() {
-        let len = mp[off] as usize;
+        let len = u16::from_ne_bytes([mp[off], mp[off + 1]]) as usize;
         if len < 8 || off + len > mp.len() {
             break;
         }
@@ -622,6 +632,7 @@ const NL80211_CMD_TRIGGER_SCAN: u8 = 33;
 const NL80211_CMD_GET_SCAN: u8 = 32;
 const NL80211_ATTR_IFINDEX: u16 = 3;
 const NL80211_ATTR_IFNAME: u16 = 4;
+const NL80211_ATTR_WIPHY_FREQ: u16 = 27;
 const NL80211_ATTR_SCAN_SSIDS: u16 = 45;
 const NL80211_ATTR_BSS: u16 = 47;
 const NL80211_BSS_BSSID: u16 = 1;
@@ -680,7 +691,8 @@ impl Nl80211 {
             let Some(name) = attr_str(&attrs, NL80211_ATTR_IFNAME) else {
                 continue;
             };
-            out.push((name, 0));
+            let frequency = attr_u32(&attrs, NL80211_ATTR_WIPHY_FREQ).unwrap_or(0) as i32;
+            out.push((name, frequency));
         }
         Ok(out)
     }
@@ -754,19 +766,14 @@ impl Nl80211 {
             };
             out.push(AccessPoint {
                 device: name.to_string(),
-                ssid: ssid.clone(),
+                ssid,
                 bssid,
                 signal,
                 signal_dbm,
                 frequency,
                 security: "unknown".to_string(),
-                hidden: ssid.is_empty(),
                 ..Default::default()
             });
-        }
-        // Fix hidden now that ssid known (default above already sets from ssid var):
-        for ap in &mut out {
-            ap.hidden = ap.ssid.is_empty();
         }
         Ok(out)
     }

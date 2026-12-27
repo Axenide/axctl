@@ -54,7 +54,7 @@ where
         .await
     {
         Ok(Some(v)) => Ok(v),
-        Ok(None) => Err("bluez: missing reply".to_string()),
+        Ok(None) => Err("missing reply".to_string()),
         Err(e) => Err(map_dbus_error(&e)),
     }
 }

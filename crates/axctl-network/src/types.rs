@@ -63,6 +63,9 @@ fn is_zero_u32(v: &u32) -> bool {
 fn is_false(v: &bool) -> bool {
     !*v
 }
+fn is_empty_map(v: &Option<std::collections::BTreeMap<String, String>>) -> bool {
+    v.as_ref().map_or(true, |m| m.is_empty())
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Device {
@@ -246,7 +249,7 @@ pub struct Status {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub connectivity: String,
     pub backends: Vec<BackendStatus>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_empty_map")]
     pub effective: Option<std::collections::BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferences: Option<std::collections::BTreeMap<String, String>>,
@@ -255,7 +258,7 @@ pub struct Status {
 #[derive(Debug, Clone, Serialize)]
 pub struct Capabilities {
     pub backends: Vec<BackendStatus>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_empty_map")]
     pub effective: Option<std::collections::BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferences: Option<std::collections::BTreeMap<String, String>>,

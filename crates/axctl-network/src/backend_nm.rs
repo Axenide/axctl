@@ -58,7 +58,7 @@ where
         .await
     {
         Ok(Some(v)) => Ok(v),
-        Ok(None) => Err("bluez: missing reply".to_string()),
+        Ok(None) => Err("missing reply".to_string()),
         Err(e) => Err(map_dbus_error(&e)),
     }
 }
@@ -449,7 +449,9 @@ async fn ap_path_for_ssid(
     ssid: &str,
     bssid: &str,
 ) -> Result<String, String> {
-    let aps = access_points(conn, device, false).await?;
+    let Ok(aps) = access_points(conn, device, false).await else {
+        return Ok("/".to_string());
+    };
     for ap in &aps {
         if !bssid.is_empty() && ap.bssid == bssid {
             return Ok(ap.backend_ref.clone());
