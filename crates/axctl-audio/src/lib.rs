@@ -113,16 +113,21 @@ impl Service {
         let backend = self.backend.clone();
         let service = self.clone();
         std::thread::spawn(move || {
-            let mut backoff = Duration::from_secs(1);
+            const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
+            let mut backoff = INITIAL_BACKOFF;
             loop {
                 let deadline = Instant::now() + Duration::from_secs(15);
                 let emit_service = service.clone();
                 let closed_service = service.clone();
+                let watch_started = Instant::now();
                 let _ = backend.watch(deadline, &move |ev| emit_service.emit(ev), &move || {
                     closed_service.closed.load(Ordering::SeqCst)
                 });
                 if service.closed.load(Ordering::SeqCst) {
                     return;
+                }
+                if watch_started.elapsed() > Duration::from_secs(30) {
+                    backoff = INITIAL_BACKOFF;
                 }
                 service.emit(Event {
                     event_type: "changed".to_string(),
@@ -222,31 +227,33 @@ impl Service {
         Ok(caps)
     }
 
-    pub fn devices(&self, kind: &str) -> Result<Vec<Device>, String> {
+    pub fn devices(&self, kind: &str) -> Result<Option<Vec<Device>>, String> {
         let snap = self.snapshot()?;
         match kind {
             "" => {
                 let mut out = snap.sinks.clone();
                 out.extend(snap.sources.clone());
-                Ok(out)
+                Ok(none_if_empty(out))
             }
-            "sink" => Ok(snap.sinks),
-            "source" => Ok(snap.sources),
+            "sink" => Ok(none_if_empty(snap.sinks)),
+            "source" => Ok(none_if_empty(snap.sources)),
             _ => Err("kind must be \"sink\" or \"source\"".to_string()),
         }
     }
 
-    pub fn streams(&self, kind: &str) -> Result<Vec<Stream>, String> {
+    pub fn streams(&self, kind: &str) -> Result<Option<Vec<Stream>>, String> {
         let snap = self.snapshot()?;
         if kind.is_empty() {
-            return Ok(snap.streams);
+            return Ok(none_if_empty(snap.streams));
         }
         let sk = StreamKind::parse(kind)?;
-        Ok(snap.streams.into_iter().filter(|s| s.kind == sk).collect())
+        Ok(none_if_empty(
+            snap.streams.into_iter().filter(|s| s.kind == sk).collect(),
+        ))
     }
 
-    pub fn cards(&self) -> Result<Vec<Card>, String> {
-        Ok(self.snapshot()?.cards)
+    pub fn cards(&self) -> Result<Option<Vec<Card>>, String> {
+        Ok(none_if_empty(self.snapshot()?.cards))
     }
 
     fn resolve_device(&self, kind: DeviceKind, name: &str) -> Result<Device, String> {
@@ -426,6 +433,14 @@ impl Service {
             }
         }
         Err(format!("{ERR_NOT_FOUND}: card {card:?}"))
+    }
+}
+
+fn none_if_empty<T>(values: Vec<T>) -> Option<Vec<T>> {
+    if values.is_empty() {
+        None
+    } else {
+        Some(values)
     }
 }
 

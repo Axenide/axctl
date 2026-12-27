@@ -22,12 +22,14 @@ pub const PULSE_CALL_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct PulseBackend {
     client: Mutex<Option<Client>>,
+    connect_lock: Mutex<()>,
 }
 
 impl PulseBackend {
     pub fn new() -> Self {
         Self {
             client: Mutex::new(None),
+            connect_lock: Mutex::new(()),
         }
     }
 
@@ -44,10 +46,21 @@ impl PulseBackend {
     }
 
     fn client_for(&self, deadline: Instant) -> Result<Client, String> {
-        let mut guard = self.client.lock().unwrap();
-        if let Some(client) = guard.as_ref() {
-            if !client.is_failed() {
-                return Ok(client.clone());
+        {
+            let guard = self.client.lock().unwrap();
+            if let Some(client) = guard.as_ref() {
+                if !client.is_failed() {
+                    return Ok(client.clone());
+                }
+            }
+        }
+        let _connect_guard = self.connect_lock.lock().unwrap();
+        {
+            let mut guard = self.client.lock().unwrap();
+            if let Some(client) = guard.as_ref() {
+                if !client.is_failed() {
+                    return Ok(client.clone());
+                }
             }
             *guard = None;
         }
@@ -60,6 +73,7 @@ impl PulseBackend {
             },
         )
         .map_err(|e| map_pulse_err(&e))?;
+        let mut guard = self.client.lock().unwrap();
         *guard = Some(client.clone());
         Ok(client)
     }

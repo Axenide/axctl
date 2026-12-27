@@ -95,12 +95,14 @@ struct Inner {
     index: u32,
     sub: Option<Arc<Subscription>>,
     mask: u32,
+    sub_gen: u64,
 }
 
 struct ClientState {
     writer: Mutex<Conn>,
     inner: Mutex<Inner>,
     write_lock: Mutex<()>,
+    sub_lock: Mutex<()>,
     addr: Address,
     conf: ClientConf,
 }
@@ -191,8 +193,10 @@ fn start(
             index: 0,
             sub: None,
             mask: 0,
+            sub_gen: 0,
         }),
         write_lock: Mutex::new(()),
+        sub_lock: Mutex::new(()),
         addr,
         conf,
     });
@@ -402,13 +406,16 @@ impl Client {
         if mask == 0 || mask & !MASK_ALL != 0 {
             return Err(PulseError::Server(3));
         }
+        let _sub_guard = self.s.sub_lock.lock().unwrap();
         let sub = Arc::new(Subscription::new(mask));
-        let prev = {
+        let (prev, generation) = {
             let mut inner = self.s.inner.lock().unwrap();
             let prev = inner.sub.take();
+            inner.sub_gen = inner.sub_gen.wrapping_add(1);
+            let generation = inner.sub_gen;
             inner.sub = Some(sub.clone());
             inner.mask = mask;
-            prev
+            (prev, generation)
         };
         if let Err(e) = self.ack(cmd::CMD_SUBSCRIBE, timeout, |enc| enc.u32(mask)) {
             self.clear_subscription(&sub);
@@ -423,7 +430,7 @@ impl Client {
         }
         let watch_client = self.clone();
         let watch_sub = sub.clone();
-        std::thread::spawn(move || watch_client.watch_subscription(watch_sub));
+        std::thread::spawn(move || watch_client.watch_subscription(watch_sub, generation));
         Ok(sub.receiver())
     }
 
@@ -435,7 +442,7 @@ impl Client {
         }
     }
 
-    fn watch_subscription(&self, sub: Arc<Subscription>) {
+    fn watch_subscription(&self, sub: Arc<Subscription>, generation: u64) {
         // Block until the subscription closes or the client fails.
         loop {
             if sub.is_closed() || self.err().is_some() {
@@ -448,8 +455,13 @@ impl Client {
         if self.err().is_some() {
             return;
         }
+        let _sub_guard = self.s.sub_lock.lock().unwrap();
+        let is_current = { self.s.inner.lock().unwrap().sub_gen == generation };
+        if !is_current {
+            return;
+        }
         // Best-effort unsubscribe (bounded), serialized against new
-        // subscriptions by the inner mutex ownership check above.
+        // subscriptions by the sub_lock and the generation check above.
         let _ = self.ack(cmd::CMD_SUBSCRIBE, Duration::from_secs(3), |enc| enc.u32(0));
     }
 
@@ -544,6 +556,9 @@ fn write_with_credentials(conn: &mut Conn, bytes: &[u8]) -> io::Result<()> {
     }
 }
 
+#[repr(C, align(8))]
+struct CmsgBuf([u8; 64]);
+
 fn send_with_creds(stream: &UnixStream, bytes: &[u8], creds: &libc::ucred) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     let mut iov = libc::iovec {
@@ -554,8 +569,9 @@ fn send_with_creds(stream: &UnixStream, bytes: &[u8], creds: &libc::ucred) -> io
     msg.msg_iov = &mut iov;
     msg.msg_iovlen = 1;
     let cmsg_space = unsafe { libc::CMSG_SPACE(std::mem::size_of::<libc::ucred>() as u32) };
-    let mut cbuf = vec![0u8; cmsg_space as usize];
-    msg.msg_control = cbuf.as_mut_ptr() as *mut libc::c_void;
+    assert!((cmsg_space as usize) <= 64);
+    let mut cbuf = CmsgBuf([0u8; 64]);
+    msg.msg_control = cbuf.0.as_mut_ptr() as *mut libc::c_void;
     msg.msg_controllen = cmsg_space as usize;
     unsafe {
         let cmsg = libc::CMSG_FIRSTHDR(&msg);

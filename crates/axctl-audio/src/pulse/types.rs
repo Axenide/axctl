@@ -144,8 +144,8 @@ pub fn default_channel_map(channels: usize) -> Option<ChannelMap> {
         3 => &[CH_FRONT_LEFT, CH_FRONT_RIGHT, CH_FRONT_CENTER],
         4 => &[
             CH_FRONT_LEFT,
-            CH_FRONT_RIGHT,
             CH_FRONT_CENTER,
+            CH_FRONT_RIGHT,
             CH_REAR_CENTER,
         ],
         5 => &[
