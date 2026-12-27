@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use wayland_client::protocol::wl_callback::WlCallback;
@@ -160,6 +160,53 @@ pub(crate) struct Inner {
     fatal: AtomicBool,
     marker: String,
     on_copy: Arc<dyn Fn(HashMap<String, Vec<u8>>) + Send + Sync>,
+    capture_worker: Arc<CaptureWorker>,
+}
+
+struct CaptureJob {
+    generation: u64,
+    offer: OfferProxy,
+    mimes: Vec<String>,
+}
+
+struct CaptureWorker {
+    pending: Mutex<Option<CaptureJob>>,
+    ready: Condvar,
+    stop: AtomicBool,
+    handle: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl CaptureWorker {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            pending: Mutex::new(None),
+            ready: Condvar::new(),
+            stop: AtomicBool::new(false),
+            handle: Mutex::new(None),
+        })
+    }
+
+    fn submit(&self, job: CaptureJob) {
+        *self.pending.lock().unwrap() = Some(job);
+        self.ready.notify_one();
+    }
+
+    fn spawn(&self, inner: Arc<Inner>) {
+        let handle = std::thread::spawn(move || capture_worker_loop(inner));
+        *self.handle.lock().unwrap() = Some(handle);
+    }
+
+    fn request_stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.ready.notify_all();
+    }
+
+    fn join(&self) {
+        let handle = self.handle.lock().unwrap().take();
+        if let Some(handle) = handle {
+            let _ = handle.join();
+        }
+    }
 }
 
 pub(crate) struct DispatchState {
@@ -478,15 +525,17 @@ impl Inner {
             state.snapshot = None;
             state.current_source = 0;
             if !overflow && !sensitive && !mimes.is_empty() {
-                (generation, Some((id, mimes)))
+                let offer = state.offers.get(&id).unwrap().proxy.clone();
+                (generation, Some((offer, mimes)))
             } else {
                 (generation, None)
             }
         };
-        if let Some((offer_id, mimes)) = capture {
-            let inner = self.clone();
-            std::thread::spawn(move || {
-                inner.capture(generation, offer_id, mimes);
+        if let Some((offer, mimes)) = capture {
+            self.capture_worker.submit(CaptureJob {
+                generation,
+                offer,
+                mimes,
             });
         }
     }
@@ -536,12 +585,17 @@ impl Inner {
         }
     }
 
-    fn capture(&self, generation: u64, offer_id: u32, mimes: Vec<String>) {
+    fn capture(&self, job: CaptureJob) {
+        let CaptureJob {
+            generation,
+            offer,
+            mimes,
+        } = job;
         let deadline = Instant::now() + TRANSFER_TIMEOUT;
         let mut formats: HashMap<String, Vec<u8>> = HashMap::new();
         let mut budget = MAX_BYTES;
         for mime in &mimes {
-            match self.receive(generation, offer_id, mime, budget, deadline) {
+            match self.receive(generation, &offer, mime, budget, deadline) {
                 Ok(payload) => {
                     budget -= payload.len();
                     formats.insert(mime.clone(), payload);
@@ -583,29 +637,43 @@ impl Inner {
         if let Some(conn) = &conn {
             let _ = conn.flush();
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        rx.recv_timeout(remaining).is_ok()
+        loop {
+            {
+                let state = self.state.lock().unwrap();
+                if state.generation != generation || state.err.is_some() {
+                    return false;
+                }
+            }
+            if self.capture_worker.stop.load(Ordering::SeqCst) {
+                return false;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            let slice = remaining.min(RECEIVE_POLL_SLICE);
+            match rx.recv_timeout(slice) {
+                Ok(()) => return true,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return false,
+            }
+        }
     }
 
     fn receive(
         &self,
         generation: u64,
-        offer_id: u32,
+        offer: &OfferProxy,
         mime: &str,
         budget: usize,
         deadline: Instant,
     ) -> Result<Vec<u8>, String> {
-        let offer = {
+        {
             let state = self.state.lock().unwrap();
             if state.generation != generation {
                 return Err("cancelled".to_string());
             }
-            state
-                .offers
-                .get(&offer_id)
-                .map(|o| o.proxy.clone())
-                .ok_or_else(|| ERR_PROTOCOL.to_string())?
-        };
+        }
         let mut fds = [0i32; 2];
         let rc = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) };
         if rc != 0 {
@@ -614,7 +682,9 @@ impl Inner {
         let read_owned = unsafe { OwnedFd::from_raw_fd(fds[0]) };
         let read_fd = read_owned.as_raw_fd();
         let write_owned = unsafe { OwnedFd::from_raw_fd(fds[1]) };
-        if self.state.lock().unwrap().generation != generation {
+        if self.state.lock().unwrap().generation != generation
+            || self.capture_worker.stop.load(Ordering::SeqCst)
+        {
             return Err("cancelled".to_string());
         }
         offer.receive(mime, write_owned.as_fd());
@@ -625,7 +695,9 @@ impl Inner {
 
         let mut data: Vec<u8> = Vec::new();
         loop {
-            if self.state.lock().unwrap().generation != generation {
+            if self.state.lock().unwrap().generation != generation
+                || self.capture_worker.stop.load(Ordering::SeqCst)
+            {
                 return Err("cancelled".to_string());
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -804,6 +876,7 @@ pub fn valid_mime(mime: &str) -> bool {
 /// Wayland clipboard manager handle.
 pub struct Manager {
     inner: Arc<Inner>,
+    capture_worker: Arc<CaptureWorker>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
@@ -828,6 +901,7 @@ impl Manager {
             fatal: AtomicBool::new(false),
             marker,
             on_copy,
+            capture_worker: CaptureWorker::new(),
         });
         {
             let mut inner_state = inner.state.lock().unwrap();
@@ -901,10 +975,13 @@ impl Manager {
         // Ext default and is corrected via the chosen proxies above.
         let _ = kind;
 
+        inner.capture_worker.spawn(inner.clone());
+        let capture_worker = inner.capture_worker.clone();
         let thread_inner = inner.clone();
         let handle = std::thread::spawn(move || dispatch_loop(thread_inner, queue));
         Ok(Self {
             inner,
+            capture_worker,
             thread: Mutex::new(Some(handle)),
         })
     }
@@ -959,11 +1036,24 @@ impl Manager {
     }
 
     pub fn close(&self) -> Result<(), String> {
+        self.shutdown();
+        Ok(())
+    }
+
+    fn shutdown(&self) {
+        self.capture_worker.request_stop();
         self.inner.closed.store(true, Ordering::SeqCst);
-        if let Some(handle) = self.thread.lock().unwrap().take() {
+        let dispatch_handle = self.thread.lock().unwrap().take();
+        if let Some(handle) = dispatch_handle {
             let _ = handle.join();
         }
-        Ok(())
+        self.capture_worker.join();
+    }
+}
+
+impl Drop for Manager {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
@@ -981,6 +1071,28 @@ fn check_display_env() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn capture_worker_loop(inner: Arc<Inner>) {
+    let worker = inner.capture_worker.clone();
+    loop {
+        let job = {
+            let mut pending = worker.pending.lock().unwrap();
+            loop {
+                if worker.stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                if let Some(job) = pending.take() {
+                    break job;
+                }
+                pending = worker.ready.wait(pending).unwrap();
+            }
+        };
+        if worker.stop.load(Ordering::SeqCst) {
+            return;
+        }
+        inner.capture(job);
+    }
 }
 
 fn dispatch_loop(inner: Arc<Inner>, mut queue: EventQueue<DispatchState>) {
