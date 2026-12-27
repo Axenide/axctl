@@ -61,7 +61,12 @@ fn resolve_path(path: &str) -> Result<String, String> {
 }
 
 fn glob_matches(pattern: &str) -> Result<Vec<String>, String> {
-    let mut matches: Vec<String> = glob::glob(pattern)
+    // Go's filepath.Glob: `*` never crosses a separator.
+    let options = glob::MatchOptions {
+        require_literal_separator: true,
+        ..Default::default()
+    };
+    let mut matches: Vec<String> = glob::glob_with(pattern, options)
         .map_err(|e| e.to_string())?
         .filter_map(Result::ok)
         .map(|p| p.to_string_lossy().into_owned())
@@ -380,6 +385,7 @@ fn merge_appearance(dst: &mut axctl_ipc::ConfigAppearance, src: &axctl_ipc::Conf
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static COUNTER: AtomicUsize = AtomicUsize::new(0);

@@ -167,7 +167,7 @@ pub fn resolve_target_path(target: &str, config_dir: &str) -> String {
     resolve_target_path_with_home(target, config_dir, user_home().as_deref())
 }
 
-fn split_hyprland_path(resolved: &str) -> ConfigPaths {
+pub(crate) fn split_hyprland_path(resolved: &str) -> ConfigPaths {
     if let Some(base) = resolved.strip_suffix(".lua") {
         ConfigPaths::new(format!("{base}.conf"), resolved.to_string())
     } else if resolved.ends_with(".conf") {
