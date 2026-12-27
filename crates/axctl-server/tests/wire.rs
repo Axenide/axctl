@@ -124,13 +124,15 @@ impl CategoryHandler for EchoBrightness {
         _ctx: &HandlerCtx,
         action: &str,
         params: Option<&RawValue>,
-    ) -> Result<Option<Value>, String> {
+    ) -> Result<Option<Box<RawValue>>, String> {
         assert_eq!(action, "List");
         match params {
             Some(raw) => assert_eq!(raw.get(), "{}"),
             None => panic!("params expected"),
         }
-        Ok(Some(serde_json::json!([{"monitor": "eDP-1"}])))
+        Ok(Some(axctl_protocol::raw_value(
+            &serde_json::json!([{"monitor": "eDP-1"}]),
+        )))
     }
 }
 

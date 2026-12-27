@@ -246,10 +246,10 @@ mod tests {
             _ctx: &HandlerCtx,
             action: &str,
             params: Option<&RawValue>,
-        ) -> Result<Option<Value>, String> {
+        ) -> Result<Option<Box<RawValue>>, String> {
             let value = params.and_then(|raw| serde_json::from_str(raw.get()).ok());
             self.calls.lock().unwrap().push((action.to_string(), value));
-            Ok(self.results.get(action).cloned())
+            Ok(self.results.get(action).map(axctl_protocol::raw_value))
         }
     }
 

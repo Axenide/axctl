@@ -18,8 +18,8 @@ impl CategoryHandler for StaticHandler {
         _ctx: &HandlerCtx,
         _action: &str,
         _params: Option<&RawValue>,
-    ) -> Result<Option<Value>, String> {
-        Ok(Some(self.0.clone()))
+    ) -> Result<Option<Box<RawValue>>, String> {
+        Ok(Some(axctl_protocol::raw_value(&self.0)))
     }
 }
 

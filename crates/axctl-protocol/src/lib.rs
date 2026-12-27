@@ -58,7 +58,7 @@ impl Request {
 pub struct Response {
     pub id: Value,
     #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub result: Option<Value>,
+    pub result: Option<Box<RawValue>>,
     #[serde(skip_serializing_if = "is_empty_error", default)]
     pub error: String,
 }
@@ -67,15 +67,21 @@ impl Response {
     pub fn ok(id: Value) -> Self {
         Self {
             id,
-            result: Some(Value::String(RESULT_OK.to_string())),
+            result: Some(raw_value(&RESULT_OK)),
             error: String::new(),
         }
     }
 
     pub fn result(id: Value, result: Value) -> Self {
+        Self::result_raw(id, raw_value(&result))
+    }
+
+    /// Builds a response from already-encoded result JSON, preserving
+    /// struct field order byte-for-byte.
+    pub fn result_raw(id: Value, raw: Box<RawValue>) -> Self {
         Self {
             id,
-            result: Some(result),
+            result: Some(raw),
             error: String::new(),
         }
     }
@@ -96,13 +102,13 @@ impl Response {
     pub fn from_outcome(
         id: Value,
         handled: bool,
-        result: Option<Value>,
+        result: Option<Box<RawValue>>,
         error: Option<String>,
     ) -> Self {
         if !handled {
             return Self {
                 id,
-                result: Some(Value::String(RESULT_OK.to_string())),
+                result: Some(raw_value(&RESULT_OK)),
                 error: ERR_METHOD_NOT_FOUND.to_string(),
             };
         }
@@ -110,7 +116,7 @@ impl Response {
             return Self::error(id, error);
         }
         match result {
-            Some(result) => Self::result(id, result),
+            Some(result) => Self::result_raw(id, result),
             None => Self::ok(id),
         }
     }
@@ -133,7 +139,7 @@ pub struct Notification {
     pub state: Option<Box<RawValue>>,
 }
 
-fn raw_value<T: Serialize + ?Sized>(value: &T) -> Box<RawValue> {
+pub fn raw_value<T: Serialize + ?Sized>(value: &T) -> Box<RawValue> {
     let bytes = to_bytes(value).expect("value serializes");
     RawValue::from_string(String::from_utf8(bytes).unwrap()).expect("serialized JSON is raw")
 }

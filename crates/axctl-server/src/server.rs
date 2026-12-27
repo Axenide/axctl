@@ -37,7 +37,7 @@ pub trait CategoryHandler: Send + Sync {
         ctx: &HandlerCtx,
         action: &str,
         params: Option<&RawValue>,
-    ) -> Result<Option<Value>, String>;
+    ) -> Result<Option<Box<RawValue>>, String>;
 }
 
 /// Live availability flags for `Service.Status`, supplied by the
@@ -159,9 +159,9 @@ impl Server {
         }
     }
 
-    fn service_status(&self) -> Value {
+    fn service_status(&self) -> Box<RawValue> {
         let flags = self.status_probe.flags();
-        serde_json::to_value(ServiceStatusWire {
+        axctl_protocol::raw_value(&ServiceStatusWire {
             api_version: 1,
             applications: flags.applications,
             audio: flags.audio,
@@ -174,7 +174,6 @@ impl Server {
             screenshot: flags.screenshot,
             tray: flags.tray,
         })
-        .unwrap()
     }
 
     fn dispatch(&self, req: &Request) -> DispatchOutcome {
@@ -195,7 +194,7 @@ impl Server {
             });
         }
         if method == "Service.Status" {
-            return DispatchOutcome::Respond(Response::result(id, self.service_status()));
+            return DispatchOutcome::Respond(Response::result_raw(id, self.service_status()));
         }
 
         let Some((category, action)) = route_for_method(method) else {
