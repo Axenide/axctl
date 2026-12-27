@@ -514,10 +514,6 @@ needs the bundle to resolve window geometry and fails honestly without one.
 | Method | Parameters | Result |
 | --- | --- | --- |
 | `Screenshot.Capture` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "output"?: string, "overlayCursor"?: bool, "clipboard"?: bool }` | `{ "width": int, "height": int, "format": "png", "monitor": string, "outputs": string[], "path"?: string, "data"?: string, "windowId"?: string, "windowCapture"?: "surface"\|"crop", "clipboard"?: bool }`. |
-| `Screenshot.RecordStart` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "output"?: string, "overlayCursor"?: bool, "fps"?: int, "encoder"?: "auto"\|"gpu"\|"cpu", "codec"?: "h264"\|"hevc"\|"av1"\|"vp9", "bitrate"?: string, "source"?: "native"\|"portal" }` | `{ "sessionId": string, "path": string, "width": int, "height": int, "fps": int, "format": string, "codec": string, "encoder": string, "bitrate": string, "source": string, "frameRate"?: number }` (`frameRate` only for portal when reported; `bitrate` is `""` when unset). |
-| `Screenshot.RecordStop` | `{ "sessionId": string }` | `{ "sessionId": string, "path": string, "width": int, "height": int, "frames": int, "bytes": int, "format": string, "encoder": string, "bitrate": string }`. |
-| `Screenshot.StreamStart` | `{ "mode"?: "monitor"\|"window"\|"region"\|"all", "monitor"?: string, "windowId"?: string, "region"?: { "x": int, "y": int, "width": int, "height": int }, "overlayCursor"?: bool, "intervalMs"?: int, "source"?: "native"\|"portal" }` | `{ "sessionId": string, "source": string, "width"?: int, "height"?: int, "frameRate"?: number }` (`width`/`height`/`frameRate` only for portal, when reported). |
-| `Screenshot.StreamStop` | `{ "sessionId": string }` | `{ "sessionId": string }`. |
 
 `mode` defaults to `"monitor"`. In monitor mode, `monitor` is `""` or
 `"focused"` for the focused monitor (resolved through the compositor
@@ -525,7 +521,8 @@ monitor list; without a compositor this fails with `no supported compositor
 is available`), or a monitor ID or name; with no compositor bundle a literal
 selector is passed through to the capture service unchanged. In window
 mode, `windowId` defaults to the active window; the capture is the window's
-own surface when the compositor offers ext image capture
+own surface when the compositor offers a surface capture protocol
+(Hyprland toplevel export or ext image capture)
 (`windowCapture: "surface"`), otherwise a crop of the window's logical
 geometry including occluding windows (`windowCapture: "crop"`). The result
 carries `windowId`, and `monitor` is the window's monitor. Region mode
@@ -543,81 +540,6 @@ result carries `"clipboard": true`; a clipboard failure after a successful
 capture is an error. When the compositor does not advertise
 `zwlr_screencopy_manager_v1`, the call fails with `ErrNotSupported` instead
 of a faked image.
-
-The target fields (`mode`, `monitor`, `windowId`, `region`,
-`overlayCursor`) mean the same for `Screenshot.RecordStart` and
-`Screenshot.StreamStart` as for `Screenshot.Capture`.
-
-`Screenshot.RecordStart` starts a persistent recording session and encodes
-with an `ffmpeg` subprocess (required; its absence is reported as
-`ffmpeg not found in PATH`). The output format is validated from the
-`output` extension before any capture (`.mp4`, `.mov`, `.mkv`, `.webm`;
-other extensions fail with an unsupported-format error, and an empty
-`output` defaults to an `axctl-record-<YYYYMMDD-HHMMSS>.mp4` file under
-`$XDG_VIDEOS_DIR` or `~/Videos`). `fps` defaults to 30 and must be between
-1 and 120. `codec` defaults to `"h264"` (also `"hevc"`, `"av1"`, `"vp9"`):
-`vp9` requires webm/mkv output and `hevc` is not supported in webm output,
-while `h264` and `av1` work in every supported container. `bitrate` is an
-optional string of digits with an optional `k`/`m`/`g` suffix (or a plain
-bits/s integer); invalid values fail before any capture. Without
-`bitrate`, NVENC encodes in quality mode (VBR, CQ 23) and VAAPI defaults
-to about 0.1 bit per pixel; an explicit `bitrate` overrides those defaults
-for every encoder. `encoder`
-defaults to `"auto"` (also `"gpu"`, `"cpu"`): after capturing the target
-once to validate it and learn its dimensions, the daemon probes
-`ffmpeg -hide_banner -encoders` and selects an encoder ffmpeg actually
-offers — `auto` prefers GPU (NVENC/VAAPI), otherwise CPU; `gpu` fails
-honestly when no GPU encoder is available; `cpu` uses the first available
-CPU encoder. Continuous frames are then piped as raw RGBA to ffmpeg and
-resampled with its `fps` filter (VAAPI uses `-vaapi_device` with the first
-`/dev/dri/renderD*` node and an `fps=<n>,format=nv12,hwupload` filter). The
-result carries the `sessionId`, the final `path`, the validated
-`width`/`height`, the effective `fps`, the `format` (extension without
-dot), the `codec`, the selected `encoder` name, and the normalized
-`bitrate` (`""` when unset).
-
-`Screenshot.RecordStop` stops the recording session, finalizes the file
-with ffmpeg, and returns its `path`, dimensions, `frames` written, `bytes`
-on disk, `format`, `encoder`, `bitrate`, and `source`. If finalization failed (for example a
-frame-size
-mismatch stopped the session, or ffmpeg reported an error), the call
-returns that error after cleanup instead of a result. An unknown session
-ID — including an ID belonging to a stream — fails with a not-found error.
-
-`Screenshot.StreamStart` starts a persistent streaming session.
-`intervalMs` defaults to 100 and must be between 0 and 5000; frames are
-delivered at most once per interval in addition to the compositor's
-damage-driven delivery. The result carries the `sessionId` and `source`
-(plus `width`/`height` for portal sessions).
-`Screenshot.StreamStop` stops the session and echoes its `sessionId`; an
-unknown session ID — including an ID belonging to a recording — fails with
-a not-found error.
-
-`source` defaults to `"native"` (direct Wayland capture as above). With
-`"portal"` (RecordStart/StreamStart, monitor and window modes only), frames
-come from an xdg-desktop-portal ScreenCast session via PipeWire, consumed
-through a `gst-launch-1.0 pipewiresrc` subprocess (`gst-launch-1.0` absence
-fails honestly). A portal selection dialog may appear on first use; a
-restore token is stored under `$XDG_DATA_HOME/axctl/` and reused when the
-backend supports it, after which no dialog appears. In window mode the
-dialog selection is authoritative — the requested `windowId` is not
-preselected. Portal dimensions come from the stream size reported at
-start; a later size change ends the session with an error.
-
-Stream frames arrive as `Event.ScreenshotFrame` standalone notifications
-(no state snapshot) with params `{ "sessionId": string, "windowId": string,
-"monitor": string, "width": int, "height": int, "format": "jpeg",
-"source": string, "time": int, "data": string }`, where `width`/`height`
-are the thumbnail dimensions (the frame downscaled to fit 480px on its
-longest side), `time` is the frame time in Unix milliseconds, and `data` is
-the base64-encoded JPEG thumbnail. `windowId` is set in window mode and
-`monitor` carries the resolved monitor (the window's monitor in window
-mode); both are empty strings when not applicable. A fatal session error
-(including a known-hidden window that cannot be captured) ends the stream
-with an `Event.ScreenshotStreamEnded` standalone notification carrying
-`{ "sessionId": string, "error": string }` and removes the session, so a
-later `Screenshot.StreamStop` for it reports not found. Subscribe first,
-then start the stream (see [Events](events.md)).
 
 ## Applications, icons, and service status
 
