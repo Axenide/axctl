@@ -963,7 +963,7 @@ mod tests {
         assert_eq!(method, "Bluetooth.DeviceGet");
         assert_eq!(params["device"], Value::String("AA:BB".into()));
 
-        let (method, params) = parse(&["remove", "AA:BB"]).unwrap();
+        let (method, _params) = parse(&["remove", "AA:BB"]).unwrap();
         assert_eq!(method, "Bluetooth.RemoveDevice");
 
         let (method, params) = parse(&["trust", "AA:BB", "off"]).unwrap();

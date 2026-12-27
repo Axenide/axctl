@@ -149,7 +149,7 @@ fn write_config(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axctl_ipc::{ConfigAppearance, ConfigKeybinds, LayerRule, WindowRule};
+    use axctl_ipc::{ConfigAppearance, ConfigKeybinds, LayerRule, LuaConfigGenerator, WindowRule};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct FakeGen(&'static str);
