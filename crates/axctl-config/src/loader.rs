@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::paths::go_join;
 use crate::types::{StartupConfig, TomlConfig};
