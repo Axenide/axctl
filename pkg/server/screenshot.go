@@ -26,6 +26,7 @@ type screenshotParams struct {
 	IntervalMs    *int             `json:"intervalMs"`
 	Encoder       string           `json:"encoder"`
 	Codec         string           `json:"codec"`
+	Bitrate       string           `json:"bitrate"`
 	Source        string           `json:"source"`
 	SessionID     string           `json:"sessionId"`
 }

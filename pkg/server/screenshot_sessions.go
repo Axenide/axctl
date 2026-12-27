@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -46,6 +48,7 @@ type activeScreenshotSession struct {
 	format     string
 	codec      string
 	encoder    string
+	bitrate    string
 	width      int
 	height     int
 	fps        int
@@ -229,12 +232,53 @@ func portalSourceTypes(mode screenshot.Mode) (uint32, error) {
 	}
 }
 
+func vaapiRenderNodeIn(dir string) string {
+	matches, _ := filepath.Glob(filepath.Join(dir, "renderD*"))
+	sort.Strings(matches)
+	if len(matches) > 0 {
+		return matches[0]
+	}
+	return filepath.Join(dir, "renderD128")
+}
+
+func vaapiRenderNode() string {
+	return vaapiRenderNodeIn("/dev/dri")
+}
+
+func normalizeBitrate(v string) (string, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", nil
+	}
+	i := 0
+	for i < len(v) && v[i] >= '0' && v[i] <= '9' {
+		i++
+	}
+	if i == 0 {
+		return "", fmt.Errorf("invalid bitrate %q (expected e.g. 800k, 12M, or bits/s)", v)
+	}
+	if i == len(v) {
+		return v, nil
+	}
+	if i == len(v)-1 {
+		switch v[i] {
+		case 'k', 'K':
+			return v[:i] + "K", nil
+		case 'm', 'M':
+			return v[:i] + "M", nil
+		case 'g', 'G':
+			return v[:i] + "G", nil
+		}
+	}
+	return "", fmt.Errorf("invalid bitrate %q (expected e.g. 800k, 12M, or bits/s)", v)
+}
+
 func probeVideoEncoder(name string) bool {
 	var args []string
 	if strings.HasSuffix(name, "_vaapi") {
-		args = []string{"-hide_banner", "-loglevel", "error", "-vaapi_device", "/dev/dri/renderD128", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=1", "-frames:v", "1", "-vf", "format=nv12,hwupload", "-c:v", name, "-f", "null", "-"}
+		args = []string{"-hide_banner", "-loglevel", "error", "-vaapi_device", vaapiRenderNode(), "-f", "lavfi", "-i", "color=c=black:s=256x256:d=1", "-frames:v", "1", "-vf", "format=nv12,hwupload", "-c:v", name, "-f", "null", "-"}
 	} else {
-		args = []string{"-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=1", "-frames:v", "1", "-c:v", name, "-pix_fmt", "yuv420p", "-f", "null", "-"}
+		args = []string{"-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=256x256:d=1", "-frames:v", "1", "-c:v", name, "-pix_fmt", "yuv420p", "-f", "null", "-"}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -310,36 +354,66 @@ func chooseVideoEncoder(codec, pref string, available map[string]bool, probe fun
 	}
 }
 
-func recordCodecArgs(codec, encoderName string) []string {
+func recordCodecArgs(codec, encoderName, bitrate string, width, height, fps int) []string {
 	switch encoderName {
 	case "h264_nvenc", "hevc_nvenc", "av1_nvenc":
-		return []string{"-c:v", encoderName, "-pix_fmt", "yuv420p", "-preset", "p4"}
+		if bitrate != "" {
+			return []string{"-c:v", encoderName, "-pix_fmt", "yuv420p", "-preset", "p4", "-b:v", bitrate}
+		}
+		return []string{"-c:v", encoderName, "-pix_fmt", "yuv420p", "-preset", "p4", "-rc", "vbr", "-cq", "23"}
 	case "libx264":
-		return []string{"-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast"}
+		args := []string{"-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast"}
+		if bitrate != "" {
+			args = append(args, "-b:v", bitrate)
+		}
+		return args
 	case "libx265":
-		return []string{"-c:v", "libx265", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-tag:v", "hvc1"}
+		args := []string{"-c:v", "libx265", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-tag:v", "hvc1"}
+		if bitrate != "" {
+			args = append(args, "-b:v", bitrate)
+		}
+		return args
 	case "libsvtav1":
+		if bitrate != "" {
+			return []string{"-c:v", "libsvtav1", "-pix_fmt", "yuv420p", "-b:v", bitrate}
+		}
 		return []string{"-c:v", "libsvtav1", "-pix_fmt", "yuv420p", "-crf", "32"}
 	case "libaom-av1":
+		if bitrate != "" {
+			return []string{"-c:v", "libaom-av1", "-pix_fmt", "yuv420p", "-b:v", bitrate}
+		}
 		return []string{"-c:v", "libaom-av1", "-pix_fmt", "yuv420p", "-b:v", "0", "-crf", "32"}
 	case "libvpx-vp9":
+		if bitrate != "" {
+			return []string{"-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-b:v", bitrate}
+		}
 		return []string{"-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-b:v", "0", "-crf", "32"}
 	default:
 		if strings.HasSuffix(encoderName, "_vaapi") {
-			return []string{"-c:v", encoderName}
+			if bitrate != "" {
+				return []string{"-c:v", encoderName, "-b:v", bitrate}
+			}
+			return []string{"-c:v", encoderName, "-b:v", strconv.Itoa(width * height * fps / 10)}
 		}
 		if strings.HasSuffix(encoderName, "_nvenc") {
-			return []string{"-c:v", encoderName, "-pix_fmt", "yuv420p", "-preset", "p4"}
+			if bitrate != "" {
+				return []string{"-c:v", encoderName, "-pix_fmt", "yuv420p", "-preset", "p4", "-b:v", bitrate}
+			}
+			return []string{"-c:v", encoderName, "-pix_fmt", "yuv420p", "-preset", "p4", "-rc", "vbr", "-cq", "23"}
 		}
-		return []string{"-c:v", encoderName, "-pix_fmt", "yuv420p"}
+		args := []string{"-c:v", encoderName, "-pix_fmt", "yuv420p"}
+		if bitrate != "" {
+			args = append(args, "-b:v", bitrate)
+		}
+		return args
 	}
 }
 
-func recordFFmpegArgs(width, height, fps int, path, codec, encoderName string) []string {
+func recordFFmpegArgs(width, height, fps int, path, codec, encoderName, bitrate string) []string {
 	isVAAPI := strings.HasSuffix(encoderName, "_vaapi")
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y"}
 	if isVAAPI {
-		args = append(args, "-vaapi_device", "/dev/dri/renderD128")
+		args = append(args, "-vaapi_device", vaapiRenderNode())
 	}
 	filter := fmt.Sprintf("fps=%d", fps)
 	if isVAAPI {
@@ -353,7 +427,7 @@ func recordFFmpegArgs(width, height, fps int, path, codec, encoderName string) [
 		"-an",
 		"-vf", filter,
 	)
-	args = append(args, recordCodecArgs(codec, encoderName)...)
+	args = append(args, recordCodecArgs(codec, encoderName, bitrate, width, height, fps)...)
 	args = append(args, path)
 	return args
 }
@@ -431,6 +505,10 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 	case "auto", "gpu", "cpu":
 	default:
 		return nil, fmt.Errorf("unsupported recording encoder %q (supported: auto, gpu, cpu)", encoderPref)
+	}
+	bitrate, err := normalizeBitrate(p.Bitrate)
+	if err != nil {
+		return nil, err
 	}
 	if codec == "vp9" && format != "webm" && format != "mkv" {
 		return nil, errors.New("codec vp9 requires webm or mkv output")
@@ -515,6 +593,7 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 		format:       format,
 		codec:        codec,
 		encoder:      encoderName,
+		bitrate:      bitrate,
 		width:        width,
 		height:       height,
 		fps:          fps,
@@ -524,7 +603,7 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 	}
 	id := s.registerScreenshotSession(entry)
 
-	cmd := exec.Command(ffmpegPath, recordFFmpegArgs(width, height, fps, path, codec, encoderName)...)
+	cmd := exec.Command(ffmpegPath, recordFFmpegArgs(width, height, fps, path, codec, encoderName, bitrate)...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		entry.markSessionReady()
@@ -610,6 +689,7 @@ func (s *Server) handleScreenshotRecordStart(p screenshotParams) (any, error) {
 		"format":    format,
 		"codec":     codec,
 		"encoder":   encoderName,
+		"bitrate":   bitrate,
 		"source":    source,
 	}
 	if pc != nil && pc.frameRate > 0 {
@@ -674,6 +754,7 @@ func (s *Server) handleScreenshotRecordStop(p screenshotParams) (any, error) {
 		"bytes":     size,
 		"format":    entry.format,
 		"encoder":   entry.encoder,
+		"bitrate":   entry.bitrate,
 		"source":    entry.source,
 	}
 	if entry.finalizeErr != nil {

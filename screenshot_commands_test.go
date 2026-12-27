@@ -86,6 +86,10 @@ func TestScreenshotCLIArgumentErrors(t *testing.T) {
 		{"record", "--encoder"},
 		{"record", "--encoder", "gpu", "--encoder", "cpu"},
 		{"record", "--codec", "av1", "--codec", "h264"},
+		{"record", "--bitrate=bogus"},
+		{"record", "--bitrate", "12M", "--bitrate", "8M"},
+		{"record", "--bitrate"},
+		{"capture", "--bitrate", "12M"},
 		{"capture", "--encoder", "gpu"},
 		{"capture", "--codec", "av1"},
 		{"stream-start", "--output", "/tmp/x.png"},
@@ -211,6 +215,10 @@ func TestScreenshotCLIRecordParse(t *testing.T) {
 			map[string]any{"mode": "window", "fps": 30, "encoder": "auto", "codec": "h264", "source": "portal"}},
 		{"source native equals form", []string{"record", "--source=native"},
 			map[string]any{"mode": "monitor", "fps": 30, "encoder": "auto", "codec": "h264", "source": "native"}},
+		{"bitrate space form", []string{"record", "--bitrate", "12M"},
+			map[string]any{"mode": "monitor", "fps": 30, "encoder": "auto", "codec": "h264", "bitrate": "12M"}},
+		{"bitrate equals form", []string{"record", "--bitrate=800k"},
+			map[string]any{"mode": "monitor", "fps": 30, "encoder": "auto", "codec": "h264", "bitrate": "800K"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := parseScreenshotArgs(tc.args)

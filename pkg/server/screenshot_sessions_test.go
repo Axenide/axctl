@@ -6,6 +6,8 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -52,24 +54,72 @@ func TestScreenshotRecordStartUnsupportedFormat(t *testing.T) {
 func TestScreenshotRecordCodecArgs(t *testing.T) {
 	for _, tc := range []struct {
 		codec, encoder string
+		bitrate        string
+		width, height  int
+		fps            int
 		want           []string
 	}{
-		{"h264", "libx264", []string{"-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast"}},
-		{"h264", "h264_nvenc", []string{"-c:v", "h264_nvenc", "-pix_fmt", "yuv420p", "-preset", "p4"}},
-		{"hevc", "hevc_nvenc", []string{"-c:v", "hevc_nvenc", "-pix_fmt", "yuv420p", "-preset", "p4"}},
-		{"av1", "av1_nvenc", []string{"-c:v", "av1_nvenc", "-pix_fmt", "yuv420p", "-preset", "p4"}},
-		{"hevc", "libx265", []string{"-c:v", "libx265", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-tag:v", "hvc1"}},
-		{"av1", "libsvtav1", []string{"-c:v", "libsvtav1", "-pix_fmt", "yuv420p", "-crf", "32"}},
-		{"av1", "libaom-av1", []string{"-c:v", "libaom-av1", "-pix_fmt", "yuv420p", "-b:v", "0", "-crf", "32"}},
-		{"vp9", "libvpx-vp9", []string{"-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-b:v", "0", "-crf", "32"}},
-		{"h264", "h264_vaapi", []string{"-c:v", "h264_vaapi"}},
-		{"hevc", "hevc_vaapi", []string{"-c:v", "hevc_vaapi"}},
-		{"av1", "av1_vaapi", []string{"-c:v", "av1_vaapi"}},
-		{"vp9", "vp9_vaapi", []string{"-c:v", "vp9_vaapi"}},
-		{"h264", "some_encoder", []string{"-c:v", "some_encoder", "-pix_fmt", "yuv420p"}},
+		{"h264", "libx264", "", 1920, 1080, 30, []string{"-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast"}},
+		{"h264", "libx264", "12M", 1920, 1080, 30, []string{"-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-b:v", "12M"}},
+		{"h264", "h264_nvenc", "", 1920, 1080, 30, []string{"-c:v", "h264_nvenc", "-pix_fmt", "yuv420p", "-preset", "p4", "-rc", "vbr", "-cq", "23"}},
+		{"h264", "h264_nvenc", "12M", 1920, 1080, 30, []string{"-c:v", "h264_nvenc", "-pix_fmt", "yuv420p", "-preset", "p4", "-b:v", "12M"}},
+		{"hevc", "hevc_nvenc", "", 1920, 1080, 30, []string{"-c:v", "hevc_nvenc", "-pix_fmt", "yuv420p", "-preset", "p4", "-rc", "vbr", "-cq", "23"}},
+		{"av1", "av1_nvenc", "", 1920, 1080, 30, []string{"-c:v", "av1_nvenc", "-pix_fmt", "yuv420p", "-preset", "p4", "-rc", "vbr", "-cq", "23"}},
+		{"hevc", "libx265", "", 1920, 1080, 30, []string{"-c:v", "libx265", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-tag:v", "hvc1"}},
+		{"av1", "libsvtav1", "", 1920, 1080, 30, []string{"-c:v", "libsvtav1", "-pix_fmt", "yuv420p", "-crf", "32"}},
+		{"av1", "libaom-av1", "", 1920, 1080, 30, []string{"-c:v", "libaom-av1", "-pix_fmt", "yuv420p", "-b:v", "0", "-crf", "32"}},
+		{"vp9", "libvpx-vp9", "", 1920, 1080, 30, []string{"-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-b:v", "0", "-crf", "32"}},
+		{"h264", "h264_vaapi", "", 1920, 1080, 30, []string{"-c:v", "h264_vaapi", "-b:v", "6220800"}},
+		{"h264", "h264_vaapi", "8M", 1920, 1080, 30, []string{"-c:v", "h264_vaapi", "-b:v", "8M"}},
+		{"hevc", "hevc_vaapi", "", 1920, 1080, 30, []string{"-c:v", "hevc_vaapi", "-b:v", "6220800"}},
+		{"av1", "av1_vaapi", "", 1920, 1080, 30, []string{"-c:v", "av1_vaapi", "-b:v", "6220800"}},
+		{"vp9", "vp9_vaapi", "", 1920, 1080, 30, []string{"-c:v", "vp9_vaapi", "-b:v", "6220800"}},
+		{"h264", "some_encoder", "", 1920, 1080, 30, []string{"-c:v", "some_encoder", "-pix_fmt", "yuv420p"}},
 	} {
-		if got := recordCodecArgs(tc.codec, tc.encoder); !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("recordCodecArgs(%q, %q) = %v; want %v", tc.codec, tc.encoder, got, tc.want)
+		if got := recordCodecArgs(tc.codec, tc.encoder, tc.bitrate, tc.width, tc.height, tc.fps); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("recordCodecArgs(%q, %q, %q, %d, %d, %d) = %v; want %v", tc.codec, tc.encoder, tc.bitrate, tc.width, tc.height, tc.fps, got, tc.want)
+		}
+	}
+}
+
+func TestScreenshotVAAPIRenderNodeIn(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"renderD129", "renderD128"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := vaapiRenderNodeIn(dir), filepath.Join(dir, "renderD128"); got != want {
+		t.Fatalf("vaapiRenderNodeIn(%q) = %q; want %q", dir, got, want)
+	}
+	empty := t.TempDir()
+	if got, want := vaapiRenderNodeIn(empty), filepath.Join(empty, "renderD128"); got != want {
+		t.Fatalf("vaapiRenderNodeIn(empty) = %q; want fallback %q", got, want)
+	}
+}
+
+func TestScreenshotNormalizeBitrate(t *testing.T) {
+	for _, tc := range []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"12M", "12M", false},
+		{"800k", "800K", false},
+		{"8000000", "8000000", false},
+		{"abc", "", true},
+		{"12X", "", true},
+		{"", "", false},
+	} {
+		got, err := normalizeBitrate(tc.in)
+		if tc.wantErr {
+			if err == nil || !strings.Contains(err.Error(), "invalid bitrate") {
+				t.Fatalf("normalizeBitrate(%q) error = %v; want invalid bitrate error", tc.in, err)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Fatalf("normalizeBitrate(%q) = %q, %v; want %q", tc.in, got, err, tc.want)
 		}
 	}
 }
@@ -162,6 +212,7 @@ func TestScreenshotRecordStartValidationBeforeCapture(t *testing.T) {
 		{"vp9 in mp4", `{"mode":"monitor","monitor":"DP-1","output":"/tmp/clip.mp4","codec":"vp9"}`, "codec vp9 requires webm or mkv output"},
 		{"bogus codec", `{"mode":"monitor","monitor":"DP-1","output":"/tmp/clip.mp4","codec":"bogus"}`, `unsupported recording codec "bogus"`},
 		{"bogus encoder", `{"mode":"monitor","monitor":"DP-1","output":"/tmp/clip.mp4","encoder":"bogus"}`, `unsupported recording encoder "bogus"`},
+		{"bogus bitrate", `{"mode":"region","region":{"x":0,"y":0,"width":10,"height":10},"output":"/tmp/clip.mp4","bitrate":"bogus"}`, "invalid bitrate"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := srv.handleScreenshot("RecordStart", json.RawMessage(tc.params))
@@ -180,31 +231,42 @@ func TestScreenshotRecordFFmpegArgs(t *testing.T) {
 		path          string
 		codec         string
 		encoder       string
+		bitrate       string
 		want          []string
 	}{
 		{
 			"mp4 libx264",
-			1280, 720, 30, "/tmp/clip.mp4", "h264", "libx264",
+			1280, 720, 30, "/tmp/clip.mp4", "h264", "libx264", "",
 			[]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "1280x720", "-use_wallclock_as_timestamps", "1", "-i", "-", "-an", "-vf", "fps=30", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "/tmp/clip.mp4"},
 		},
 		{
 			"webm vp9",
-			640, 480, 15, "/tmp/clip.webm", "vp9", "libvpx-vp9",
+			640, 480, 15, "/tmp/clip.webm", "vp9", "libvpx-vp9", "",
 			[]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "640x480", "-use_wallclock_as_timestamps", "1", "-i", "-", "-an", "-vf", "fps=15", "-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-b:v", "0", "-crf", "32", "/tmp/clip.webm"},
 		},
 		{
 			"vaapi",
-			1280, 720, 30, "/tmp/clip.mp4", "h264", "h264_vaapi",
-			[]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-vaapi_device", "/dev/dri/renderD128", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "1280x720", "-use_wallclock_as_timestamps", "1", "-i", "-", "-an", "-vf", "fps=30,format=nv12,hwupload", "-c:v", "h264_vaapi", "/tmp/clip.mp4"},
+			1280, 720, 30, "/tmp/clip.mp4", "h264", "h264_vaapi", "",
+			[]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-vaapi_device", vaapiRenderNode(), "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "1280x720", "-use_wallclock_as_timestamps", "1", "-i", "-", "-an", "-vf", "fps=30,format=nv12,hwupload", "-c:v", "h264_vaapi", "-b:v", "2764800", "/tmp/clip.mp4"},
+		},
+		{
+			"vaapi with bitrate",
+			1280, 720, 30, "/tmp/clip.mp4", "h264", "h264_vaapi", "8M",
+			[]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-vaapi_device", vaapiRenderNode(), "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "1280x720", "-use_wallclock_as_timestamps", "1", "-i", "-", "-an", "-vf", "fps=30,format=nv12,hwupload", "-c:v", "h264_vaapi", "-b:v", "8M", "/tmp/clip.mp4"},
 		},
 		{
 			"nvenc",
-			1920, 1080, 30, "/tmp/clip.mp4", "hevc", "hevc_nvenc",
-			[]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "1920x1080", "-use_wallclock_as_timestamps", "1", "-i", "-", "-an", "-vf", "fps=30", "-c:v", "hevc_nvenc", "-pix_fmt", "yuv420p", "-preset", "p4", "/tmp/clip.mp4"},
+			1920, 1080, 30, "/tmp/clip.mp4", "hevc", "hevc_nvenc", "",
+			[]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "1920x1080", "-use_wallclock_as_timestamps", "1", "-i", "-", "-an", "-vf", "fps=30", "-c:v", "hevc_nvenc", "-pix_fmt", "yuv420p", "-preset", "p4", "-rc", "vbr", "-cq", "23", "/tmp/clip.mp4"},
+		},
+		{
+			"nvenc with bitrate",
+			1920, 1080, 30, "/tmp/clip.mp4", "h264", "h264_nvenc", "12M",
+			[]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "1920x1080", "-use_wallclock_as_timestamps", "1", "-i", "-", "-an", "-vf", "fps=30", "-c:v", "h264_nvenc", "-pix_fmt", "yuv420p", "-preset", "p4", "-b:v", "12M", "/tmp/clip.mp4"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := recordFFmpegArgs(tc.width, tc.height, tc.fps, tc.path, tc.codec, tc.encoder); !reflect.DeepEqual(got, tc.want) {
+			if got := recordFFmpegArgs(tc.width, tc.height, tc.fps, tc.path, tc.codec, tc.encoder, tc.bitrate); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("recordFFmpegArgs = %v; want %v", got, tc.want)
 			}
 		})

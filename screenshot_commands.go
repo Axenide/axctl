@@ -51,7 +51,7 @@ capture:
 record:
   record [--monitor SEL | --window [ID] | --region X,Y,W,H | --all]
          [--cursor] [--output PATH] [--fps N] [--encoder auto|gpu|cpu]
-         [--codec h264|hevc|av1|vp9] [--source native|portal]
+         [--codec h264|hevc|av1|vp9] [--source native|portal] [--bitrate RATE]
 
   Record video with ffmpeg (required). The container is derived from the
   --output extension (.mp4, .mov, .mkv, .webm). --codec defaults to h264
@@ -61,6 +61,8 @@ record:
   gpu fails if no GPU encoder is available. With no --output, the
   recording is written as axctl-record-<YYYYMMDD-HHMMSS>.mp4
   to $XDG_VIDEOS_DIR, or ~/Videos when that is unset. --fps defaults to 30.
+  GPU encoders default to quality-based encoding (NVENC VBR CQ23; VAAPI
+  ~0.1 bit/pixel) unless --bitrate is given.
   Press Ctrl+C (SIGINT) or send SIGTERM to stop and finalize the recording;
   the result is then printed as JSON. --source defaults to native; portal
   captures through xdg-desktop-portal/PipeWire (a selection dialog may
@@ -204,6 +206,7 @@ type screenshotFlagOptions struct {
 	allowCodec        bool
 	defaultCodec      bool
 	allowSource       bool
+	allowBitrate      bool
 }
 
 func parseScreenshotArgs(args []string) (map[string]any, error) {
@@ -214,7 +217,7 @@ func parseScreenshotArgs(args []string) (map[string]any, error) {
 	case "capture":
 		return parseScreenshotTargetArgs(args[1:], screenshotFlagOptions{allowOutput: true, allowClipboard: true})
 	case "record":
-		return parseScreenshotTargetArgs(args[1:], screenshotFlagOptions{allowOutput: true, allowFPS: true, defaultFPS: true, allowEncoder: true, defaultEncoder: true, allowCodec: true, defaultCodec: true, allowSource: true})
+		return parseScreenshotTargetArgs(args[1:], screenshotFlagOptions{allowOutput: true, allowFPS: true, defaultFPS: true, allowEncoder: true, defaultEncoder: true, allowCodec: true, defaultCodec: true, allowSource: true, allowBitrate: true})
 	case "stream-start":
 		return parseScreenshotTargetArgs(args[1:], screenshotFlagOptions{allowIntervalMs: true, defaultIntervalMs: true, allowSource: true})
 	case "stream-stop":
@@ -253,6 +256,7 @@ func parseScreenshotTargetArgs(values []string, opts screenshotFlagOptions) (map
 	seenEncoder := false
 	seenCodec := false
 	seenSource := false
+	seenBitrate := false
 
 	splitFlag := func(token string) (name, value string, hasValue bool) {
 		if idx := strings.Index(token, "="); idx >= 0 {
@@ -498,6 +502,24 @@ func parseScreenshotTargetArgs(values []string, opts screenshotFlagOptions) (map
 				return nil, fmt.Errorf("invalid --source %q (must be native, or portal)", v)
 			}
 			params["source"] = v
+		case "--bitrate":
+			if !opts.allowBitrate {
+				return nil, fmt.Errorf("unknown flag %s", token)
+			}
+			if seenBitrate {
+				return nil, fmt.Errorf("--bitrate may only be specified once")
+			}
+			seenBitrate = true
+			v, rest, err := stringFlagValue("--bitrate", values, value, hasValue)
+			if err != nil {
+				return nil, err
+			}
+			values = rest
+			normalized, err := normalizeCLIBitrate(v)
+			if err != nil {
+				return nil, err
+			}
+			params["bitrate"] = normalized
 		default:
 			if strings.HasPrefix(token, "-") {
 				return nil, fmt.Errorf("unknown flag %s", token)
@@ -509,6 +531,31 @@ func parseScreenshotTargetArgs(values []string, opts screenshotFlagOptions) (map
 		params["mode"] = "monitor"
 	}
 	return params, nil
+}
+
+func normalizeCLIBitrate(v string) (string, error) {
+	trimmed := strings.TrimSpace(v)
+	i := 0
+	for i < len(trimmed) && trimmed[i] >= '0' && trimmed[i] <= '9' {
+		i++
+	}
+	if i == 0 {
+		return "", fmt.Errorf("invalid --bitrate %q (expected e.g. 800k, 12M, or bits/s)", v)
+	}
+	if i == len(trimmed) {
+		return trimmed, nil
+	}
+	if i == len(trimmed)-1 {
+		switch trimmed[i] {
+		case 'k', 'K':
+			return trimmed[:i] + "K", nil
+		case 'm', 'M':
+			return trimmed[:i] + "M", nil
+		case 'g', 'G':
+			return trimmed[:i] + "G", nil
+		}
+	}
+	return "", fmt.Errorf("invalid --bitrate %q (expected e.g. 800k, 12M, or bits/s)", v)
 }
 
 func parseScreenshotStreamStopArgs(values []string) (map[string]any, error) {
