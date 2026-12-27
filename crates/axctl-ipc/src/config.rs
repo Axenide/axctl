@@ -88,7 +88,12 @@ pub struct Animations {
     /// The shell's bar-oriented workspace slide style. Hyprland uses it
     /// directly; Mango maps slidefade/slidefadevert to its horizontal/
     /// vertical tag animation direction.
-    #[serde(rename = "workspaceStyle", default, skip_serializing_if = "none")]
+    #[serde(
+        rename = "workspaceStyle",
+        alias = "workspace_style",
+        default,
+        skip_serializing_if = "none"
+    )]
     pub workspace_style: Option<String>,
 }
 
