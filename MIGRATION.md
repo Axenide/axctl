@@ -51,8 +51,8 @@ Build/test during migration:
 | Hyprland adapter (IPC, events+geometry poll, generators) | Done, live-verified |
 | Mock compositor (`axctl-ipc-mock`) | Done |
 | Mango adapter (+ dwl-ipc Wayland) | Pending |
-| Wayland client contexts: idle (ext-idle-notify, idle-inhibit, layer-shell overlay mapping; live-verified byte-identical vs Go on Hyprland), clipboard manager, screenshot | Idle done |
-| Services: network, audio (Pulse), bluetooth, clipboard history | Pending (CLI sides for media/clipboard/screenshot/bluetooth are done) |
+| Wayland client contexts: idle (ext-idle-notify, idle-inhibit, layer-shell overlay mapping; live-verified byte-identical vs Go on Hyprland), clipboard manager (generated ext/wlr data-control bindings replace the hand-rolled wire codec; encrypted history + Secret Service keyring; live-verified byte-identical vs Go incl. external capture via wl-copy/wl-paste), screenshot | Idle+clipboard done |
+| Services: network, audio (Pulse), bluetooth | Pending (CLI sides for media/clipboard/screenshot/bluetooth are done) |
 | `Service.Status` availability flags | Pending service wiring (currently all false) |
 | Nix packaging (`flake.nix` rust build, vendorHash) | Pending |
 
