@@ -1,3 +1,4 @@
+use axctl_protocol::f64_value;
 use serde_json::{Map, Value};
 use zbus::wire::Variant;
 
@@ -61,9 +62,7 @@ pub fn variant_to_json(variant: &Variant<'_>) -> Result<Value, String> {
             if !v.is_finite() {
                 return Err(format!("MPRIS metadata contains non-finite number {v}"));
             }
-            Ok(serde_json::Number::from_f64(*v)
-                .map(Value::Number)
-                .unwrap_or(Value::Null))
+            Ok(f64_value(*v))
         }
         Variant::Str(s) => Ok(Value::String(s.to_string())),
         Variant::Signature(s) => Ok(Value::String(s.to_string())),
@@ -125,5 +124,23 @@ pub(crate) fn as_i64(variant: &Variant<'_>) -> Option<i64> {
     match variant {
         Variant::I64(v) => Some(*v),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn float_values_match_go_formatting() {
+        assert_eq!(
+            variant_to_json(&Variant::F64(60.0)).unwrap().to_string(),
+            "60"
+        );
+        assert_eq!(
+            variant_to_json(&Variant::F64(1.25)).unwrap().to_string(),
+            "1.25"
+        );
+        assert!(variant_to_json(&Variant::F64(f64::NAN)).is_err());
     }
 }

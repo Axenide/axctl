@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use axctl_protocol::raw_value;
+use axctl_protocol::{f64_value, raw_value};
 use serde::Serialize;
 use serde_json::value::RawValue;
 use zbus::proxy::MethodFlags;
@@ -194,7 +194,7 @@ impl Endpoint {
         body: &(impl serde::Serialize + zbus::DynamicType),
     ) -> Result<Option<Box<RawValue>>, MprisError> {
         let _: Option<()> = call_no_autostart(&self.player_proxy, method, body).await?;
-        Ok(None)
+        Ok(Some(raw_value(&true)))
     }
 
     async fn set_property(
@@ -204,7 +204,7 @@ impl Endpoint {
     ) -> Result<Option<Box<RawValue>>, MprisError> {
         let _: Option<()> =
             call_no_autostart(&self.props_proxy, "Set", &(PLAYER_IFACE, name, value)).await?;
-        Ok(None)
+        Ok(Some(raw_value(&true)))
     }
 
     pub(crate) async fn info(&self, player: &str) -> Result<Option<Box<RawValue>>, MprisError> {
@@ -282,7 +282,7 @@ impl Endpoint {
     async fn position(&self, value: Option<&str>) -> Result<Option<Box<RawValue>>, MprisError> {
         let Some(value) = value else {
             let micros = self.prop_i64("Position").await?;
-            return Ok(Some(raw_value(&(micros as f64 / 1e6))));
+            return Ok(Some(raw_value(&f64_value(micros as f64 / 1e6))));
         };
         let (seconds, relative) = parse_amount(value)?;
         let microseconds = (seconds * 1e6).round();
@@ -329,7 +329,8 @@ impl Endpoint {
 
     async fn volume(&self, value: Option<&str>) -> Result<Option<Box<RawValue>>, MprisError> {
         let Some(value) = value else {
-            return Ok(Some(raw_value(&self.get_volume().await?)));
+            let volume = self.get_volume().await?;
+            return Ok(Some(raw_value(&f64_value(volume))));
         };
         let (mut amount, relative) = parse_amount(value)?;
         self.require(&["CanControl"]).await?;
@@ -514,9 +515,22 @@ fn file_uri(path: &str) -> String {
     let mut out = String::from("file://");
     for byte in path.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
-                out.push(byte as char)
-            }
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'.'
+            | b'_'
+            | b'~'
+            | b'$'
+            | b'&'
+            | b'+'
+            | b','
+            | b';'
+            | b'='
+            | b':'
+            | b'@'
+            | b'/' => out.push(byte as char),
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -546,5 +560,17 @@ mod tests {
         );
         assert!(media_uri("relative.mp3").is_err());
         assert!(media_uri("file:relative.mp3").is_err());
+        assert_eq!(
+            media_uri("/tmp/$&+,:;=@/a'b(1)*!.mp3").unwrap(),
+            "file:///tmp/$&+,:;=@/a%27b%281%29%2A%21.mp3"
+        );
+        assert_eq!(
+            media_uri("/tmp/a?b#c%d e.mp3").unwrap(),
+            "file:///tmp/a%3Fb%23c%25d%20e.mp3"
+        );
+        assert_eq!(
+            media_uri("/tmp/café.mp3").unwrap(),
+            "file:///tmp/caf%C3%A9.mp3"
+        );
     }
 }

@@ -172,9 +172,22 @@ fn percent_encode_path(path: &PathBuf) -> String {
     let mut out = String::new();
     for byte in path.to_string_lossy().bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
-                out.push(byte as char)
-            }
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'.'
+            | b'_'
+            | b'~'
+            | b'$'
+            | b'&'
+            | b'+'
+            | b','
+            | b';'
+            | b'='
+            | b':'
+            | b'@'
+            | b'/' => out.push(byte as char),
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -196,6 +209,17 @@ mod tests {
         assert_eq!(method, "Media.Open");
         let cwd = std::env::current_dir().unwrap();
         let expected = format!("file://{}/music%20%23100%25.mp3", cwd.to_string_lossy());
+        assert_eq!(params["value"], Value::String(expected));
+    }
+
+    #[test]
+    fn open_file_uri_keeps_path_literals() {
+        let (_, params) = parse(&["open", "$&+,:;=@'()*!.mp3"]).unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        let expected = format!(
+            "file://{}/$&+,:;=@%27%28%29%2A%21.mp3",
+            cwd.to_string_lossy()
+        );
         assert_eq!(params["value"], Value::String(expected));
     }
 
