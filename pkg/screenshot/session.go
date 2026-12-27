@@ -125,6 +125,22 @@ func (s *Service) StartSession(req Request, onFrame FrameFunc, onError ErrorFunc
 	return sess, nil
 }
 
+func waitFrameInterval(ctx context.Context, minInterval time.Duration, last time.Time) bool {
+	if minInterval <= 0 || last.IsZero() {
+		return true
+	}
+	remaining := minInterval - time.Since(last)
+	if remaining <= 0 {
+		return true
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(remaining):
+		return true
+	}
+}
+
 func (s *Service) runSession(ctx context.Context, req Request, onFrame FrameFunc) error {
 	if req.Mode != ModeWindow {
 		return s.runWlrSession(ctx, req, onFrame)
@@ -305,6 +321,7 @@ func (s *Service) runExtWindowSession(ctx context.Context, req Request, onFrame 
 		return fmt.Errorf("capture session reported size 0")
 	}
 
+	var last time.Time
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -319,8 +336,12 @@ func (s *Service) runExtWindowSession(ctx context.Context, req Request, onFrame 
 		if stopped {
 			return fmt.Errorf("capture session stopped")
 		}
+		if !waitFrameInterval(ctx, req.MinInterval, last) {
+			return nil
+		}
 		*delivered = true
 		onFrame(Frame{Image: img, Time: time.Now(), Source: "ext-image-copy"})
+		last = time.Now()
 	}
 }
 

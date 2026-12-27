@@ -208,6 +208,7 @@ func (s *Service) runExportWindowSession(ctx context.Context, req Request, onFra
 	if req.OverlayCursor {
 		overlay = 1
 	}
+	var last time.Time
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -225,7 +226,11 @@ func (s *Service) runExportWindowSession(ctx context.Context, req Request, onFra
 			}
 			return err
 		}
+		if !waitFrameInterval(ctx, req.MinInterval, last) {
+			return nil
+		}
 		*delivered = true
 		onFrame(Frame{Image: img, Time: time.Now(), Source: "hyprland-export"})
+		last = time.Now()
 	}
 }
