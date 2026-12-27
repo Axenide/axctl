@@ -481,7 +481,10 @@ impl RuntimeState {
             .call_with_flags(
                 "RegisterAgent",
                 MethodFlags::NO_AUTO_START,
-                &(zbus::ObjectPath::from_static_str_unchecked(AGENT_PATH), capability.as_str()),
+                &(
+                    zbus::ObjectPath::from_static_str_unchecked(AGENT_PATH),
+                    capability.as_str(),
+                ),
             )
             .await;
         match result {
@@ -1329,7 +1332,10 @@ async fn ensure_agent_watch(inner: &Arc<ServiceInner>, conn: &Connection) -> Res
         .call_with_flags(
             "RegisterAgent",
             MethodFlags::NO_AUTO_START,
-            &(zbus::ObjectPath::from_static_str_unchecked(AGENT_PATH), capability.as_str()),
+            &(
+                zbus::ObjectPath::from_static_str_unchecked(AGENT_PATH),
+                capability.as_str(),
+            ),
         )
         .await;
     match result {

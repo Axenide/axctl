@@ -269,15 +269,13 @@ async fn prepare(
             reply,
             RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner
         ),
-        Err(_) => {
-            match get_name_owner(&conn, WATCHER_NAME).await {
-                Ok(owner) if !owner.is_empty() => false,
-                _ => {
-                    let e = reply.unwrap_err();
-                    return Err((e.to_string(), Some(format!("unavailable: {e}"))));
-                }
+        Err(_) => match get_name_owner(&conn, WATCHER_NAME).await {
+            Ok(owner) if !owner.is_empty() => false,
+            _ => {
+                let e = reply.unwrap_err();
+                return Err((e.to_string(), Some(format!("unavailable: {e}"))));
             }
-        }
+        },
     };
     let watcher_owner = if owns {
         conn.unique_name()
