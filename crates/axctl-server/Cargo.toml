@@ -1,0 +1,13 @@
+[package]
+name = "axctl-server"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Daemon transport loop, request dispatch, and event broadcast"
+
+[dependencies]
+axctl-ipc.workspace = true
+axctl-protocol.workspace = true
+axctl-transport.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,18 @@
+//! Transport loop, request dispatch, and event broadcast for the axctl
+//! daemon. Business rules live in the service crates; this crate only
+//! routes `Category.Action` requests to the handler that owns the
+//! category and owns subscribed-connection ordering.
+
+pub mod dispatch;
+pub mod hub;
+pub mod server;
+
+pub use dispatch::{
+    COMPOSITOR_PREFIXES, COMPOSITOR_SYSTEM_METHODS, Category, IDLE_ACTIONS, is_idle_action,
+    method_requires_compositor, route_for_method,
+};
+pub use hub::{EventHub, StateDump};
+pub use server::{
+    CategoryHandler, HandlerCtx, Server, ServerOptions, ServiceStatusFlags, ServiceStatusProbe,
+    StaticServiceStatusProbe,
+};

@@ -19,6 +19,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "axctl-server"
+version = "0.1.0"
+dependencies = [
+ "axctl-ipc",
+ "axctl-protocol",
+ "axctl-transport",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "axctl-transport"
 version = "0.1.0"
 dependencies = [

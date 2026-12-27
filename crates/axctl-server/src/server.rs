@@ -1,0 +1,327 @@
+use std::collections::HashMap;
+use std::io::{BufReader, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+use std::thread;
+
+use axctl_ipc::{Bundle, StateCache};
+use axctl_protocol::{
+    ERR_NO_COMPOSITOR, ERR_NOT_SUPPORTED, LimitedReader, MAX_REQUEST_BYTES, RESULT_SUBSCRIBED,
+    Request, Response, read_value, write_value,
+};
+use axctl_transport::verify_peer_uid;
+use serde::Serialize;
+use serde_json::Value;
+use serde_json::value::RawValue;
+
+use crate::dispatch::{Category, is_idle_action, method_requires_compositor, route_for_method};
+use crate::hub::EventHub;
+
+/// Context handed to category handlers: the narrow ports a handler may
+/// use, without reaching into server internals.
+#[derive(Clone)]
+pub struct HandlerCtx {
+    pub bundle: Bundle,
+    pub cache: Arc<StateCache>,
+    pub hub: EventHub,
+    pub overview_open: Arc<RwLock<Option<bool>>>,
+}
+
+/// One service category (for example `Window.`): the server routes by
+/// prefix, the handler owns the action semantics and error texts.
+pub trait CategoryHandler: Send + Sync {
+    fn handle(
+        &self,
+        ctx: &HandlerCtx,
+        action: &str,
+        params: Option<&RawValue>,
+    ) -> Result<Option<Value>, String>;
+}
+
+/// Live availability flags for `Service.Status`, supplied by the
+/// composition root from each service's own status. The compositor name
+/// and API version are filled in by the server.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ServiceStatusFlags {
+    pub applications: bool,
+    pub icons: bool,
+    pub media: bool,
+    pub notifications: bool,
+    pub tray: bool,
+    pub network: bool,
+    pub audio: bool,
+    pub bluetooth: bool,
+    pub screenshot: bool,
+}
+
+pub trait ServiceStatusProbe: Send + Sync {
+    fn flags(&self) -> ServiceStatusFlags;
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StaticServiceStatusProbe(pub ServiceStatusFlags);
+
+impl ServiceStatusProbe for StaticServiceStatusProbe {
+    fn flags(&self) -> ServiceStatusFlags {
+        self.0
+    }
+}
+
+/// Wire shape of `Service.Status`. Field declaration order is
+/// alphabetical because Go marshals the result map with sorted keys.
+#[derive(Debug, Serialize)]
+struct ServiceStatusWire {
+    #[serde(rename = "apiVersion")]
+    api_version: u32,
+    applications: bool,
+    audio: bool,
+    bluetooth: bool,
+    compositor: String,
+    icons: bool,
+    media: bool,
+    network: bool,
+    notifications: bool,
+    screenshot: bool,
+    tray: bool,
+}
+
+#[derive(Default)]
+pub struct ServerOptions {
+    pub handlers: HashMap<Category, Arc<dyn CategoryHandler>>,
+    pub idle_handler: Option<Arc<dyn CategoryHandler>>,
+    pub status_probe: Option<Arc<dyn ServiceStatusProbe>>,
+    pub max_request_bytes: Option<usize>,
+}
+
+pub struct Server {
+    bundle: Bundle,
+    socket_path: PathBuf,
+    cache: Arc<StateCache>,
+    overview_open: Arc<RwLock<Option<bool>>>,
+    hub: EventHub,
+    handlers: HashMap<Category, Arc<dyn CategoryHandler>>,
+    idle_handler: Option<Arc<dyn CategoryHandler>>,
+    status_probe: Arc<dyn ServiceStatusProbe>,
+    max_request_bytes: usize,
+    next_client_id: AtomicU64,
+}
+
+enum DispatchOutcome {
+    Respond(Response),
+    Subscribed(Response),
+}
+
+impl Server {
+    pub fn new(bundle: Bundle, socket_path: PathBuf) -> Self {
+        Self::with_options(bundle, socket_path, ServerOptions::default())
+    }
+
+    pub fn with_options(bundle: Bundle, socket_path: PathBuf, options: ServerOptions) -> Self {
+        let cache = Arc::new(StateCache::new());
+        let overview_open = Arc::new(RwLock::new(None));
+        let hub = EventHub::new(cache.clone(), overview_open.clone());
+        Self {
+            bundle,
+            socket_path,
+            cache,
+            overview_open,
+            hub,
+            handlers: options.handlers,
+            idle_handler: options.idle_handler,
+            status_probe: options
+                .status_probe
+                .unwrap_or_else(|| Arc::new(StaticServiceStatusProbe::default())),
+            max_request_bytes: options.max_request_bytes.unwrap_or(MAX_REQUEST_BYTES),
+            next_client_id: AtomicU64::new(1),
+        }
+    }
+
+    pub fn hub(&self) -> EventHub {
+        self.hub.clone()
+    }
+
+    pub fn cache(&self) -> Arc<StateCache> {
+        self.cache.clone()
+    }
+
+    pub fn socket_path(&self) -> &PathBuf {
+        &self.socket_path
+    }
+
+    fn ctx(&self) -> HandlerCtx {
+        HandlerCtx {
+            bundle: self.bundle.clone(),
+            cache: self.cache.clone(),
+            hub: self.hub.clone(),
+            overview_open: self.overview_open.clone(),
+        }
+    }
+
+    fn service_status(&self) -> Value {
+        let flags = self.status_probe.flags();
+        serde_json::to_value(ServiceStatusWire {
+            api_version: 1,
+            applications: flags.applications,
+            audio: flags.audio,
+            bluetooth: flags.bluetooth,
+            compositor: self.bundle.backend_name().to_string(),
+            icons: flags.icons,
+            media: flags.media,
+            network: flags.network,
+            notifications: flags.notifications,
+            screenshot: flags.screenshot,
+            tray: flags.tray,
+        })
+        .unwrap()
+    }
+
+    fn dispatch(&self, req: &Request) -> DispatchOutcome {
+        let id = req.id.clone();
+        let method = req.method.as_str();
+
+        if method == "Overview.Toggle" {
+            let outcome = match &self.bundle.workspaces {
+                Some(workspaces) => workspaces
+                    .toggle_overview()
+                    .map(|_| None)
+                    .map_err(|e| e.to_string()),
+                None => Err(ERR_NOT_SUPPORTED.to_string()),
+            };
+            return DispatchOutcome::Respond(match outcome {
+                Ok(result) => Response::from_outcome(id, true, result, None),
+                Err(error) => Response::from_outcome(id, true, None, Some(error)),
+            });
+        }
+        if method == "Service.Status" {
+            return DispatchOutcome::Respond(Response::result(id, self.service_status()));
+        }
+
+        let Some((category, action)) = route_for_method(method) else {
+            return DispatchOutcome::Respond(Response::error(
+                id,
+                axctl_protocol::ERR_METHOD_NOT_FOUND,
+            ));
+        };
+
+        if category == Category::System && action == "Subscribe" {
+            return DispatchOutcome::Subscribed(Response::result(
+                id,
+                Value::String(RESULT_SUBSCRIBED.to_string()),
+            ));
+        }
+
+        let handler = if category == Category::System && is_idle_action(action) {
+            self.idle_handler.as_ref()
+        } else {
+            self.handlers.get(&category)
+        };
+        let outcome = match handler {
+            Some(handler) => handler.handle(&self.ctx(), action, req.params.as_deref()),
+            None => Err(ERR_NOT_SUPPORTED.to_string()),
+        };
+        DispatchOutcome::Respond(match outcome {
+            Ok(result) => Response::from_outcome(id, true, result, None),
+            Err(error) => Response::from_outcome(id, true, None, Some(error)),
+        })
+    }
+
+    /// Blocking accept loop. Removes any stale socket file first, like
+    /// the Go server.
+    pub fn start(self: &Arc<Self>) -> std::io::Result<()> {
+        let _ = std::fs::remove_file(&self.socket_path);
+        let listener = UnixListener::bind(&self.socket_path)?;
+        self.serve(listener)
+    }
+
+    /// Blocking accept loop on an already-bound listener (tests).
+    pub fn serve(self: &Arc<Self>, listener: UnixListener) -> std::io::Result<()> {
+        for stream in listener.incoming() {
+            match stream {
+                Ok(stream) => {
+                    let server = self.clone();
+                    thread::spawn(move || server.handle_connection(stream));
+                }
+                Err(_) => continue,
+            }
+        }
+        Ok(())
+    }
+
+    fn handle_connection(&self, stream: UnixStream) {
+        if let Err(error) = verify_peer_uid(&stream) {
+            eprintln!("[axctl] rejected connection: {error}");
+            return;
+        }
+        let client_id = self.next_client_id.fetch_add(1, Ordering::Relaxed);
+        let mut writer = match stream.try_clone() {
+            Ok(writer) => writer,
+            Err(_) => return,
+        };
+        let mut reader = LimitedReader::new(BufReader::new(stream), self.max_request_bytes);
+
+        loop {
+            reader.reset(self.max_request_bytes);
+            let value = match read_value(&mut reader) {
+                Ok(Some(value)) => value,
+                Ok(None) => break,
+                Err(_) => break,
+            };
+            let req: Request = match serde_json::from_value(value) {
+                Ok(req) => req,
+                Err(_) => break,
+            };
+
+            if self.bundle.is_zero() && method_requires_compositor(&req.method) {
+                if write_value(
+                    &mut writer,
+                    &Response::error(req.id.clone(), ERR_NO_COMPOSITOR),
+                )
+                .is_err()
+                {
+                    break;
+                }
+                continue;
+            }
+
+            match self.dispatch(&req) {
+                DispatchOutcome::Respond(response) => {
+                    if write_value(&mut writer, &response).is_err() {
+                        break;
+                    }
+                }
+                DispatchOutcome::Subscribed(response) => {
+                    if write_value(&mut writer, &response).is_err() {
+                        break;
+                    }
+                    match writer.try_clone() {
+                        Ok(hub_stream) => self.hub.register(client_id, hub_stream),
+                        Err(_) => break,
+                    }
+                    // The connection now belongs to the hub; drain and
+                    // ignore whatever the client sends next.
+                    loop {
+                        reader.reset(self.max_request_bytes);
+                        match read_value(&mut reader) {
+                            Ok(Some(_)) => continue,
+                            _ => break,
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        self.hub.unregister(client_id);
+        let _ = writer.flush();
+    }
+
+    /// Test/support helper: whether the overview flag is set.
+    pub fn overview_open(&self) -> Option<bool> {
+        *self.overview_open.read().unwrap()
+    }
+
+    pub fn set_overview_open(&self, open: Option<bool>) {
+        *self.overview_open.write().unwrap() = open;
+    }
+}
