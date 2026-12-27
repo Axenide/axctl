@@ -364,11 +364,23 @@ fn run_daemon(custom_config: &str) -> i32 {
             brightness_service.clone(),
         )),
     );
+    let idle_manager: Option<Arc<axctl_idle::IdleManager>> = match axctl_idle::IdleManager::new() {
+        Ok(manager) => Some(Arc::new(manager)),
+        Err(err) => {
+            println!("Warning: Failed to initialize Wayland Idle Manager: {err}");
+            None
+        }
+    };
     let server = Arc::new(Server::with_options(
         bundle.clone(),
         socket_path.clone(),
         axctl_server::ServerOptions {
             handlers,
+            idle_handler: idle_manager.clone().map(
+                |manager| -> Arc<dyn axctl_server::CategoryHandler> {
+                    Arc::new(axctl_server::IdleHandler::new(manager))
+                },
+            ),
             keymon_status: Some(keymon_monitor.clone() as Arc<dyn axctl_server::KeymonStatusProbe>),
             status_probe: Some(Arc::new(MainStatusProbe {
                 applications: catalog.is_some(),
@@ -379,6 +391,18 @@ fn run_daemon(custom_config: &str) -> i32 {
             ..Default::default()
         },
     ));
+    if let Some(manager) = &idle_manager {
+        let hub = server.hub();
+        manager.set_idle_monitor_callback(Arc::new(move |id, is_idle| {
+            let mut params = serde_json::Map::new();
+            params.insert("id".into(), serde_json::Value::from(id));
+            params.insert("is_idle".into(), serde_json::Value::from(is_idle));
+            hub.broadcast(
+                "Event.IdleMonitorChanged",
+                Some(serde_json::Value::Object(params)),
+            );
+        }));
+    }
     server.start_event_watching();
     {
         let hub = server.hub();
@@ -579,6 +603,9 @@ fn run_daemon(custom_config: &str) -> i32 {
     }
     if let Some(service) = &tray_service {
         let _ = service.close();
+    }
+    if let Some(manager) = &idle_manager {
+        let _ = manager.close();
     }
     drop(tray_events);
     drop(notifications_events);
