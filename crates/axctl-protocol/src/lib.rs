@@ -1,0 +1,424 @@
+//! Wire types for the axctl daemon protocol.
+//!
+//! The daemon and its clients exchange newline-delimited JSON values over a
+//! Unix socket. Requests/results follow the shapes the Go implementation
+//! (`pkg/server`) has always emitted; this crate pins them so the Rust
+//! rewrite stays byte-compatible with existing consumers.
+
+use std::io::{self, Read};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use serde_json::ser::{CharEscape, Formatter};
+use serde_json::value::RawValue;
+
+/// Maximum request size accepted by the daemon (24 MiB, mirroring
+/// `maxRequestBytes` in the Go server).
+pub const MAX_REQUEST_BYTES: usize = 24 << 20;
+
+pub const ERR_METHOD_NOT_FOUND: &str = "method not found";
+pub const ERR_NO_COMPOSITOR: &str = "no supported compositor is available";
+pub const ERR_NOT_SUPPORTED: &str = "feature not supported on this compositor";
+pub const ERR_REQUEST_TOO_LARGE: &str = "IPC request is too large";
+pub const RESULT_OK: &str = "ok";
+pub const RESULT_SUBSCRIBED: &str = "subscribed";
+
+fn is_empty_error(error: &str) -> bool {
+    error.is_empty()
+}
+
+/// One request read from a client connection.
+///
+/// `id` is echoed back verbatim (number, string, or null); `params` keeps
+/// the raw JSON so category handlers decode their own field shapes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Request {
+    #[serde(default)]
+    pub id: Value,
+    #[serde(default)]
+    pub method: String,
+    #[serde(default)]
+    pub params: Option<Box<RawValue>>,
+}
+
+impl Request {
+    pub fn new(id: Value, method: impl Into<String>, params: Value) -> Self {
+        let raw = RawValue::from_string(params.to_string()).expect("serialized JSON is raw");
+        Self {
+            id,
+            method: method.into(),
+            params: Some(raw),
+        }
+    }
+}
+
+/// One response written to a client connection. `result` is omitted when
+/// absent and `error` when empty, matching Go's `omitempty` encoding.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Response {
+    pub id: Value,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub result: Option<Value>,
+    #[serde(skip_serializing_if = "is_empty_error", default)]
+    pub error: String,
+}
+
+impl Response {
+    pub fn ok(id: Value) -> Self {
+        Self {
+            id,
+            result: Some(Value::String(RESULT_OK.to_string())),
+            error: String::new(),
+        }
+    }
+
+    pub fn result(id: Value, result: Value) -> Self {
+        Self {
+            id,
+            result: Some(result),
+            error: String::new(),
+        }
+    }
+
+    pub fn error(id: Value, error: impl Into<String>) -> Self {
+        Self {
+            id,
+            result: None,
+            error: error.into(),
+        }
+    }
+
+    /// Mirrors the Go dispatch loop: an unhandled method answers
+    /// "method not found", a handler error answers its message, a nil
+    /// result answers "ok", anything else is the result itself.
+    pub fn from_outcome(
+        id: Value,
+        handled: bool,
+        result: Option<Value>,
+        error: Option<String>,
+    ) -> Self {
+        if !handled {
+            return Self::error(id, ERR_METHOD_NOT_FOUND);
+        }
+        if let Some(error) = error {
+            return Self::error(id, error);
+        }
+        match result {
+            Some(result) => Self::result(id, result),
+            None => Self::ok(id),
+        }
+    }
+}
+
+/// One server-pushed notification (`State.Dump` right after subscribing,
+/// then `Event.*` broadcasts). `params` and `state` are independent: state
+/// broadcasts never carry compositor events outside `State.Dump` state,
+/// standalone events never carry a state dump.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Notification {
+    pub jsonrpc: String,
+    pub method: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub params: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub state: Option<Value>,
+}
+
+impl Notification {
+    pub fn new(method: impl Into<String>, params: Option<Value>, state: Option<Value>) -> Self {
+        Self {
+            jsonrpc: "2.0".to_string(),
+            method: method.into(),
+            params,
+            state,
+        }
+    }
+
+    pub fn standalone(method: impl Into<String>, params: Value) -> Self {
+        Self::new(method, Some(params), None)
+    }
+}
+
+struct GoFormatter;
+
+impl Formatter for GoFormatter {
+    fn write_string_fragment<W>(&mut self, writer: &mut W, fragment: &str) -> io::Result<()>
+    where
+        W: ?Sized + io::Write,
+    {
+        let bytes = fragment.as_bytes();
+        let mut start = 0;
+        let mut i = 0;
+        while i < bytes.len() {
+            let escape: Option<&[u8]> = match bytes[i] {
+                b'<' => Some(br"\u003c"),
+                b'>' => Some(br"\u003e"),
+                b'&' => Some(br"\u0026"),
+                0xe2 if bytes.get(i..i + 3) == Some("\u{2028}".as_bytes()) => Some(br"\u2028"),
+                0xe2 if bytes.get(i..i + 3) == Some("\u{2029}".as_bytes()) => Some(br"\u2029"),
+                _ => None,
+            };
+            if let Some(escape) = escape {
+                writer.write_all(&bytes[start..i])?;
+                writer.write_all(escape)?;
+                i += if bytes[i] == 0xe2 { 3 } else { 1 };
+                start = i;
+            } else {
+                i += 1;
+            }
+        }
+        writer.write_all(&bytes[start..])
+    }
+
+    fn write_char_escape<W>(&mut self, writer: &mut W, char_escape: CharEscape) -> io::Result<()>
+    where
+        W: ?Sized + io::Write,
+    {
+        match char_escape {
+            CharEscape::Backspace => writer.write_all(br"\b"),
+            CharEscape::FormFeed => writer.write_all(br"\f"),
+            CharEscape::Quote => writer.write_all(br#"\""#),
+            CharEscape::ReverseSolidus => writer.write_all(br"\\"),
+            CharEscape::Solidus => writer.write_all(b"/"),
+            CharEscape::LineFeed => writer.write_all(br"\n"),
+            CharEscape::CarriageReturn => writer.write_all(br"\r"),
+            CharEscape::Tab => writer.write_all(br"\t"),
+            CharEscape::AsciiControl(byte) => writer.write_all(format!("\\u{byte:04x}").as_bytes()),
+        }
+    }
+}
+
+/// Serializes a value the way Go's `encoding/json` does, including HTML
+/// escaping of `<`, `>` and `&`, so raw output bytes match the Go daemon.
+pub fn to_bytes<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut ser = serde_json::Serializer::with_formatter(&mut out, GoFormatter);
+    value.serialize(&mut ser)?;
+    Ok(out)
+}
+
+/// Serializes a value plus the trailing newline framing.
+pub fn to_line<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
+    let mut out = to_bytes(value)?;
+    out.push(b'\n');
+    Ok(out)
+}
+
+/// Reader that caps how many bytes one JSON value may span, mirroring the
+/// Go server's per-request limit. Call [`reset`](Self::reset) before each
+/// value.
+pub struct LimitedReader<R> {
+    inner: R,
+    remaining: usize,
+    exceeded: bool,
+}
+
+#[derive(Debug)]
+pub enum ReadValueError {
+    TooLarge,
+    Io(io::Error),
+    Json(serde_json::Error),
+}
+
+impl std::fmt::Display for ReadValueError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooLarge => write!(f, "{ERR_REQUEST_TOO_LARGE}"),
+            Self::Io(err) => write!(f, "{err}"),
+            Self::Json(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for ReadValueError {}
+
+impl From<io::Error> for ReadValueError {
+    fn from(err: io::Error) -> Self {
+        Self::Io(err)
+    }
+}
+
+impl<R: Read> LimitedReader<R> {
+    pub fn new(inner: R, limit: usize) -> Self {
+        Self {
+            inner,
+            remaining: limit,
+            exceeded: false,
+        }
+    }
+
+    pub fn reset(&mut self, limit: usize) {
+        self.remaining = limit;
+        self.exceeded = false;
+    }
+
+    pub fn exceeded(&self) -> bool {
+        self.exceeded
+    }
+
+    pub fn inner(&mut self) -> &mut R {
+        &mut self.inner
+    }
+}
+
+impl<R: Read> Read for LimitedReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.remaining == 0 {
+            self.exceeded = true;
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                ERR_REQUEST_TOO_LARGE,
+            ));
+        }
+        let cap = self.remaining.min(buf.len());
+        let n = self.inner.read(&mut buf[..cap])?;
+        self.remaining -= n;
+        Ok(n)
+    }
+}
+
+/// Reads exactly one JSON value from the stream, without requiring a
+/// newline terminator (the Go decoder returns as soon as a value is
+/// complete). Returns `Ok(None)` on clean end of stream.
+pub fn read_value<R: Read>(reader: &mut LimitedReader<R>) -> Result<Option<Value>, ReadValueError> {
+    let mut stream = serde_json::Deserializer::from_reader(&mut *reader).into_iter::<Value>();
+    match stream.next() {
+        Some(Ok(value)) => Ok(Some(value)),
+        Some(Err(err)) => {
+            if reader.exceeded() {
+                return Err(ReadValueError::TooLarge);
+            }
+            if err.is_eof() {
+                return Ok(None);
+            }
+            Err(ReadValueError::Json(err))
+        }
+        None => Ok(None),
+    }
+}
+
+/// Writes one framed value to a writer.
+pub fn write_value<W: io::Write, T: Serialize>(writer: &mut W, value: &T) -> io::Result<()> {
+    writer.write_all(&to_line(value)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn text(bytes: &[u8]) -> String {
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    #[test]
+    fn response_ok_omits_error_and_uses_ok_result() {
+        let line = to_line(&Response::ok(Value::from(1))).unwrap();
+        assert_eq!(text(&line), "{\"id\":1,\"result\":\"ok\"}\n");
+    }
+
+    #[test]
+    fn response_error_omits_result() {
+        let line = to_line(&Response::error(Value::from(1), ERR_METHOD_NOT_FOUND)).unwrap();
+        assert_eq!(text(&line), "{\"id\":1,\"error\":\"method not found\"}\n");
+    }
+
+    #[test]
+    fn outcome_helper_matches_go_dispatch_loop() {
+        assert_eq!(
+            text(&to_line(&Response::from_outcome(Value::from(1), false, None, None)).unwrap()),
+            "{\"id\":1,\"error\":\"method not found\"}\n"
+        );
+        assert_eq!(
+            text(
+                &to_line(&Response::from_outcome(
+                    Value::from(1),
+                    true,
+                    None,
+                    Some("nope".into())
+                ))
+                .unwrap()
+            ),
+            "{\"id\":1,\"error\":\"nope\"}\n"
+        );
+        assert_eq!(
+            text(&to_line(&Response::from_outcome(Value::from(1), true, None, None)).unwrap()),
+            "{\"id\":1,\"result\":\"ok\"}\n"
+        );
+    }
+
+    #[test]
+    fn request_decodes_without_params_and_with_string_id() {
+        let req: Request = serde_json::from_str(r#"{"id":"abc","method":"Window.List"}"#).unwrap();
+        assert_eq!(req.id, Value::String("abc".to_string()));
+        assert_eq!(req.method, "Window.List");
+        assert!(req.params.is_none());
+
+        let req: Request =
+            serde_json::from_str(r#"{"id":1,"method":"Window.Focus","params":{"id":"0x1"}}"#)
+                .unwrap();
+        assert_eq!(req.params.unwrap().get(), r#"{"id":"0x1"}"#);
+    }
+
+    #[test]
+    fn request_round_trips_field_order() {
+        let req = Request::new(Value::from(1), "Window.List", serde_json::json!({}));
+        assert_eq!(
+            text(&to_bytes(&req).unwrap()),
+            r#"{"id":1,"method":"Window.List","params":{}}"#
+        );
+    }
+
+    #[test]
+    fn notification_omits_absent_params_and_state() {
+        let bare = Notification::new("State.Dump", None, Some(serde_json::json!({"windows": []})));
+        assert_eq!(
+            text(&to_line(&bare).unwrap()),
+            "{\"jsonrpc\":\"2.0\",\"method\":\"State.Dump\",\"state\":{\"windows\":[]}}\n"
+        );
+        let standalone =
+            Notification::standalone("Event.BrightnessChanged", serde_json::json!({"value": 0.5}));
+        assert_eq!(
+            text(&to_line(&standalone).unwrap()),
+            "{\"jsonrpc\":\"2.0\",\"method\":\"Event.BrightnessChanged\",\"params\":{\"value\":0.5}}\n"
+        );
+    }
+
+    #[test]
+    fn go_escaping_matches_encoding_json() {
+        let line = to_line(&serde_json::json!({"s": "<a>&\u{2028}\u{0008}/"})).unwrap();
+        assert_eq!(
+            text(&line),
+            "{\"s\":\"\\u003ca\\u003e\\u0026\\u2028\\b/\"}\n"
+        );
+    }
+
+    #[test]
+    fn stream_reads_values_without_newline_terminator() {
+        let data = Cursor::new(b"{\"id\":1,\"method\":\"Window.List\"}{\"id\":2}".to_vec());
+        let mut reader = LimitedReader::new(data, MAX_REQUEST_BYTES);
+        let first = read_value(&mut reader).unwrap().unwrap();
+        assert_eq!(first["method"], "Window.List");
+        reader.reset(MAX_REQUEST_BYTES);
+        let second = read_value(&mut reader).unwrap().unwrap();
+        assert_eq!(second["id"], 2);
+    }
+
+    #[test]
+    fn stream_enforces_size_limit() {
+        let data = Cursor::new(
+            br#"{"id":1,"method":"Window.List","params":{"pad":"aaaaaaaaaa"}}"#.to_vec(),
+        );
+        let mut reader = LimitedReader::new(data, 16);
+        match read_value(&mut reader) {
+            Err(ReadValueError::TooLarge) => {}
+            other => panic!("expected TooLarge, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn stream_returns_none_at_clean_eof() {
+        let mut reader = LimitedReader::new(Cursor::new(Vec::new()), MAX_REQUEST_BYTES);
+        assert!(read_value(&mut reader).unwrap().is_none());
+    }
+}
