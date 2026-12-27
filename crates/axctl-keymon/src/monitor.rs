@@ -36,6 +36,7 @@ pub struct Status {
 struct MonitorState {
     binds: HashMap<String, String>,
     open: bool,
+    opening: bool,
     warned: bool,
     devices: HashSet<String>,
     errors: HashMap<String, String>,
@@ -67,6 +68,7 @@ impl Monitor {
                 state: Mutex::new(MonitorState {
                     binds: HashMap::new(),
                     open: false,
+                    opening: false,
                     warned: false,
                     devices: HashSet::new(),
                     errors: HashMap::new(),
@@ -122,21 +124,35 @@ impl MonitorInner {
                 .filter(|(_, cmd)| !cmd.is_empty())
                 .map(|(group, cmd)| (group.clone(), cmd.clone()))
                 .collect();
-            !state.open && !state.binds.is_empty()
+            if state.open || state.opening || state.binds.is_empty() {
+                false
+            } else {
+                state.opening = true;
+                true
+            }
         };
         if !need_open {
             return;
         }
         let (opened, devices, errs) = self.open_devices();
-        let mut state = self.state.lock().unwrap();
-        state.errors = errs;
-        for path in devices {
-            state.devices.insert(path);
-        }
-        if opened {
-            state.open = true;
-        } else if !state.warned {
-            state.warned = true;
+        let warn = {
+            let mut state = self.state.lock().unwrap();
+            state.opening = false;
+            state.errors = errs;
+            for path in devices {
+                state.devices.insert(path);
+            }
+            if opened {
+                state.open = true;
+                false
+            } else if !state.warned {
+                state.warned = true;
+                true
+            } else {
+                false
+            }
+        };
+        if warn {
             println!(
                 "keymon: cannot read any /dev/input device — modifier-alone binds are disabled (add the daemon user to the 'input' group)"
             );
