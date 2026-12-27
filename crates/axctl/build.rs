@@ -18,57 +18,13 @@ const ROOT_FILES: &[&str] = &[
     "Makefile",
     "flake.nix",
     "flake.lock",
-    "go.mod",
-    "go.sum",
     "install.sh",
     "Cargo.toml",
     "Cargo.lock",
 ];
 
-/// Root `*.go` files (non-recursive), matching the Go embed pattern.
-const ROOT_GLOB_EXT: &str = "go";
-
 /// Directories embedded recursively (files only, sorted by path).
-const EMBED_DIRS: &[&str] = &[
-    "docs",
-    "crates",
-    "pkg/applications",
-    "pkg/audio",
-    "pkg/bluetooth",
-    "pkg/brightness",
-    "pkg/clipboard",
-    "pkg/config",
-    "pkg/darkmode",
-    "pkg/icons",
-    "pkg/idle",
-    "pkg/keymon",
-    "pkg/mpris",
-    "pkg/network",
-    "pkg/notifications",
-    "pkg/screenshot",
-    "pkg/server",
-    "pkg/tray",
-    "pkg/transport",
-    "pkg/ipc/hyprland",
-    "pkg/ipc/mango",
-    "pkg/ipc/mock",
-    "pkg/ipc/niri",
-    "pkg/ipc/wayland/client",
-    "pkg/ipc/wayland/clipboard",
-    "pkg/ipc/wayland/ext_idle_notify_v1",
-    "pkg/ipc/wayland/extforeigntoplevel",
-    "pkg/ipc/wayland/extimagecapturesource",
-    "pkg/ipc/wayland/extimagecopycapture",
-    "pkg/ipc/wayland/foreign_toplevel_v1",
-    "pkg/ipc/wayland/hyprlandexport",
-    "pkg/ipc/wayland/idle_inhibit_v1",
-    "pkg/ipc/wayland/layershell",
-    "pkg/ipc/wayland/protocols",
-    "pkg/ipc/wayland/screencopy",
-];
-
-/// Top-level `pkg/ipc/*.go` files (non-recursive).
-const IPC_TOP_GLOB_DIR: &str = "pkg/ipc";
+const EMBED_DIRS: &[&str] = &["docs", "crates"];
 
 fn collect_files(root: &Path, rel: &Path, out: &mut BTreeSet<PathBuf>) {
     let full = root.join(rel);
@@ -93,23 +49,6 @@ fn collect_files(root: &Path, rel: &Path, out: &mut BTreeSet<PathBuf>) {
     }
 }
 
-fn collect_glob(root: &Path, dir: &str, ext: &str, out: &mut BTreeSet<PathBuf>) {
-    let full = root.join(dir);
-    let base = if dir == "." {
-        PathBuf::new()
-    } else {
-        PathBuf::from(dir)
-    };
-    if let Ok(entries) = fs::read_dir(&full) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() && path.extension().is_some_and(|e| e == ext) {
-                out.insert(base.join(entry.file_name()));
-            }
-        }
-    }
-}
-
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let root = manifest_dir.join("../..");
@@ -118,7 +57,7 @@ fn main() {
     let _ = fs::remove_dir_all(&dest_root);
     fs::create_dir_all(&dest_root).unwrap();
 
-    for watched in ["docs", "crates", "pkg"] {
+    for watched in ["docs", "crates"] {
         println!("cargo:rerun-if-changed={}", root.join(watched).display());
     }
     for file in ROOT_FILES {
@@ -130,8 +69,6 @@ fn main() {
     for file in ROOT_FILES {
         files.insert(PathBuf::from(file));
     }
-    collect_glob(&root, ".", ROOT_GLOB_EXT, &mut files);
-    collect_glob(&root, IPC_TOP_GLOB_DIR, ROOT_GLOB_EXT, &mut files);
     for dir in EMBED_DIRS {
         collect_files(&root, Path::new(dir), &mut files);
     }

@@ -18,49 +18,48 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - goos: linux
-            goarch: 386
-          - goos: linux
-            goarch: amd64
-          - goos: linux
-            goarch: arm
-            goarm: 7
-          - goos: linux
-            goarch: arm64
+          - target: i686-unknown-linux-gnu
+            asset: axctl_linux_386
+          - target: x86_64-unknown-linux-gnu
+            asset: axctl_linux_amd64
+          - target: armv7-unknown-linux-gnueabihf
+            asset: axctl_linux_armv7
+          - target: aarch64-unknown-linux-gnu
+            asset: axctl_linux_arm64
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
         with:
-          go-version-file: go.mod
-          cache: true
+          targets: ${{ matrix.target }}
 
-      - name: Prepare build metadata
-        id: meta
+      - name: Install cross toolchain
+        if: matrix.target != 'x86_64-unknown-linux-gnu'
         run: |
-          suffix="${{ matrix.goos }}_${{ matrix.goarch }}"
-          if [ "${{ matrix.goarch }}" = "arm" ]; then
-            suffix="${suffix}v${{ matrix.goarm }}"
-          fi
-          echo "asset_name=axctl_${suffix}" >> "$GITHUB_OUTPUT"
+          case "${{ matrix.target }}" in
+            i686-unknown-linux-gnu)
+              sudo apt-get update && sudo apt-get install -y gcc-multilib ;;
+            aarch64-unknown-linux-gnu)
+              sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu ;;
+            armv7-unknown-linux-gnueabihf)
+              sudo apt-get update && sudo apt-get install -y gcc-arm-linux-gnueabihf ;;
+          esac
 
       - name: Build
         env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          GOARM: ${{ matrix.goarm }}
-          CGO_ENABLED: "0"
+          AXCTL_VERSION: ${{ github.ref_name }}
         run: |
           mkdir -p dist
-          go build -o "dist/${{ steps.meta.outputs.asset_name }}" .
+          cargo build --release --locked --target ${{ matrix.target }} -p axctl
+          cp "target/${{ matrix.target }}/release/axctl" "dist/${{ matrix.asset }}"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.meta.outputs.asset_name }}
-          path: "dist/${{ steps.meta.outputs.asset_name }}"
+          name: ${{ matrix.asset }}
+          path: "dist/${{ matrix.asset }}"
           if-no-files-found: error
 
   release:
