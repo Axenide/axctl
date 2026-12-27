@@ -42,7 +42,7 @@ Build/test during migration:
 | Transport (socket path precedence, SO_PEERCRED) | Done |
 | Server dispatch/gating/subscription hub | Done |
 | CLI: version/usage/`-c`, generic categories + `rpc_params`, `docs`/`skill`/`source`, `media`, `clipboard`, `screenshot`, `bluetooth`, `subscribe` | Done (usage/help texts diffed byte-identical against Go) |
-| Daemon: detection (Hyprland), single-instance, signals, TOML load/apply/watch, generated files | Done for Hyprland (generated `.conf`/`.lua` byte-identical on the real config) |
+| Daemon: detection (Mango session tries Mango only; else Hyprland → niri → Mango), single-instance, signals, TOML load/apply/watch, generated files | Done for Hyprland (generated `.conf`/`.lua` byte-identical on the real config) |
 | `axctl-ipc` domain (types, cache, capability traits, config types) | Done |
 | `axctl-config` (types/paths/loader/state Plan-Commit/handler/apply/watcher) | Done |
 | Compositor handlers Window/Workspace/Monitor/Layout/System/Config | Done (Config handler registered in daemon) |
@@ -53,7 +53,7 @@ Build/test during migration:
 | Mango adapter (mmsg socket + watches + generator; Go dwlipc bindings are unused and not ported) | Done (fake-server verified byte-identical vs Go incl. subscribe events) |
 | Wayland client contexts: idle (ext-idle-notify, idle-inhibit, layer-shell overlay mapping; live-verified byte-identical vs Go on Hyprland), clipboard manager (generated ext/wlr data-control bindings replace the hand-rolled wire codec; encrypted history + Secret Service keyring; live-verified byte-identical vs Go incl. external capture via wl-copy/wl-paste), screenshot (wlr-screencopy + ext-image-copy-capture + Hyprland export via vendored XML generation; pixel-identical frames vs Go on Hyprland, PNG encoder differs) | Done |
 | Services: (all done — see Services row above) | Done |
-| `Service.Status` availability flags | Pending service wiring (currently all false) |
+| `Service.Status` availability flags | Done (byte-identical vs Go on this machine with all services live) |
 | Nix packaging (`flake.nix` Rust `buildRustPackage` with `cargoLock`, `AXCTL_VERSION` embedded; verified `nix build` + isolated binary) | Done |
 
 ## Known intentional deviations / preserved quirks
@@ -72,3 +72,8 @@ Build/test during migration:
 - CLI validation errors that embed Go/serde error texts (e.g. JSON parse
   errors from `Config.Batch`) carry the Rust parser's message after the
   same prefix.
+- Screenshot PNG bytes differ from Go's encoder (different filtering/
+  compression); decoded pixels are identical.
+- The daemon releases the process-wide stdio locks before starting
+  (the Go CLI's locked stdout/stderr handles would otherwise block
+  handler-thread logging in Rust).
