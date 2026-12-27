@@ -1,0 +1,773 @@
+//! Service runtime thread: owns the system-bus connection, the
+//! netlink observer, the wpa backend and all watch tasks. Synchronous
+//! facade calls arrive as commands and reply over std channels.
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use futures_lite::StreamExt;
+use tokio::sync::mpsc as tokio_mpsc;
+use zbus::message::Type;
+use zbus::wire::OwnedVariant;
+use zbus::{Connection, MatchRule, MessageStream};
+
+use crate::backend_iwd;
+use crate::backend_networkd;
+use crate::backend_nm;
+use crate::backend_wpa::WpaBackend;
+use crate::observer::{self, Observer};
+use crate::service::ServiceInner;
+use crate::types::{
+    AccessPoint, ConnectRequest, ConnectionProfile, Device, ERR_UNAVAILABLE, Event, HotspotRequest,
+    Radio, Route,
+};
+
+pub(crate) enum Reply<T> {
+    Std(std::sync::mpsc::Sender<Result<T, String>>),
+}
+
+impl<T> Reply<T> {
+    pub(crate) fn send(self, value: Result<T, String>) {
+        match self {
+            Reply::Std(sender) => {
+                let _ = sender.send(value);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum ProbeKind {
+    Nm,
+    Iwd,
+    Wpa,
+    Networkd,
+}
+
+pub(crate) enum Command {
+    Probe {
+        kind: ProbeKind,
+        reply: Reply<()>,
+    },
+    ObserverSnapshot {
+        reply: Reply<(Vec<Device>, Vec<Route>)>,
+    },
+    ObserverCachedAPs {
+        device: String,
+        reply: Reply<Vec<AccessPoint>>,
+    },
+    ObserverScan {
+        device: String,
+        reply: Reply<()>,
+    },
+    NmListDevices {
+        reply: Reply<Vec<Device>>,
+    },
+    NmAccessPoints {
+        device: Device,
+        scan: bool,
+        reply: Reply<Vec<AccessPoint>>,
+    },
+    NmConnect {
+        device: Device,
+        req: ConnectRequest,
+        reply: Reply<()>,
+    },
+    NmDisconnect {
+        device: Device,
+        reply: Reply<()>,
+    },
+    NmForget {
+        ssid: String,
+        reply: Reply<()>,
+    },
+    NmProfiles {
+        reply: Reply<Vec<ConnectionProfile>>,
+    },
+    NmActivate {
+        profile: ConnectionProfile,
+        reply: Reply<()>,
+    },
+    NmDeactivate {
+        profile: ConnectionProfile,
+        reply: Reply<()>,
+    },
+    NmRadios {
+        reply: Reply<Vec<Radio>>,
+    },
+    NmSetRadio {
+        radio: Radio,
+        powered: bool,
+        reply: Reply<()>,
+    },
+    NmConnectivity {
+        reply: Reply<String>,
+    },
+    NmHotspot {
+        device: Device,
+        req: HotspotRequest,
+        reply: Reply<()>,
+    },
+    IwdListDevices {
+        reply: Reply<Vec<Device>>,
+    },
+    IwdAccessPoints {
+        device: Device,
+        scan: bool,
+        reply: Reply<Vec<AccessPoint>>,
+    },
+    IwdConnect {
+        device: Device,
+        req: ConnectRequest,
+        reply: Reply<()>,
+    },
+    IwdDisconnect {
+        device: Device,
+        reply: Reply<()>,
+    },
+    IwdForget {
+        ssid: String,
+        reply: Reply<()>,
+    },
+    IwdProfiles {
+        reply: Reply<Vec<ConnectionProfile>>,
+    },
+    IwdActivate {
+        profile: ConnectionProfile,
+        reply: Reply<()>,
+    },
+    IwdDeactivate {
+        profile: ConnectionProfile,
+        reply: Reply<()>,
+    },
+    IwdRadios {
+        reply: Reply<Vec<Radio>>,
+    },
+    IwdSetRadio {
+        radio: Radio,
+        powered: bool,
+        reply: Reply<()>,
+    },
+    IwdHotspot {
+        device: Device,
+        req: HotspotRequest,
+        reply: Reply<()>,
+    },
+    WpaListDevices {
+        reply: Reply<Vec<Device>>,
+    },
+    WpaAccessPoints {
+        device: Device,
+        scan: bool,
+        reply: Reply<Vec<AccessPoint>>,
+    },
+    WpaConnect {
+        device: Device,
+        req: ConnectRequest,
+        reply: Reply<()>,
+    },
+    WpaDisconnect {
+        device: Device,
+        reply: Reply<()>,
+    },
+    WpaForget {
+        device: Device,
+        ssid: String,
+        reply: Reply<()>,
+    },
+    WpaProfiles {
+        reply: Reply<Vec<ConnectionProfile>>,
+    },
+    WpaActivate {
+        profile: ConnectionProfile,
+        reply: Reply<()>,
+    },
+    WpaDeactivate {
+        profile: ConnectionProfile,
+        reply: Reply<()>,
+    },
+    NetworkdListDevices {
+        reply: Reply<Vec<Device>>,
+    },
+    StartWatchers {
+        reply: Reply<()>,
+    },
+    Shutdown {
+        reply: Reply<()>,
+    },
+}
+
+pub(crate) fn call<R>(
+    inner: &ServiceInner,
+    build: impl FnOnce(Reply<R>) -> Command,
+) -> Result<R, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let command = build(Reply::Std(tx));
+    let sender = inner
+        .backend_tx
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| format!("{ERR_UNAVAILABLE}: network backend closed"))?;
+    sender
+        .send(command)
+        .map_err(|_| format!("{ERR_UNAVAILABLE}: network backend closed"))?;
+    match rx.recv_timeout(Duration::from_secs(180)) {
+        Ok(result) => result,
+        Err(_) => Err("context deadline exceeded".to_string()),
+    }
+}
+
+pub(crate) fn run_runtime(
+    inner: Arc<ServiceInner>,
+    mut rx: tokio_mpsc::UnboundedReceiver<Command>,
+) {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(r) => r,
+        Err(_) => return,
+    };
+    runtime.block_on(async move {
+        let mut state = RuntimeState {
+            inner: inner.clone(),
+            conn: None,
+            observer: Arc::new(Observer::new()),
+            wpa: Arc::new(WpaBackend::default()),
+            watch_started: false,
+        };
+        while let Some(command) = rx.recv().await {
+            match command {
+                Command::Probe { kind, reply } => {
+                    let result = async {
+                        match kind {
+                            ProbeKind::Nm => {
+                                let c = state.nm_conn().await?;
+                                backend_nm::probe(&c).await
+                            }
+                            ProbeKind::Iwd => {
+                                let c = state.nm_conn().await?;
+                                backend_iwd::probe(&c).await
+                            }
+                            ProbeKind::Wpa => state.wpa.probe(),
+                            ProbeKind::Networkd => {
+                                let c = state.nm_conn().await?;
+                                backend_networkd::probe(&c).await
+                            }
+                        }
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::ObserverSnapshot { reply } => {
+                    reply.send(state.observer.snapshot());
+                }
+                Command::ObserverCachedAPs { device, reply } => {
+                    reply.send(state.observer.cached_access_points(&device));
+                }
+                Command::ObserverScan { device, reply } => {
+                    reply.send(state.observer.scan_access_points(&device));
+                }
+                Command::NmListDevices { reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_nm::list_devices(&conn).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::NmAccessPoints {
+                    device,
+                    scan,
+                    reply,
+                } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_nm::access_points(&conn, &device, scan).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::NmConnect { device, req, reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_nm::connect_wifi(&conn, &device, &req).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::NmDisconnect { device, reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_nm::disconnect_device(&conn, &device).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::NmForget { ssid, reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_nm::forget_wifi(&conn, &ssid).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::NmProfiles { reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_nm::profiles(&conn).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::NmActivate { profile, reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_nm::activate_profile(&conn, &profile).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::NmDeactivate { profile, reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_nm::deactivate_profile(&conn, &profile).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::NmRadios { reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_nm::radios(&conn).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::NmSetRadio {
+                    radio,
+                    powered,
+                    reply,
+                } => {
+                    if radio.kind != "wifi" {
+                        reply.send(Err(format!(
+                            "{}: NetworkManager radio control only supports wifi, not {}",
+                            crate::types::ERR_UNSUPPORTED,
+                            radio.kind
+                        )));
+                        continue;
+                    }
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_nm::set_radio_power(&conn, &radio, powered).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::NmConnectivity { reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_nm::connectivity(&conn).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::NmHotspot { device, req, reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_nm::start_hotspot(&conn, &device, &req).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::IwdListDevices { reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_iwd::list_devices(&conn).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::IwdAccessPoints {
+                    device,
+                    scan,
+                    reply,
+                } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_iwd::access_points(&conn, &device, scan).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::IwdConnect { device, req, reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_iwd::connect_wifi(&conn, &device, &req).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::IwdDisconnect { device, reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_iwd::disconnect_device(&conn, &device).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::IwdForget { ssid, reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_iwd::forget_wifi(&conn, &ssid).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::IwdProfiles { reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_iwd::profiles(&conn).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::IwdActivate { profile, reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_iwd::activate_profile(&conn, &profile).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::IwdDeactivate { profile, reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_iwd::deactivate_profile(&conn, &profile).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::IwdRadios { reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_iwd::radios(&conn).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::IwdSetRadio {
+                    radio,
+                    powered,
+                    reply,
+                } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_iwd::set_radio_power(&conn, &radio, powered).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::IwdHotspot { device, req, reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_iwd::start_hotspot(&conn, &device, &req).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::WpaListDevices { reply } => {
+                    reply.send(state.wpa.list_devices());
+                }
+                Command::WpaAccessPoints {
+                    device,
+                    scan,
+                    reply,
+                } => {
+                    reply.send(state.wpa.access_points(&device, scan));
+                }
+                Command::WpaConnect { device, req, reply } => {
+                    reply.send(state.wpa.connect_wifi(&device, &req));
+                }
+                Command::WpaDisconnect { device, reply } => {
+                    reply.send(state.wpa.disconnect_device(&device));
+                }
+                Command::WpaForget {
+                    device,
+                    ssid,
+                    reply,
+                } => {
+                    reply.send(state.wpa.forget_wifi(&device, &ssid));
+                }
+                Command::WpaProfiles { reply } => {
+                    reply.send(state.wpa.profiles());
+                }
+                Command::WpaActivate { profile, reply } => {
+                    reply.send(state.wpa.activate_profile(&profile));
+                }
+                Command::WpaDeactivate { profile, reply } => {
+                    reply.send(state.wpa.deactivate_profile(&profile));
+                }
+                Command::NetworkdListDevices { reply } => {
+                    let result = async {
+                        let conn = state.nm_conn().await?;
+                        backend_networkd::list_devices(&conn).await
+                    }
+                    .await;
+                    reply.send(result);
+                }
+                Command::StartWatchers { reply } => {
+                    if !state.watch_started {
+                        state.watch_started = true;
+                        state.start_watchers().await;
+                    }
+                    reply.send(Ok(()));
+                }
+                Command::Shutdown { reply } => {
+                    reply.send(Ok(()));
+                    break;
+                }
+            }
+        }
+    });
+}
+
+struct RuntimeState {
+    inner: Arc<ServiceInner>,
+    conn: Option<Connection>,
+    observer: Arc<Observer>,
+    wpa: Arc<WpaBackend>,
+    watch_started: bool,
+}
+
+impl RuntimeState {
+    async fn nm_conn(&mut self) -> Result<Connection, String> {
+        if let Some(conn) = &self.conn {
+            return Ok(conn.clone());
+        }
+        let conn = zbus::connection::Builder::system()
+            .build()
+            .await
+            .map_err(|e| format!("{ERR_UNAVAILABLE}: system bus: {e}"))?;
+        self.conn = Some(conn.clone());
+        Ok(conn)
+    }
+
+    async fn start_watchers(&mut self) {
+        let inner = self.inner.clone();
+        // Observer rtnetlink watch on a dedicated std thread.
+        {
+            let emit_inner = inner.clone();
+            std::thread::spawn(move || observer_watch_thread(emit_inner));
+        }
+        // wpa watch threads.
+        {
+            let wpa = self.wpa.clone();
+            let emit_inner = inner.clone();
+            std::thread::spawn(move || {
+                let mut backoff = Duration::from_secs(1);
+                loop {
+                    if emit_inner.shutdown.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let watch_inner = emit_inner.clone();
+                    let _ = wpa.watch(
+                        Arc::new(move |ev: Event| watch_inner.emit(ev)),
+                        emit_inner.shutdown.clone(),
+                    );
+                    if emit_inner.shutdown.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    std::thread::sleep(backoff);
+                    backoff = (backoff * 2).min(Duration::from_secs(30));
+                }
+            });
+        }
+        // D-Bus watchers on the runtime.
+        if let Ok(conn) = self.nm_conn().await {
+            let inner_nm = inner.clone();
+            let conn_nm = conn.clone();
+            tokio::spawn(async move {
+                watch_supervisor(inner_nm, conn_nm, WatchKind::Nm).await;
+            });
+            let inner_iwd = inner.clone();
+            let conn_iwd = conn.clone();
+            tokio::spawn(async move {
+                watch_supervisor(inner_iwd, conn_iwd, WatchKind::Iwd).await;
+            });
+            let inner_nd = inner.clone();
+            tokio::spawn(async move {
+                watch_supervisor(inner_nd, conn, WatchKind::Networkd).await;
+            });
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum WatchKind {
+    Nm,
+    Iwd,
+    Networkd,
+}
+
+async fn watch_supervisor(inner: Arc<ServiceInner>, conn: Connection, kind: WatchKind) {
+    let mut backoff = Duration::from_secs(1);
+    loop {
+        if inner.shutdown.load(Ordering::SeqCst) {
+            return;
+        }
+        let _ = watch_once(&inner, &conn, kind).await;
+        if inner.shutdown.load(Ordering::SeqCst) {
+            return;
+        }
+        tokio::time::sleep(backoff).await;
+        backoff = (backoff * 2).min(Duration::from_secs(30));
+    }
+}
+
+async fn watch_once(
+    inner: &Arc<ServiceInner>,
+    conn: &Connection,
+    kind: WatchKind,
+) -> Result<(), String> {
+    let (dest, iface_filter): (&str, Option<&str>) = match kind {
+        WatchKind::Nm => ("org.freedesktop.NetworkManager", None),
+        WatchKind::Iwd => ("net.connman.iwd", None),
+        WatchKind::Networkd => (
+            "org.freedesktop.network1",
+            Some("org.freedesktop.DBus.Properties"),
+        ),
+    };
+    // Owner check like Go's per-backend Watch.
+    if !backend_has_owner(conn, dest).await {
+        return Err(format!("{ERR_UNAVAILABLE}: {dest} has no owner"));
+    }
+    let mut builder = MatchRule::builder().msg_type(Type::Signal).sender(dest);
+    if let Some(iface) = iface_filter {
+        builder = builder.interface(iface);
+    }
+    let rule = builder.build().map_err(|e| e.to_string())?;
+    let mut stream = MessageStream::for_match_rule(rule, conn, None)
+        .await
+        .map_err(|e| e.to_string())?;
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(200)) => {
+                if inner.shutdown.load(Ordering::SeqCst) { return Ok(()); }
+            }
+            message = stream.next() => {
+                match message {
+                    Some(Ok(msg)) => {
+                        let member = msg.header().member().map(|m| m.as_str().to_string()).unwrap_or_default();
+                        let iface = msg.header().interface().map(|i| i.as_str().to_string()).unwrap_or_default();
+                        let typ = if kind == WatchKind::Nm && iface == "org.freedesktop.NetworkManager.Connection.Active" && member == "StateChanged" {
+                            "connection-changed"
+                        } else {
+                            "device-changed"
+                        };
+                        let backend_name = match kind {
+                            WatchKind::Nm => "networkmanager",
+                            WatchKind::Iwd => "iwd",
+                            WatchKind::Networkd => "systemd-networkd",
+                        };
+                        inner.emit(Event {
+                            event_type: typ.to_string(),
+                            backend: backend_name.to_string(),
+                            ..Default::default()
+                        });
+                    }
+                    _ => return Err("signal stream ended".to_string()),
+                }
+            }
+        }
+    }
+}
+
+async fn backend_has_owner(conn: &Connection, dest: &str) -> bool {
+    use zbus::proxy::MethodFlags;
+    let proxy = match zbus::Proxy::new(
+        conn,
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+    )
+    .await
+    {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+    let result: Result<Option<String>, zbus::Error> = proxy
+        .call_with_flags("GetNameOwner", MethodFlags::NO_AUTO_START, &(dest,))
+        .await;
+    matches!(result, Ok(Some(owner)) if !owner.is_empty())
+}
+
+fn observer_watch_thread(inner: Arc<ServiceInner>) {
+    let mut backoff = Duration::from_secs(1);
+    loop {
+        if inner.shutdown.load(Ordering::SeqCst) {
+            return;
+        }
+        let _ = observer_watch_once(&inner);
+        if inner.shutdown.load(Ordering::SeqCst) {
+            return;
+        }
+        std::thread::sleep(backoff);
+        backoff = (backoff * 2).min(Duration::from_secs(30));
+    }
+}
+
+fn observer_watch_once(inner: &Arc<ServiceInner>) -> Result<(), String> {
+    use std::os::fd::AsRawFd;
+    let fd = observer::watch_socket()?;
+    let raw = fd.as_raw_fd();
+    loop {
+        if inner.shutdown.load(Ordering::SeqCst) {
+            return Ok(()); // fd dropped on return
+        }
+        let mut pfd = libc::pollfd {
+            fd: raw,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let rc = unsafe { libc::poll(&mut pfd, 1, 200) };
+        if rc <= 0 {
+            continue;
+        }
+        let mut buf = vec![0u8; 65536];
+        let n = unsafe { libc::recv(raw, buf.as_mut_ptr() as *mut libc::c_void, buf.len(), 0) };
+        if n < 0 {
+            return Err(crate::rfkill::go_errno(&std::io::Error::last_os_error()));
+        }
+        buf.truncate(n as usize);
+        for (kind, name) in observer::parse_watch_messages(&buf) {
+            let _ = kind;
+            inner.emit(Event {
+                event_type: "device-changed".to_string(),
+                device: name,
+                backend: "netlink".to_string(),
+            });
+        }
+    }
+}
+
+pub(crate) fn map_dbus_error(err: &zbus::Error) -> String {
+    match err {
+        zbus::Error::MethodError(name, detail, _) => {
+            let name = name.as_str();
+            let detail = detail.clone().unwrap_or_default();
+            if detail.is_empty() {
+                format!("bluez: {name}")
+            } else {
+                format!("bluez: {name}: {detail}")
+            }
+        }
+        zbus::Error::FDO(f) => format!("bluez: {f}"),
+        _ => format!("bluez: {err}"),
+    }
+}
+
+#[allow(dead_code)]
+fn _unused(_: OwnedVariant) {}

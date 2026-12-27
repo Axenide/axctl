@@ -85,6 +85,7 @@ dependencies = [
  "axctl-ipc",
  "axctl-keymon",
  "axctl-mpris",
+ "axctl-network",
  "axctl-niri",
  "axctl-notifications",
  "axctl-protocol",
@@ -236,6 +237,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "axctl-network"
+version = "0.1.0"
+dependencies = [
+ "futures-lite",
+ "libc",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "axctl-niri"
 version = "0.1.0"
 dependencies = [
@@ -299,6 +312,7 @@ dependencies = [
  "axctl-ipc-mock",
  "axctl-keymon",
  "axctl-mpris",
+ "axctl-network",
  "axctl-notifications",
  "axctl-protocol",
  "axctl-screenshot",
