@@ -17,6 +17,7 @@ pub mod hub;
 pub mod idle;
 pub mod keymon_probe;
 pub mod media;
+pub mod network;
 pub mod notifications;
 pub mod screenshot;
 pub mod server;
@@ -41,6 +42,7 @@ pub use events::event_wire_params;
 pub use hub::{EventHub, StateDump};
 pub use idle::IdleHandler;
 pub use media::{MediaClient, MediaHandler};
+pub use network::NetworkHandler;
 pub use notifications::NotificationHandler;
 pub use screenshot::ScreenshotHandler;
 pub use server::{

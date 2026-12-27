@@ -16,6 +16,7 @@ axctl-config.workspace = true
 axctl-darkmode.workspace = true
 axctl-idle.workspace = true
 axctl-ipc.workspace = true
+axctl-network.workspace = true
 axctl-notifications.workspace = true
 axctl-screenshot.workspace = true
 axctl-tray.workspace = true
