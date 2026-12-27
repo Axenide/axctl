@@ -9,6 +9,7 @@ license = "AGPL-3.0-or-later"
 [workspace.dependencies]
 axctl-applications = { path = "crates/axctl-applications" }
 axctl-brightness = { path = "crates/axctl-brightness" }
+axctl-clipboard = { path = "crates/axctl-clipboard" }
 axctl-config = { path = "crates/axctl-config" }
 axctl-darkmode = { path = "crates/axctl-darkmode" }
 axctl-hyprland = { path = "crates/axctl-hyprland" }
