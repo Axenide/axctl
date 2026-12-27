@@ -1,5 +1,6 @@
 .sisyphus
 .slim/deepwork/
 /axctl
+/bin/
 /result
 /target
