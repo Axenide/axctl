@@ -162,6 +162,7 @@ struct MainStatusProbe {
     notifications: Option<Arc<axctl_notifications::Service>>,
     tray: Option<Arc<axctl_tray::Service>>,
     bluetooth: Arc<axctl_bluetooth::Service>,
+    audio: Arc<axctl_audio::Service>,
 }
 
 impl axctl_server::ServiceStatusProbe for MainStatusProbe {
@@ -180,6 +181,7 @@ impl axctl_server::ServiceStatusProbe for MainStatusProbe {
                 .is_some_and(|service| service.status() == "available"),
             screenshot: true,
             bluetooth: !self.bluetooth.disabled(),
+            audio: !self.audio.disabled(),
             ..Default::default()
         }
     }
@@ -334,6 +336,11 @@ fn run_daemon(custom_config: &str) -> i32 {
             media_connect_error.clone(),
         )),
     );
+    let audio_service = axctl_audio::Service::new(axctl_audio::Options::default());
+    handlers.insert(
+        axctl_server::Category::Audio,
+        Arc::new(axctl_server::AudioHandler::new(audio_service.clone())),
+    );
     let bluetooth_service = axctl_bluetooth::Service::new(axctl_bluetooth::Options::default());
     handlers.insert(
         axctl_server::Category::Bluetooth,
@@ -412,6 +419,7 @@ fn run_daemon(custom_config: &str) -> i32 {
                 notifications: notifications_service.clone(),
                 tray: tray_service.clone(),
                 bluetooth: bluetooth_service.clone(),
+                audio: audio_service.clone(),
             })),
             ..Default::default()
         },
@@ -443,6 +451,19 @@ fn run_daemon(custom_config: &str) -> i32 {
             hub.broadcast_standalone_raw(method, &axctl_protocol::raw_value(&ev));
         }));
     }
+    {
+        let hub = server.hub();
+        audio_service.set_on_event(Arc::new(move |ev| {
+            let method = match ev.facility.as_str() {
+                "sink" | "source" | "server" => "Event.AudioDeviceChanged",
+                "sink-input" | "source-output" => "Event.AudioStreamChanged",
+                "card" => "Event.AudioCardChanged",
+                _ => "Event.AudioChanged",
+            };
+            hub.broadcast_standalone_raw(method, &axctl_protocol::raw_value(&ev));
+        }));
+    }
+    audio_service.start();
     bluetooth_service.start();
     server.start_event_watching();
     {
@@ -554,6 +575,13 @@ fn run_daemon(custom_config: &str) -> i32 {
             }
             Ok(cfg) => {
                 println!("[axctl-config] Loaded config from {config_path}");
+                if let Some(audio_cfg) = &cfg.audio {
+                    if audio_cfg.enabled == Some(false) {
+                        audio_service.disable();
+                    } else if !audio_cfg.backend.is_empty() {
+                        audio_service.set_preferences(&audio_cfg.backend);
+                    }
+                }
                 if let Some(bt) = &cfg.bluetooth {
                     if bt.enabled == Some(false) {
                         bluetooth_service.disable();
@@ -682,6 +710,7 @@ fn run_daemon(custom_config: &str) -> i32 {
     }
     clipboard_bindings.close();
     let _ = bluetooth_service.close();
+    let _ = audio_service.close();
     drop(tray_events);
     drop(notifications_events);
     let _ = std::fs::remove_file(&socket_path);

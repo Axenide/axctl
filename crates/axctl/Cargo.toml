@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 axctl-applications.workspace = true
+axctl-audio.workspace = true
 axctl-icons.workspace = true
 axctl-bluetooth.workspace = true
 axctl-brightness.workspace = true
