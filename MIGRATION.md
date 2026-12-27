@@ -56,6 +56,12 @@ Build/test during migration:
 | `Service.Status` availability flags | Done (byte-identical vs Go on this machine with all services live) |
 | Nix packaging (`flake.nix` Rust `buildRustPackage` with `cargoLock`, `AXCTL_VERSION` embedded; verified `nix build` + isolated binary) | Done |
 
+## Post-parity cleanup
+
+- The Go tree (`*.go`, `go.mod`/`go.sum`, `pkg/`, `cmd/`) has been removed
+  on this branch; the Rust workspace is the only implementation. The Go
+  code remains reachable in git history before this commit.
+
 ## Known intentional deviations / preserved quirks
 
 - Unhandled method (unknown prefix) replies with **both** `"result":"ok"`
