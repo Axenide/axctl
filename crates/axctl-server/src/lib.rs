@@ -3,6 +3,7 @@
 //! routes `Category.Action` requests to the handler that owns the
 //! category and owns subscribed-connection ordering.
 
+pub mod applications;
 pub mod brightness;
 pub mod compositor;
 pub mod config_rpc;
@@ -12,6 +13,7 @@ pub mod events;
 pub mod hub;
 pub mod server;
 
+pub use applications::{ApplicationHandler, IconHandler};
 pub use brightness::BrightnessHandler;
 pub use compositor::{
     LayoutHandler, MonitorHandler, SystemHandler, WindowHandler, WorkspaceHandler,

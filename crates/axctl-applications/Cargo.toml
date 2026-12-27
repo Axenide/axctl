@@ -1,0 +1,12 @@
+[package]
+name = "axctl-applications"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Desktop entry catalog, launch, and usage tracking"
+
+[dependencies]
+libc.workspace = true
+notify = "9"
+serde.workspace = true
+serde_json.workspace = true

@@ -719,6 +719,7 @@ mod tests {
             keymon_status: None,
             cfg_state: Arc::new(axctl_config::ConfigState::new()),
             apply_mu: Arc::new(std::sync::Mutex::new(())),
+            app_revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
     }
 

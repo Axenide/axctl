@@ -10,6 +10,8 @@ name = "axctl"
 path = "src/main.rs"
 
 [dependencies]
+axctl-applications.workspace = true
+axctl-icons.workspace = true
 axctl-brightness.workspace = true
 axctl-config.workspace = true
 axctl-hyprland.workspace = true

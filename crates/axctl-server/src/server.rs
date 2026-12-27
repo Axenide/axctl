@@ -30,6 +30,7 @@ pub struct HandlerCtx {
     pub overview_open: Arc<RwLock<Option<bool>>>,
     pub keymon_status: Option<Arc<dyn KeymonStatusProbe>>,
     pub cfg_state: Arc<axctl_config::ConfigState>,
+    pub app_revision: Arc<std::sync::atomic::AtomicU64>,
     pub apply_mu: Arc<std::sync::Mutex<()>>,
 }
 
@@ -110,6 +111,7 @@ pub struct ServerOptions {
 pub struct Server {
     bundle: Bundle,
     cfg_state: Arc<ConfigState>,
+    app_revision: Arc<std::sync::atomic::AtomicU64>,
     /// Serializes config mutations (plan -> write/compositor -> commit).
     pub apply_mu: Arc<std::sync::Mutex<()>>,
     socket_path: PathBuf,
@@ -170,6 +172,7 @@ impl Server {
         Self {
             bundle,
             cfg_state: Arc::new(ConfigState::new()),
+            app_revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             apply_mu: Arc::new(std::sync::Mutex::new(())),
             socket_path,
             cache,
@@ -195,6 +198,10 @@ impl Server {
         self.cache.clone()
     }
 
+    pub fn app_revision(&self) -> Arc<std::sync::atomic::AtomicU64> {
+        self.app_revision.clone()
+    }
+
     pub fn cfg_state(&self) -> Arc<ConfigState> {
         self.cfg_state.clone()
     }
@@ -218,6 +225,7 @@ impl Server {
             overview_open: self.overview_open.clone(),
             keymon_status: self.keymon_status.clone(),
             cfg_state: self.cfg_state.clone(),
+            app_revision: self.app_revision.clone(),
             apply_mu: self.apply_mu.clone(),
         }
     }

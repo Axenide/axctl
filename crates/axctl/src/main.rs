@@ -156,6 +156,20 @@ extern "C" fn on_signal(_signum: i32) {
     SIGNAL_RECEIVED.store(true, Ordering::SeqCst);
 }
 
+struct MainStatusProbe {
+    applications: bool,
+}
+
+impl axctl_server::ServiceStatusProbe for MainStatusProbe {
+    fn flags(&self) -> axctl_server::ServiceStatusFlags {
+        axctl_server::ServiceStatusFlags {
+            applications: self.applications,
+            icons: true,
+            ..Default::default()
+        }
+    }
+}
+
 fn mango_session_detected() -> bool {
     if !std::env::var("MANGO_INSTANCE_SIGNATURE")
         .unwrap_or_default()
@@ -273,6 +287,23 @@ fn run_daemon(custom_config: &str) -> i32 {
         axctl_server::Category::Darkmode,
         Arc::new(axctl_server::DarkmodeHandler::new()),
     );
+    let catalog: Option<Arc<axctl_applications::Catalog>> = match axctl_applications::Catalog::new()
+    {
+        Ok(catalog) => Some(Arc::new(catalog)),
+        Err(err) => {
+            println!("Warning: Failed to initialize application catalog: {err}");
+            None
+        }
+    };
+    let icon_resolver = Arc::new(axctl_icons::Resolver::new());
+    handlers.insert(
+        axctl_server::Category::Application,
+        Arc::new(axctl_server::ApplicationHandler::new(catalog.clone())),
+    );
+    handlers.insert(
+        axctl_server::Category::Icon,
+        Arc::new(axctl_server::IconHandler::new(icon_resolver)),
+    );
     let brightness_service = Arc::new(axctl_brightness::Service::new(Default::default()));
     brightness_service.warm();
     handlers.insert(
@@ -286,6 +317,9 @@ fn run_daemon(custom_config: &str) -> i32 {
         socket_path.clone(),
         axctl_server::ServerOptions {
             handlers,
+            status_probe: Some(Arc::new(MainStatusProbe {
+                applications: catalog.is_some(),
+            })),
             ..Default::default()
         },
     ));
@@ -301,6 +335,27 @@ fn run_daemon(custom_config: &str) -> i32 {
                 Some(serde_json::Value::Object(params)),
             );
         }));
+    }
+
+    let mut apps_watch: Option<axctl_applications::WatchHandle> = None;
+    if let Some(catalog) = &catalog {
+        let server_cb = server.clone();
+        let hub_cb = server.hub();
+        match catalog.start_watching(Arc::new(move |_entries| {
+            let revision = server_cb
+                .app_revision()
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
+            let mut params = serde_json::Map::new();
+            params.insert("revision".into(), serde_json::Value::from(revision));
+            hub_cb.broadcast_standalone(
+                "Event.ApplicationsChanged",
+                serde_json::Value::Object(params),
+            );
+        })) {
+            Ok(handle) => apps_watch = Some(handle),
+            Err(err) => println!("Warning: Failed to watch application entries: {err}"),
+        }
     }
 
     println!("Starting axctl daemon on {}", socket_path.display());
@@ -395,6 +450,9 @@ fn run_daemon(custom_config: &str) -> i32 {
     }
     if let Some(mut watcher) = watcher.take() {
         watcher.stop();
+    }
+    if let Some(mut handle) = apps_watch.take() {
+        handle.stop();
     }
     brightness_service.close();
     let _ = std::fs::remove_file(&socket_path);
