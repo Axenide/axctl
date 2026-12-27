@@ -1,0 +1,12 @@
+[package]
+name = "axctl-niri"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "niri compositor adapter (JSON-RPC socket IPC and KDL config generator)"
+
+[dependencies]
+axctl-ipc.workspace = true
+axctl-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true

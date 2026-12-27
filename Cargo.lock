@@ -18,6 +18,7 @@ dependencies = [
  "axctl-config",
  "axctl-hyprland",
  "axctl-ipc",
+ "axctl-niri",
  "axctl-protocol",
  "axctl-server",
  "axctl-transport",
@@ -67,6 +68,16 @@ name = "axctl-ipc-mock"
 version = "0.1.0"
 dependencies = [
  "axctl-ipc",
+ "serde_json",
+]
+
+[[package]]
+name = "axctl-niri"
+version = "0.1.0"
+dependencies = [
+ "axctl-ipc",
+ "axctl-protocol",
+ "serde",
  "serde_json",
 ]
 

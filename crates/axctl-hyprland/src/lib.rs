@@ -31,6 +31,16 @@ pub struct Hyprland {
 }
 
 impl Hyprland {
+    /// Stateless instance used only for config generation (headless
+    /// rendering of the inactive compositor's files).
+    pub fn headless() -> Self {
+        Self {
+            signature: String::new(),
+            dispatch_lock: Mutex::new(()),
+            version: Mutex::new(VersionCache::default()),
+        }
+    }
+
     pub fn new() -> Result<Self, IpcError> {
         let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").unwrap_or_default();
         if signature.is_empty() {

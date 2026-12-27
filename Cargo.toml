@@ -11,6 +11,7 @@ axctl-config = { path = "crates/axctl-config" }
 axctl-darkmode = { path = "crates/axctl-darkmode" }
 axctl-hyprland = { path = "crates/axctl-hyprland" }
 axctl-ipc = { path = "crates/axctl-ipc" }
+axctl-niri = { path = "crates/axctl-niri" }
 axctl-protocol = { path = "crates/axctl-protocol" }
 axctl-server = { path = "crates/axctl-server" }
 axctl-transport = { path = "crates/axctl-transport" }

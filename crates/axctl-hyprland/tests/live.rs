@@ -22,5 +22,8 @@ fn live_hyprland_lists() {
     eprintln!("active={active}");
     assert!(!windows.is_empty(), "expected live windows in this session");
     assert!(!monitors.is_empty());
-    assert!(windows.iter().any(|w| w.id == active), "active window in list");
+    assert!(
+        windows.iter().any(|w| w.id == active),
+        "active window in list"
+    );
 }

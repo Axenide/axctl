@@ -187,28 +187,38 @@ fn detect_compositor() -> (Detected, Option<String>) {
             Some("MANGO_INSTANCE_SIGNATURE not set".to_string()),
         );
     }
-    match axctl_hyprland::Hyprland::new() {
-        Ok(hyprland) => {
-            let instance = Arc::new(hyprland);
-            let descriptor: Arc<dyn axctl_ipc::BackendDescriptor> = instance.clone();
-            (
-                Detected {
-                    bundle: instance.bundle(),
-                    type_name: Some("*hyprland.Hyprland"),
-                    descriptor: Some(descriptor),
-                },
-                None,
-            )
-        }
-        Err(_) => (
+    if let Ok(hyprland) = axctl_hyprland::Hyprland::new() {
+        let instance = Arc::new(hyprland);
+        let descriptor: Arc<dyn axctl_ipc::BackendDescriptor> = instance.clone();
+        return (
             Detected {
-                bundle: Bundle::default(),
-                type_name: None,
-                descriptor: None,
+                bundle: instance.bundle(),
+                type_name: Some("*hyprland.Hyprland"),
+                descriptor: Some(descriptor),
             },
-            Some("MANGO_INSTANCE_SIGNATURE not set".to_string()),
-        ),
+            None,
+        );
     }
+    if let Ok(niri) = axctl_niri::Niri::new() {
+        let instance = Arc::new(niri);
+        let descriptor: Arc<dyn axctl_ipc::BackendDescriptor> = instance.clone();
+        return (
+            Detected {
+                bundle: instance.bundle(),
+                type_name: Some("*niri.Niri"),
+                descriptor: Some(descriptor),
+            },
+            None,
+        );
+    }
+    (
+        Detected {
+            bundle: Bundle::default(),
+            type_name: None,
+            descriptor: None,
+        },
+        Some("MANGO_INSTANCE_SIGNATURE not set".to_string()),
+    )
 }
 
 fn run_daemon(custom_config: &str) -> i32 {
@@ -243,9 +253,15 @@ fn run_daemon(custom_config: &str) -> i32 {
     }
 
     let mut renderers: axctl_config::RendererRegistry = Default::default();
-    if let Some(descriptor) = &detected.descriptor {
-        renderers.insert("hyprland".to_string(), descriptor.clone());
-    }
+    renderers.insert(
+        "hyprland".to_string(),
+        Arc::new(axctl_hyprland::Hyprland::headless()) as Arc<dyn axctl_ipc::BackendDescriptor>,
+    );
+    renderers.insert(
+        "niri".to_string(),
+        Arc::new(axctl_niri::Niri::headless()) as Arc<dyn axctl_ipc::BackendDescriptor>,
+    );
+    let _ = &detected.descriptor;
 
     let has_compositor = !bundle.is_zero();
     let mut handlers = axctl_server::compositor_handlers();
