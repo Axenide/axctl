@@ -161,6 +161,7 @@ struct MainStatusProbe {
     media: bool,
     notifications: Option<Arc<axctl_notifications::Service>>,
     tray: Option<Arc<axctl_tray::Service>>,
+    bluetooth: Arc<axctl_bluetooth::Service>,
 }
 
 impl axctl_server::ServiceStatusProbe for MainStatusProbe {
@@ -178,6 +179,7 @@ impl axctl_server::ServiceStatusProbe for MainStatusProbe {
                 .as_ref()
                 .is_some_and(|service| service.status() == "available"),
             screenshot: true,
+            bluetooth: !self.bluetooth.disabled(),
             ..Default::default()
         }
     }
@@ -332,6 +334,13 @@ fn run_daemon(custom_config: &str) -> i32 {
             media_connect_error.clone(),
         )),
     );
+    let bluetooth_service = axctl_bluetooth::Service::new(axctl_bluetooth::Options::default());
+    handlers.insert(
+        axctl_server::Category::Bluetooth,
+        Arc::new(axctl_server::BluetoothHandler::new(
+            bluetooth_service.clone(),
+        )),
+    );
     let tray_service: Option<Arc<axctl_tray::Service>> = match axctl_tray::Service::new() {
         Ok(service) => Some(Arc::new(service)),
         Err(err) => {
@@ -402,6 +411,7 @@ fn run_daemon(custom_config: &str) -> i32 {
                 media: media_client.is_some(),
                 notifications: notifications_service.clone(),
                 tray: tray_service.clone(),
+                bluetooth: bluetooth_service.clone(),
             })),
             ..Default::default()
         },
@@ -418,6 +428,22 @@ fn run_daemon(custom_config: &str) -> i32 {
             );
         }));
     }
+    {
+        let hub = server.hub();
+        bluetooth_service.set_on_event(Arc::new(move |ev| {
+            let method = match ev.event_type.as_str() {
+                "adapter-changed" => "Event.BluetoothAdapterChanged",
+                "device-changed" => "Event.BluetoothDeviceChanged",
+                "pairing-prompt" => "Event.BluetoothPairingPrompt",
+                "pairing-canceled" => "Event.BluetoothPairingCanceled",
+                "agent-changed" => "Event.BluetoothAgentChanged",
+                "service-changed" => "Event.BluetoothServiceChanged",
+                _ => "Event.BluetoothChanged",
+            };
+            hub.broadcast_standalone_raw(method, &axctl_protocol::raw_value(&ev));
+        }));
+    }
+    bluetooth_service.start();
     server.start_event_watching();
     {
         let hub = server.hub();
@@ -528,6 +554,19 @@ fn run_daemon(custom_config: &str) -> i32 {
             }
             Ok(cfg) => {
                 println!("[axctl-config] Loaded config from {config_path}");
+                if let Some(bt) = &cfg.bluetooth {
+                    if bt.enabled == Some(false) {
+                        bluetooth_service.disable();
+                    } else if let Some(cap) = &bt.agent_capability {
+                        if !cap.is_empty() && bluetooth_service.agent_capability() != *cap {
+                            if let Err(err) = bluetooth_service.set_agent_capability(cap) {
+                                println!(
+                                    "Warning: Failed to apply Bluetooth agent capability: {err}"
+                                );
+                            }
+                        }
+                    }
+                }
                 if cfg
                     .clipboard
                     .as_ref()
@@ -642,6 +681,7 @@ fn run_daemon(custom_config: &str) -> i32 {
         let _ = manager.close();
     }
     clipboard_bindings.close();
+    let _ = bluetooth_service.close();
     drop(tray_events);
     drop(notifications_events);
     let _ = std::fs::remove_file(&socket_path);
