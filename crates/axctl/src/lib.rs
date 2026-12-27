@@ -6,4 +6,5 @@ pub mod json_text;
 pub mod media;
 pub mod rpc_client;
 pub mod rpc_params;
+pub mod screenshot;
 pub mod source;
