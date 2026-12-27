@@ -24,6 +24,10 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::ZwlrL
 
 use wayland::WlGlobals;
 
+const MAX_IDLE_MONITORS: usize = 1024;
+const MAX_IDLE_INHIBITORS: usize = 1024;
+const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(200);
+
 #[derive(Debug, Clone, Serialize)]
 pub struct IdleMonitorState {
     pub id: u32,
@@ -59,6 +63,8 @@ pub(crate) struct Inhibitor {
     pub id: u32,
     pub enabled: bool,
     pub deleted: bool,
+    pub pending: bool,
+    pub generation: u64,
     pub inhibitor: Option<ZwpIdleInhibitorV1>,
     pub surface: Option<WlSurface>,
     pub layer_surf: Option<ZwlrLayerSurfaceV1>,
@@ -157,9 +163,18 @@ impl IdleManager {
 
     pub fn close(&self) -> Result<(), String> {
         self.inner.closed.store(true, Ordering::SeqCst);
+        let child = {
+            let mut state = self.inner.state.lock().unwrap();
+            state.system_inhibitor.child.take()
+        };
+        if let Some(child) = child {
+            kill_child_process(child);
+        }
         {
             let mut state = self.inner.state.lock().unwrap();
-            kill_system_child(&mut state.system_inhibitor);
+            if state.system_inhibitor.child.is_none() {
+                state.system_inhibitor.enabled = false;
+            }
         }
         *self.inner.wl.lock().unwrap() = WlGlobals::default();
         Ok(())
@@ -180,6 +195,9 @@ impl IdleManager {
     ) -> Result<IdleMonitorState, String> {
         let id = {
             let mut state = self.inner.state.lock().unwrap();
+            if state.monitors.len() >= MAX_IDLE_MONITORS {
+                return Err("too many idle monitors".to_string());
+            }
             state.next_monitor_id += 1;
             let id = state.next_monitor_id;
             state.monitors.insert(
@@ -310,41 +328,38 @@ impl IdleManager {
     // -- Inhibitors -----------------------------------------------------
 
     pub fn create_idle_inhibitor(&self, enabled: bool) -> Result<IdleInhibitorState, String> {
-        let mut state = self.inner.state.lock().unwrap();
-        state.next_inhibitor_id += 1;
-        let id = state.next_inhibitor_id;
-        state.inhibitors.insert(
-            id,
-            Inhibitor {
+        let id = {
+            let mut state = self.inner.state.lock().unwrap();
+            if state.inhibitors.len() >= MAX_IDLE_INHIBITORS {
+                return Err("too many idle inhibitors".to_string());
+            }
+            state.next_inhibitor_id += 1;
+            let id = state.next_inhibitor_id;
+            state.inhibitors.insert(
                 id,
-                enabled: false,
-                deleted: false,
-                inhibitor: None,
-                surface: None,
-                layer_surf: None,
-                buffer: None,
-                pool: None,
-                region: None,
-            },
-        );
+                Inhibitor {
+                    id,
+                    enabled: false,
+                    deleted: false,
+                    pending: false,
+                    generation: 0,
+                    inhibitor: None,
+                    surface: None,
+                    layer_surf: None,
+                    buffer: None,
+                    pool: None,
+                    region: None,
+                },
+            );
+            id
+        };
         if enabled {
-            if let Err(err) = set_inhibitor_enabled_locked(&self.inner, &mut state, id, true) {
-                state.inhibitors.remove(&id);
+            if let Err(err) = set_inhibitor_enabled(&self.inner, id, true) {
+                self.inner.state.lock().unwrap().inhibitors.remove(&id);
                 return Err(err);
             }
-            if let Some(inh) = state.inhibitors.get_mut(&id) {
-                inh.enabled = true;
-            }
         }
-        let enabled_now = state
-            .inhibitors
-            .get(&id)
-            .map(|inh| inh.enabled)
-            .unwrap_or(false);
-        Ok(IdleInhibitorState {
-            id,
-            enabled: enabled_now,
-        })
+        self.get_idle_inhibitor(id)
     }
 
     pub fn set_idle_inhibitor_enabled(
@@ -352,28 +367,7 @@ impl IdleManager {
         id: u32,
         enabled: bool,
     ) -> Result<IdleInhibitorState, String> {
-        let mut state = self.inner.state.lock().unwrap();
-        let Some(inh) = state.inhibitors.get(&id) else {
-            return Err("idle inhibitor not found".to_string());
-        };
-        if inh.deleted {
-            return Err("idle inhibitor not found".to_string());
-        }
-        if inh.enabled == enabled {
-            return Ok(IdleInhibitorState {
-                id,
-                enabled: inh.enabled,
-            });
-        }
-        set_inhibitor_enabled_locked(&self.inner, &mut state, id, enabled)?;
-        if let Some(inh) = state.inhibitors.get_mut(&id) {
-            inh.enabled = enabled;
-        }
-        let enabled_now = state
-            .inhibitors
-            .get(&id)
-            .map(|inh| inh.enabled)
-            .unwrap_or(false);
+        let enabled_now = set_inhibitor_enabled(&self.inner, id, enabled)?;
         Ok(IdleInhibitorState {
             id,
             enabled: enabled_now,
@@ -415,42 +409,48 @@ impl IdleManager {
     // -- Legacy inhibit / waits -----------------------------------------
 
     pub fn inhibit(&self, on: bool) -> Result<(), String> {
-        let mut state = self.inner.state.lock().unwrap();
-        if state.legacy_inhibitor_id == 0 {
-            state.next_inhibitor_id += 1;
-            state.legacy_inhibitor_id = state.next_inhibitor_id;
-            let legacy_id = state.legacy_inhibitor_id;
-            state.inhibitors.insert(
-                legacy_id,
-                Inhibitor {
-                    id: legacy_id,
-                    enabled: false,
-                    deleted: false,
-                    inhibitor: None,
-                    surface: None,
-                    layer_surf: None,
-                    buffer: None,
-                    pool: None,
-                    region: None,
-                },
-            );
-        }
-        let legacy_id = state.legacy_inhibitor_id;
-        let current = state
+        let legacy_id = {
+            let mut state = self.inner.state.lock().unwrap();
+            if state.legacy_inhibitor_id == 0 {
+                if state.inhibitors.len() >= MAX_IDLE_INHIBITORS {
+                    return Err("too many idle inhibitors".to_string());
+                }
+                state.next_inhibitor_id += 1;
+                state.legacy_inhibitor_id = state.next_inhibitor_id;
+                let legacy_id = state.legacy_inhibitor_id;
+                state.inhibitors.insert(
+                    legacy_id,
+                    Inhibitor {
+                        id: legacy_id,
+                        enabled: false,
+                        deleted: false,
+                        pending: false,
+                        generation: 0,
+                        inhibitor: None,
+                        surface: None,
+                        layer_surf: None,
+                        buffer: None,
+                        pool: None,
+                        region: None,
+                    },
+                );
+            }
+            state.legacy_inhibitor_id
+        };
+        let result = set_inhibitor_enabled(&self.inner, legacy_id, on);
+        let exists = self
+            .inner
+            .state
+            .lock()
+            .unwrap()
             .inhibitors
             .get(&legacy_id)
-            .map(|inh| inh.enabled)
+            .map(|inh| !inh.deleted)
             .unwrap_or(false);
-        if current == on {
-            return Ok(());
+        if !exists {
+            return Err("idle inhibitor not initialized".to_string());
         }
-        set_inhibitor_enabled_locked(&self.inner, &mut state, legacy_id, on)?;
-        if let Some(inh) = state.inhibitors.get_mut(&legacy_id) {
-            inh.enabled = on;
-            Ok(())
-        } else {
-            Err("idle inhibitor not initialized".to_string())
-        }
+        result.map(|_| ())
     }
 
     pub fn is_inhibited(&self) -> bool {
@@ -497,9 +497,9 @@ impl IdleManager {
             !input_only,
             wayland::NotifData::Wait { tx },
         )?;
-        let _ = rx.recv();
+        let result = self.wait_for_notification(&rx);
         notif.destroy();
-        Ok(())
+        result
     }
 
     fn wait_resume_internal(&self, timeout_ms: u32, input_only: bool) -> Result<(), String> {
@@ -516,9 +516,27 @@ impl IdleManager {
         // Best-effort sync so an already-fired idled event is observed,
         // mirroring the Go 2s sync wait.
         let _ = wayland::sync_wait(&self.inner, Duration::from_secs(2));
-        let _ = rx.recv();
+        let result = self.wait_for_notification(&rx);
         notif.destroy();
-        Ok(())
+        result
+    }
+
+    fn wait_for_notification(&self, rx: &std::sync::mpsc::Receiver<()>) -> Result<(), String> {
+        loop {
+            if self.inner.closed.load(Ordering::SeqCst) {
+                return Err("idle service is closed".to_string());
+            }
+            match rx.recv_timeout(WAIT_POLL_INTERVAL) {
+                Ok(()) => return Ok(()),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    if self.inner.closed.load(Ordering::SeqCst) {
+                        return Err("idle service is closed".to_string());
+                    }
+                    return Ok(());
+                }
+            }
+        }
     }
 
     fn is_idle_internal(&self, timeout_ms: u32, input_only: bool) -> Result<bool, String> {
@@ -538,12 +556,12 @@ impl IdleManager {
     // -- System inhibitor + checks --------------------------------------
 
     pub fn inhibit_system(&self, on: bool) -> Result<(), String> {
-        let mut state = self.inner.state.lock().unwrap();
-        let system = &mut state.system_inhibitor;
-        if system.enabled == on {
-            return Ok(());
-        }
         if on {
+            let mut state = self.inner.state.lock().unwrap();
+            let system = &mut state.system_inhibitor;
+            if system.enabled {
+                return Ok(());
+            }
             if system.child.is_some() {
                 return Ok(());
             }
@@ -564,8 +582,20 @@ impl IdleManager {
             system.enabled = true;
             return Ok(());
         }
-        kill_system_child(system);
-        system.enabled = false;
+        let child = {
+            let mut state = self.inner.state.lock().unwrap();
+            if !state.system_inhibitor.enabled && state.system_inhibitor.child.is_none() {
+                return Ok(());
+            }
+            state.system_inhibitor.child.take()
+        };
+        if let Some(child) = child {
+            kill_child_process(child);
+        }
+        let mut state = self.inner.state.lock().unwrap();
+        if state.system_inhibitor.child.is_none() {
+            state.system_inhibitor.enabled = false;
+        }
         Ok(())
     }
 
@@ -595,77 +625,193 @@ fn monitor_state(mon: &Monitor) -> IdleMonitorState {
     }
 }
 
-fn kill_system_child(system: &mut SystemInhibitor) {
-    if let Some(mut child) = system.child.take() {
-        let _ = child.kill();
-        let _ = child.wait();
+fn kill_child_process(mut child: Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn clear_inhibitor_pending(inner: &Arc<Inner>, id: u32) {
+    if let Some(inh) = inner.state.lock().unwrap().inhibitors.get_mut(&id) {
+        inh.pending = false;
     }
 }
 
-fn set_inhibitor_enabled_locked(
-    inner: &Arc<Inner>,
-    state: &mut State,
-    id: u32,
-    enabled: bool,
-) -> Result<(), String> {
-    if !enabled {
-        if let Some(inh) = state.inhibitors.get_mut(&id) {
-            teardown_inhibitor(inh);
+fn take_inhibitor_proxies(inh: &mut Inhibitor) -> Inhibitor {
+    Inhibitor {
+        id: inh.id,
+        enabled: false,
+        deleted: false,
+        pending: false,
+        generation: inh.generation,
+        inhibitor: inh.inhibitor.take(),
+        surface: inh.surface.take(),
+        layer_surf: inh.layer_surf.take(),
+        buffer: inh.buffer.take(),
+        pool: inh.pool.take(),
+        region: inh.region.take(),
+    }
+}
+
+fn disable_inhibitor(inner: &Arc<Inner>, id: u32) -> Result<bool, String> {
+    let mut stale = {
+        let mut state = inner.state.lock().unwrap();
+        let Some(inh) = state.inhibitors.get_mut(&id) else {
+            return Err("idle inhibitor not found".to_string());
+        };
+        if inh.deleted {
+            return Err("idle inhibitor not found".to_string());
         }
-        return Ok(());
+        inh.generation += 1;
+        inh.enabled = false;
+        take_inhibitor_proxies(inh)
+    };
+    teardown_inhibitor(&mut stale);
+    Ok(false)
+}
+
+enum BeginInhibitorCreation {
+    Creator(u64),
+    AlreadyEnabled,
+    DisabledWhileWaiting,
+    PendingByOther,
+}
+
+fn begin_inhibitor_creation(inner: &Arc<Inner>, id: u32) -> Result<BeginInhibitorCreation, String> {
+    let mut waited_generation: Option<u64> = None;
+    loop {
+        let outcome = {
+            let mut state = inner.state.lock().unwrap();
+            let Some(inh) = state.inhibitors.get_mut(&id) else {
+                return Err("idle inhibitor not found".to_string());
+            };
+            if inh.deleted {
+                return Err("idle inhibitor not found".to_string());
+            }
+            if inh.enabled {
+                BeginInhibitorCreation::AlreadyEnabled
+            } else if inh.pending {
+                if waited_generation.is_none() {
+                    waited_generation = Some(inh.generation);
+                }
+                BeginInhibitorCreation::PendingByOther
+            } else if waited_generation.is_some_and(|waited| waited != inh.generation) {
+                BeginInhibitorCreation::DisabledWhileWaiting
+            } else {
+                inh.pending = true;
+                BeginInhibitorCreation::Creator(inh.generation)
+            }
+        };
+        match outcome {
+            BeginInhibitorCreation::PendingByOther => {
+                if inner.closed.load(Ordering::SeqCst) {
+                    return Err("idle service is closed".to_string());
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            other => return Ok(other),
+        }
     }
-    let already = state
-        .inhibitors
-        .get(&id)
-        .map(|inh| inh.inhibitor.is_some())
-        .unwrap_or(false);
-    if already {
-        return Ok(());
+}
+
+fn set_inhibitor_enabled(inner: &Arc<Inner>, id: u32, enabled: bool) -> Result<bool, String> {
+    if !enabled {
+        return disable_inhibitor(inner, id);
     }
+    let generation = match begin_inhibitor_creation(inner, id)? {
+        BeginInhibitorCreation::Creator(generation) => generation,
+        BeginInhibitorCreation::AlreadyEnabled => return Ok(true),
+        BeginInhibitorCreation::DisabledWhileWaiting => return Ok(false),
+        BeginInhibitorCreation::PendingByOther => unreachable!(),
+    };
 
     let surface = {
         let wl = inner.wl.lock().unwrap();
-        let (Some(compositor), Some(qh)) = (&wl.compositor, &wl.qh) else {
-            return Err("idle_inhibit not supported by compositor".to_string());
-        };
-        compositor.create_surface(qh, ())
+        match (&wl.compositor, &wl.qh) {
+            (Some(compositor), Some(qh)) => Some(compositor.create_surface(qh, ())),
+            _ => None,
+        }
+    };
+    let Some(surface) = surface else {
+        clear_inhibitor_pending(inner, id);
+        return Err("idle_inhibit not supported by compositor".to_string());
     };
 
     let (layer_surf, buffer, pool, region) =
         match crate::surface::map_inhibitor_surface(inner, &surface) {
             Ok(mapped) => mapped,
-            Err(_) => (None, None, None, None),
+            Err(err) => {
+                clear_inhibitor_pending(inner, id);
+                surface.destroy();
+                return Err(err);
+            }
         };
 
     let inhibitor = {
         let wl = inner.wl.lock().unwrap();
-        let (Some(manager), Some(qh)) = (&wl.inhibitor_mgr, &wl.qh) else {
-            let mut stale = Inhibitor {
-                id,
-                enabled: false,
-                deleted: false,
-                inhibitor: None,
-                surface: Some(surface),
-                layer_surf,
-                buffer,
-                pool,
-                region,
-            };
-            teardown_inhibitor(&mut stale);
-            return Err("idle_inhibit not supported by compositor".to_string());
+        match (&wl.inhibitor_mgr, &wl.qh) {
+            (Some(manager), Some(qh)) => Some(manager.create_inhibitor(&surface, qh, ())),
+            _ => None,
+        }
+    };
+    let Some(inhibitor) = inhibitor else {
+        clear_inhibitor_pending(inner, id);
+        let mut stale = Inhibitor {
+            id,
+            enabled: false,
+            deleted: false,
+            pending: false,
+            generation,
+            inhibitor: None,
+            surface: Some(surface),
+            layer_surf,
+            buffer,
+            pool,
+            region,
         };
-        manager.create_inhibitor(&surface, qh, ())
+        teardown_inhibitor(&mut stale);
+        return Err("idle_inhibit not supported by compositor".to_string());
     };
 
-    if let Some(inh) = state.inhibitors.get_mut(&id) {
-        inh.surface = Some(surface);
-        inh.layer_surf = layer_surf;
-        inh.buffer = buffer;
-        inh.pool = pool;
-        inh.region = region;
-        inh.inhibitor = Some(inhibitor);
+    let mut created = Inhibitor {
+        id,
+        enabled: true,
+        deleted: false,
+        pending: false,
+        generation,
+        inhibitor: Some(inhibitor),
+        surface: Some(surface),
+        layer_surf,
+        buffer,
+        pool,
+        region,
+    };
+    let stored = {
+        let mut state = inner.state.lock().unwrap();
+        match state.inhibitors.get_mut(&id) {
+            Some(inh) if !inh.deleted && inh.pending && inh.generation == generation => {
+                inh.inhibitor = created.inhibitor.take();
+                inh.surface = created.surface.take();
+                inh.layer_surf = created.layer_surf.take();
+                inh.buffer = created.buffer.take();
+                inh.pool = created.pool.take();
+                inh.region = created.region.take();
+                inh.enabled = true;
+                inh.pending = false;
+                true
+            }
+            _ => false,
+        }
+    };
+    if stored {
+        return Ok(true);
     }
-    Ok(())
+    clear_inhibitor_pending(inner, id);
+    teardown_inhibitor(&mut created);
+    let state = inner.state.lock().unwrap();
+    match state.inhibitors.get(&id) {
+        Some(inh) if !inh.deleted => Ok(inh.enabled),
+        _ => Err("idle inhibitor not found".to_string()),
+    }
 }
 
 fn teardown_inhibitor(inh: &mut Inhibitor) {

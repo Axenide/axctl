@@ -324,7 +324,8 @@ pub(crate) fn sync_wait(inner: &Arc<Inner>, timeout: Duration) -> Result<(), Str
     // the sys backend, dropping the last proxy clone destroys the
     // object and the event is lost.
     let _callback = display.sync(&qh, SyncData(tx));
-    if let Some(conn) = &inner.wl.lock().unwrap().conn.clone() {
+    let conn = inner.wl.lock().unwrap().conn.clone();
+    if let Some(conn) = conn {
         let _ = conn.flush();
     }
     rx.recv_timeout(timeout)

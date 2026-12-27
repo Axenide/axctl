@@ -4,8 +4,12 @@
 //! `axctl-audio` may replace this later).
 
 use std::collections::{BTreeMap, HashSet};
+use std::io::Read;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
+
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MediaCheck {
@@ -15,14 +19,46 @@ pub struct MediaCheck {
 }
 
 fn command_output(name: &str, args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = std::process::Command::new(name)
+    let mut child = std::process::Command::new(name)
         .args(args)
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
         .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(out.stdout)
-    } else {
-        Err(format!("{name} exited with {}", out.status))
+    let mut stdout = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(out) = stdout.as_mut() {
+            let _ = out.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let deadline = Instant::now() + COMMAND_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let out = reader.join().unwrap_or_default();
+                if status.success() {
+                    return Ok(out);
+                }
+                return Err(format!("{name} exited with {status}"));
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = reader.join();
+                    return Err(format!("{name} timed out"));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return Err(e.to_string());
+            }
+        }
     }
 }
 
