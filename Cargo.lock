@@ -21,6 +21,7 @@ dependencies = [
  "axctl-hyprland",
  "axctl-icons",
  "axctl-ipc",
+ "axctl-keymon",
  "axctl-niri",
  "axctl-protocol",
  "axctl-server",
@@ -98,6 +99,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "axctl-keymon"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+]
+
+[[package]]
 name = "axctl-niri"
 version = "0.1.0"
 dependencies = [
@@ -126,6 +135,7 @@ dependencies = [
  "axctl-icons",
  "axctl-ipc",
  "axctl-ipc-mock",
+ "axctl-keymon",
  "axctl-protocol",
  "axctl-transport",
  "serde",

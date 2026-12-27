@@ -11,6 +11,7 @@ pub mod darkmode;
 pub mod dispatch;
 pub mod events;
 pub mod hub;
+pub mod keymon_probe;
 pub mod server;
 
 pub use applications::{ApplicationHandler, IconHandler};

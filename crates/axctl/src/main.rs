@@ -287,6 +287,7 @@ fn run_daemon(custom_config: &str) -> i32 {
         axctl_server::Category::Darkmode,
         Arc::new(axctl_server::DarkmodeHandler::new()),
     );
+    let keymon_monitor = Arc::new(axctl_keymon::Monitor::new());
     let catalog: Option<Arc<axctl_applications::Catalog>> = match axctl_applications::Catalog::new()
     {
         Ok(catalog) => Some(Arc::new(catalog)),
@@ -317,6 +318,7 @@ fn run_daemon(custom_config: &str) -> i32 {
         socket_path.clone(),
         axctl_server::ServerOptions {
             handlers,
+            keymon_status: Some(keymon_monitor.clone() as Arc<dyn axctl_server::KeymonStatusProbe>),
             status_probe: Some(Arc::new(MainStatusProbe {
                 applications: catalog.is_some(),
             })),

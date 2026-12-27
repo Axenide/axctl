@@ -1,0 +1,10 @@
+[package]
+name = "axctl-keymon"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Modifier-alone evdev detector (read-only, no grab)"
+
+[dependencies]
+libc.workspace = true
+serde.workspace = true
