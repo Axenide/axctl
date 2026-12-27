@@ -17,6 +17,16 @@ struct WorkspaceInfo {
     monitor: String,
 }
 
+fn is_special_workspace(w: &WorkspaceInfo) -> bool {
+    w.id < 0 || w.name == "special" || w.name.starts_with("special:")
+}
+
+// hyprctl lists the active workspace first; taskbar consumers expect
+// ascending order. Keep special workspaces last.
+fn sort_workspaces(workspaces: &mut Vec<WorkspaceInfo>) {
+    workspaces.sort_by_key(|w| (is_special_workspace(w), w.id));
+}
+
 fn workspace_with_focus(id: String, name: String, monitor: String, is_active: bool) -> Workspace {
     let mut metadata = Map::new();
     metadata.insert("focused".into(), Value::Bool(is_active));
@@ -33,7 +43,8 @@ fn workspace_with_focus(id: String, name: String, monitor: String, is_active: bo
 
 impl WorkspaceManager for Hyprland {
     fn list_workspaces(&self) -> Result<Vec<Workspace>> {
-        let workspaces: Vec<WorkspaceInfo> = self.dispatch_json("j/workspaces")?;
+        let mut workspaces: Vec<WorkspaceInfo> = self.dispatch_json("j/workspaces")?;
+        sort_workspaces(&mut workspaces);
         let mut active_id = String::new();
         if let Ok(resp) = self.dispatch("j/activeworkspace") {
             if !resp.is_empty() {
@@ -114,5 +125,43 @@ impl WorkspaceManager for Hyprland {
 
     fn toggle_overview(&self) -> Result<()> {
         Err(axctl_ipc::IpcError::NotSupported)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(id: i64, name: &str) -> WorkspaceInfo {
+        WorkspaceInfo {
+            id,
+            address: String::new(),
+            name: name.to_string(),
+            monitor: String::new(),
+        }
+    }
+
+    #[test]
+    fn sort_key_puts_special_last() {
+        assert!(is_special_workspace(&info(-99, "special")));
+        assert!(is_special_workspace(&info(-98, "special:scratchpad")));
+        assert!(is_special_workspace(&info(5, "special:foo")));
+        assert!(!is_special_workspace(&info(1, "1")));
+        assert!(!is_special_workspace(&info(3, "3")));
+    }
+
+    #[test]
+    fn active_first_order_normalizes_to_ascending() {
+        // hyprctl reports the active workspace (3) first.
+        let mut workspaces = vec![
+            info(3, "3"),
+            info(1, "1"),
+            info(-99, "special"),
+            info(4, "4"),
+            info(2, "2"),
+        ];
+        sort_workspaces(&mut workspaces);
+        let ids: Vec<i64> = workspaces.iter().map(|w| w.id).collect();
+        assert_eq!(ids, vec![1, 2, 3, 4, -99]);
     }
 }
