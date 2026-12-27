@@ -160,6 +160,7 @@ struct MainStatusProbe {
     applications: bool,
     media: bool,
     notifications: Option<Arc<axctl_notifications::Service>>,
+    tray: Option<Arc<axctl_tray::Service>>,
 }
 
 impl axctl_server::ServiceStatusProbe for MainStatusProbe {
@@ -170,6 +171,10 @@ impl axctl_server::ServiceStatusProbe for MainStatusProbe {
             media: self.media,
             notifications: self
                 .notifications
+                .as_ref()
+                .is_some_and(|service| service.status() == "available"),
+            tray: self
+                .tray
                 .as_ref()
                 .is_some_and(|service| service.status() == "available"),
             ..Default::default()
@@ -326,6 +331,17 @@ fn run_daemon(custom_config: &str) -> i32 {
             media_connect_error.clone(),
         )),
     );
+    let tray_service: Option<Arc<axctl_tray::Service>> = match axctl_tray::Service::new() {
+        Ok(service) => Some(Arc::new(service)),
+        Err(err) => {
+            println!("Warning: Failed to initialize tray service: {err}");
+            None
+        }
+    };
+    handlers.insert(
+        axctl_server::Category::Tray,
+        Arc::new(axctl_server::TrayHandler::new(tray_service.clone())),
+    );
     let notifications_service: Option<Arc<axctl_notifications::Service>> =
         match axctl_notifications::Service::new() {
             Ok(service) => Some(Arc::new(service)),
@@ -358,6 +374,7 @@ fn run_daemon(custom_config: &str) -> i32 {
                 applications: catalog.is_some(),
                 media: media_client.is_some(),
                 notifications: notifications_service.clone(),
+                tray: tray_service.clone(),
             })),
             ..Default::default()
         },
@@ -393,6 +410,25 @@ fn run_daemon(custom_config: &str) -> i32 {
                     "history-cleared" => "Event.NotificationHistoryCleared",
                     "dnd-changed" => "Event.NotificationDNDChanged",
                     _ => continue,
+                };
+                hub_cb.broadcast_standalone_raw(method, &axctl_protocol::raw_value(&event));
+            }
+        }));
+    }
+
+    let mut tray_events: Option<std::thread::JoinHandle<()>> = None;
+    if let Some(service) = &tray_service {
+        let (receiver, _unsubscribe) = service.subscribe();
+        if let Err(err) = service.start() {
+            println!("Warning: StatusNotifier tray service: {err}");
+        }
+        let hub_cb = server.hub();
+        tray_events = Some(thread::spawn(move || {
+            for event in receiver {
+                let method = if event.event_type == "removed" {
+                    "Event.TrayItemRemoved"
+                } else {
+                    "Event.TrayChanged"
                 };
                 hub_cb.broadcast_standalone_raw(method, &axctl_protocol::raw_value(&event));
             }
@@ -541,6 +577,10 @@ fn run_daemon(custom_config: &str) -> i32 {
     if let Some(service) = &notifications_service {
         let _ = service.close();
     }
+    if let Some(service) = &tray_service {
+        let _ = service.close();
+    }
+    drop(tray_events);
     drop(notifications_events);
     let _ = std::fs::remove_file(&socket_path);
     0
