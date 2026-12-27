@@ -21,16 +21,54 @@ fn banner_for(backend_name: &str) -> &'static str {
 }
 
 pub(crate) fn write_file_0644(path: &str, content: &str) -> Result<(), String> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o644)
-        .open(path)
-        .map_err(|e| e.to_string())?;
     use std::io::Write;
-    file.write_all(content.as_bytes())
-        .map_err(|e| e.to_string())
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    let target = Path::new(path);
+    let file_name = target
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp_name = format!(
+        "{file_name}.tmp-{}-{}",
+        std::process::id(),
+        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
+    let parent = target.parent().unwrap_or_else(|| Path::new(""));
+    let tmp_path = parent.join(&tmp_name);
+
+    let result = (|| -> Result<(), String> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o644)
+            .open(&tmp_path)
+            .map_err(|e| e.to_string())?;
+        file.write_all(content.as_bytes())
+            .map_err(|e| e.to_string())?;
+        file.flush().map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        drop(file);
+        std::fs::rename(&tmp_path, target).map_err(|e| e.to_string())
+    })();
+
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+
+    let dir_to_sync = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    if let Ok(dir) = std::fs::File::open(dir_to_sync) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
 }
 
 pub(crate) fn ensure_dir(path: &str) -> Result<(), String> {
@@ -297,6 +335,34 @@ mod tests {
     fn niri_banner_selected() {
         assert!(banner_for("niri").starts_with("// "));
         assert!(banner_for("hyprland").starts_with("# "));
+    }
+
+    #[test]
+    fn write_file_0644_atomically_replaces_content() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir();
+        let target = dir.join("out.conf");
+        let path = target.to_string_lossy().into_owned();
+
+        write_file_0644(&path, "first longer content").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "first longer content"
+        );
+
+        write_file_0644(&path, "second").unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "second");
+
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(!name.contains(".tmp"), "leftover temp file: {name}");
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
