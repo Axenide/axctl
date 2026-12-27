@@ -69,8 +69,8 @@ mod tests {
         assert!(lookup("crates/axctl-protocol/src/lib.rs").is_some());
         assert!(lookup("crates/axctl/src/main.rs").is_some());
         assert!(lookup("crates/axctl-server/src/server.rs").is_some());
-        assert!(lookup("main.go").is_some());
-        assert!(lookup("pkg/server/server.go").is_some());
+        assert!(lookup("main.go").is_none());
+        assert!(lookup("pkg/server/server.go").is_none());
     }
 
     #[test]
@@ -82,7 +82,7 @@ mod tests {
     fn directories_are_derived_from_file_paths() {
         assert!(is_directory("."));
         assert!(is_directory("docs"));
-        assert!(is_directory("pkg/ipc/wayland/protocols"));
+        assert!(is_directory("crates/axctl-screenshot/protocols"));
         assert!(!is_directory("docs/README.md"));
         assert!(!is_directory("nope"));
     }
