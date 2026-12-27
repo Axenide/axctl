@@ -51,6 +51,7 @@ dependencies = [
  "axctl-protocol",
  "axctl-server",
  "axctl-transport",
+ "axctl-tray",
  "base64",
  "libc",
  "regex",
@@ -190,6 +191,7 @@ dependencies = [
  "axctl-notifications",
  "axctl-protocol",
  "axctl-transport",
+ "axctl-tray",
  "serde",
  "serde_json",
 ]
@@ -199,6 +201,22 @@ name = "axctl-transport"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "axctl-tray"
+version = "0.1.0"
+dependencies = [
+ "axctl-protocol",
+ "base64",
+ "futures-lite",
+ "hex",
+ "png",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "zbus",
 ]
 
 [[package]]

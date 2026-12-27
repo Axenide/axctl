@@ -15,6 +15,7 @@ axctl-hyprland = { path = "crates/axctl-hyprland" }
 axctl-icons = { path = "crates/axctl-icons" }
 axctl-ipc = { path = "crates/axctl-ipc" }
 axctl-notifications = { path = "crates/axctl-notifications" }
+axctl-tray = { path = "crates/axctl-tray" }
 axctl-mpris = { path = "crates/axctl-mpris" }
 axctl-keymon = { path = "crates/axctl-keymon" }
 axctl-niri = { path = "crates/axctl-niri" }
