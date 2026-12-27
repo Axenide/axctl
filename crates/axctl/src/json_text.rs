@@ -86,6 +86,85 @@ pub fn indent_json(raw: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Splits a top-level JSON array's raw text into its element texts,
+/// preserving each element's bytes. Returns an empty vec for non-arrays.
+pub fn split_json_array(raw: &str) -> Vec<String> {
+    let bytes = raw.as_bytes();
+    let mut elements = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if i >= bytes.len() || bytes[i] != b'[' {
+        return elements;
+    }
+    i += 1;
+    let mut start: Option<usize> = None;
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+                in_string = true;
+            }
+            b'{' | b'[' => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+                depth += 1;
+            }
+            b'}' | b']' => {
+                if depth == 0 {
+                    if let Some(s) = start.take() {
+                        elements.push(raw[s..i].trim().to_string());
+                    }
+                    break;
+                }
+                depth -= 1;
+            }
+            b',' if depth == 0 => {
+                if let Some(s) = start.take() {
+                    elements.push(raw[s..i].trim().to_string());
+                }
+                i += 1;
+                continue;
+            }
+            b' ' | b'\t' | b'\n' | b'\r' => {
+                if depth == 0 && start.is_none() {
+                    i += 1;
+                    continue;
+                }
+                if start.is_none() {
+                    start = Some(i);
+                }
+            }
+            _ => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+            }
+        }
+        i += 1;
+    }
+    elements
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,5 +180,15 @@ mod tests {
         assert_eq!(indent_json(r#""a{b},c""#), r#""a{b},c""#);
         assert_eq!(indent_json("[]"), "[]");
         assert_eq!(indent_json(r#"{"s":"héllo"}"#), "{\n  \"s\": \"héllo\"\n}");
+    }
+
+    #[test]
+    fn split_array_elements() {
+        assert_eq!(
+            split_json_array(r#"[{"a":1},[1,2],"x,y", 42 ]"#),
+            vec![r#"{"a":1}"#, "[1,2]", r#""x,y""#, "42"]
+        );
+        assert!(split_json_array("[]").is_empty());
+        assert!(split_json_array("{}").is_empty());
     }
 }
