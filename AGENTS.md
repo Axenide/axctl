@@ -12,7 +12,7 @@ Axctl is a single Rust binary (workspace `crates/axctl`) with daemon and CLI rol
   - Prefer this over bare `cargo test --workspace`: tray/watcher tests need an isolated session bus; on the ambient user bus they can time out acquiring the StatusNotifierWatcher name.
 - Format changed Rust files with `cargo fmt`. No lint/typecheck config or task is defined in this repo; do not invent one without checking first.
 - Release-style check: `cargo build --release -p axctl`, then run the artifact from an empty temp directory when changing embeds, `docs`, `skill`, or `source`.
-- Mango live verification uses a fake mmsg server (no live Mango session needed); see `MIGRATION.md`.
+- Mango verification uses a fake mmsg server (no live Mango session needed).
 - Nix: `nix build` (Rust `buildRustPackage` driven by `Cargo.lock`; no vendor hash to maintain).
 - There is no test CI workflow. `.github/workflows/release.yml` only builds release assets on `v*` tags.
 
