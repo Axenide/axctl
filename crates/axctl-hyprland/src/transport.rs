@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
+use std::time::Duration;
 
 use axctl_ipc::IpcError;
 use serde::Deserialize;
@@ -13,14 +14,26 @@ impl Hyprland {
     }
 
     pub(crate) fn dispatch(&self, cmd: &str) -> Result<String, IpcError> {
+        const MAX_RESPONSE_BYTES: u64 = 16 << 20;
         let _guard = self.dispatch_lock.lock().unwrap();
         let mut conn = UnixStream::connect(self.socket_path(".socket.sock"))
             .map_err(|e| IpcError::Message(e.to_string()))?;
+        conn.set_read_timeout(Some(Duration::from_secs(10)))
+            .map_err(|e| IpcError::Message(e.to_string()))?;
+        conn.set_write_timeout(Some(Duration::from_secs(10)))
+            .map_err(|e| IpcError::Message(e.to_string()))?;
         conn.write_all(cmd.as_bytes())
             .map_err(|e| IpcError::Message(e.to_string()))?;
-        let mut response = String::new();
-        conn.read_to_string(&mut response)
+        let mut response_bytes = Vec::new();
+        Read::by_ref(&mut conn)
+            .take(MAX_RESPONSE_BYTES + 1)
+            .read_to_end(&mut response_bytes)
             .map_err(|e| IpcError::Message(e.to_string()))?;
+        if response_bytes.len() as u64 > MAX_RESPONSE_BYTES {
+            return Err(IpcError::Message("response too large".to_string()));
+        }
+        let response = String::from_utf8(response_bytes)
+            .map_err(|_| IpcError::Message("stream did not contain valid UTF-8".to_string()))?;
         let trimmed = response.trim();
         if trimmed.starts_with("error:") || trimmed == "unknown request" {
             return Err(IpcError::Message(format!(

@@ -1,5 +1,6 @@
 use std::io::{BufReader, Write};
 use std::os::unix::net::UnixStream;
+use std::time::Duration;
 
 use axctl_ipc::IpcError;
 use axctl_protocol::{LimitedReader, MAX_REQUEST_BYTES, read_value};
@@ -108,6 +109,10 @@ impl Niri {
     pub(crate) fn request_raw(&self, req: &Value) -> Result<Value, IpcError> {
         let _guard = self.inner.mu.lock().unwrap();
         let mut conn = self.dial()?;
+        conn.set_read_timeout(Some(Duration::from_secs(10)))
+            .map_err(|e| IpcError::Message(e.to_string()))?;
+        conn.set_write_timeout(Some(Duration::from_secs(10)))
+            .map_err(|e| IpcError::Message(e.to_string()))?;
         self.write_request(&mut conn, req)?;
         let mut reader = LimitedReader::new(BufReader::new(conn), MAX_REQUEST_BYTES);
         let reply = read_reply_value(&mut reader)?;

@@ -2,7 +2,7 @@
 //! `pkg/ipc/mango/watches.go` and `subscribe.go`.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -365,20 +365,22 @@ pub(crate) fn open_watch_session(
 }
 
 fn read_loop(stream: UnixStream, tx: mpsc::SyncSender<InternalEvent>, done: Arc<AtomicBool>) {
+    let shutdown_stream = stream.try_clone().ok();
     let mut reader = BufReader::new(stream);
     loop {
         if done.load(Ordering::SeqCst) {
             return;
         }
-        let mut line = Vec::new();
-        match reader.read_until(b'\n', &mut line) {
-            Ok(0) => return,
-            Ok(_) => {}
-            Err(_) => return,
-        }
-        while line.last() == Some(&b'\n') || line.last() == Some(&b'\r') {
-            line.pop();
-        }
+        let line = match crate::client::read_capped_line(&mut reader) {
+            Ok(Some(line)) => line,
+            Ok(None) => return,
+            Err(_) => {
+                if let Some(stream) = &shutdown_stream {
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                }
+                return;
+            }
+        };
         if line.is_empty() {
             continue;
         }

@@ -1,4 +1,6 @@
 use std::collections::HashSet;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use axctl_ipc::{
     Layout, LayoutManager, LayoutSource, Layouts, Monitor, MonitorManager, Result,
@@ -166,11 +168,36 @@ fn parse_layouts_text(text: &str) -> Vec<Layout> {
     out
 }
 
+fn run_hyprctl_with_timeout(arg: &str) -> Option<std::process::Output> {
+    let mut child = Command::new("hyprctl")
+        .arg(arg)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => return None,
+        }
+    }
+    child.wait_with_output().ok()
+}
+
 fn hyprctl_subprocess_layouts() -> Option<Vec<String>> {
     // Mirrors the Go fallback loop, which tries `hyprctl -j` and then
     // `hyprctl layouts` as separate single-argument invocations.
     for arg in ["-j", "layouts"] {
-        let Ok(output) = std::process::Command::new("hyprctl").arg(arg).output() else {
+        let Some(output) = run_hyprctl_with_timeout(arg) else {
             continue;
         };
         if !output.status.success() {

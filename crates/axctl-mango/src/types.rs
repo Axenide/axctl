@@ -23,11 +23,17 @@ impl<'de> Deserialize<'de> for MangoBool {
                 Ok(MangoBool(false))
             }
             Some(serde_json::Value::Bool(true)) => Ok(MangoBool(true)),
-            Some(serde_json::Value::Number(n)) => Ok(MangoBool(
-                n.as_i64()
-                    .map(|i| i != 0)
-                    .unwrap_or(n.as_f64().map(|f| f != 0.0).unwrap_or(false)),
-            )),
+            Some(serde_json::Value::Number(n)) => {
+                if let Some(i) = n.as_i64() {
+                    Ok(MangoBool(i != 0))
+                } else if let Some(u) = n.as_u64() {
+                    Ok(MangoBool(u != 0))
+                } else {
+                    Err(serde::de::Error::custom(format!(
+                        "invalid Mango boolean {n}"
+                    )))
+                }
+            }
             Some(other) => Err(serde::de::Error::custom(format!(
                 "invalid Mango boolean {other}"
             ))),

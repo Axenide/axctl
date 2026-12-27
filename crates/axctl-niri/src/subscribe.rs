@@ -95,18 +95,6 @@ struct WindowOpened {
 }
 
 #[derive(Default, Deserialize)]
-struct WindowClosedData {
-    #[serde(default)]
-    id: u64,
-}
-
-#[derive(Default, Deserialize)]
-struct WindowFocusChanged {
-    #[serde(default)]
-    id: Option<u64>,
-}
-
-#[derive(Default, Deserialize)]
 struct LayoutsChanged {
     #[serde(default)]
     changes: Vec<[Value; 2]>,
@@ -159,7 +147,17 @@ impl Niri {
                 self.remember_window_sizes(&d.windows);
             }
             "WindowOpenedOrChanged" => {
-                let d: WindowOpened = serde_json::from_value(data.clone()).unwrap_or_default();
+                if data
+                    .get("window")
+                    .and_then(|window| window.get("id"))
+                    .and_then(|id| serde_json::from_value::<u64>(id.clone()).ok())
+                    .is_none()
+                {
+                    return;
+                }
+                let Ok(d) = serde_json::from_value::<WindowOpened>(data.clone()) else {
+                    return;
+                };
                 self.remember_window_sizes(std::slice::from_ref(&d.window));
                 let ws_output = self.event_workspace_output_map();
                 let window = crate::windows::to_ipc_window(
@@ -181,19 +179,32 @@ impl Niri {
                 event.window = Some(window);
             }
             "WindowClosed" => {
+                let Some(id) = data
+                    .get("id")
+                    .and_then(|id| serde_json::from_value::<u64>(id.clone()).ok())
+                else {
+                    return;
+                };
                 event.event_type = EventType::WindowClosed;
                 *typed = true;
-                let d: WindowClosedData = serde_json::from_value(data.clone()).unwrap_or_default();
-                self.forget_window_size(d.id);
-                event.window_id = d.id.to_string();
+                self.forget_window_size(id);
+                event.window_id = id.to_string();
             }
             "WindowFocusChanged" => {
-                event.event_type = EventType::WindowFocused;
-                *typed = true;
-                let d: WindowFocusChanged =
-                    serde_json::from_value(data.clone()).unwrap_or_default();
-                if let Some(id) = d.id {
+                let Some(id_value) = data.get("id") else {
+                    return;
+                };
+                if id_value.is_null() {
+                    // Explicit null means no window is focused; Go emits
+                    // the event with an empty window id in that case.
+                    event.event_type = EventType::WindowFocused;
+                    *typed = true;
+                } else if let Ok(id) = serde_json::from_value::<u64>(id_value.clone()) {
+                    event.event_type = EventType::WindowFocused;
+                    *typed = true;
                     event.window_id = id.to_string();
+                } else {
+                    return;
                 }
             }
             "WindowLayoutsChanged" => {

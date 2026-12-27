@@ -52,6 +52,59 @@ pub(crate) fn dial_mango(socket_path: &str) -> Result<MmsgConn, String> {
     })
 }
 
+pub(crate) const MAX_LINE_BYTES: usize = 1 << 20;
+
+/// Reads one newline-terminated line, capped at [`MAX_LINE_BYTES`].
+/// Returns `None` on EOF at a line boundary; a partial final line at
+/// EOF is returned as-is.
+pub(crate) fn read_capped_line<R: BufRead>(reader: &mut R) -> Result<Option<Vec<u8>>, String> {
+    let mut buf = Vec::new();
+    loop {
+        let mut consume_len = 0usize;
+        let mut found_newline = false;
+        let mut eof = false;
+        {
+            let available = loop {
+                match reader.fill_buf() {
+                    Ok(available) => break available,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e.to_string()),
+                }
+            };
+            if available.is_empty() {
+                eof = true;
+            } else if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+                found_newline = true;
+                consume_len = pos + 1;
+                if buf.len() + consume_len > MAX_LINE_BYTES {
+                    return Err(format!("mango line exceeds {MAX_LINE_BYTES} bytes"));
+                }
+                buf.extend_from_slice(&available[..consume_len]);
+            } else {
+                consume_len = available.len();
+                if buf.len() + consume_len > MAX_LINE_BYTES {
+                    return Err(format!("mango line exceeds {MAX_LINE_BYTES} bytes"));
+                }
+                buf.extend_from_slice(available);
+            }
+        }
+        if eof {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        reader.consume(consume_len);
+        if found_newline {
+            break;
+        }
+    }
+    while buf.last() == Some(&b'\n') || buf.last() == Some(&b'\r') {
+        buf.pop();
+    }
+    Ok(Some(buf))
+}
+
 fn looks_like_reply(line: &[u8]) -> bool {
     if line.first() != Some(&b'{') {
         return false;
@@ -135,18 +188,10 @@ impl MmsgConn {
     }
 
     fn read_line(&mut self) -> Result<Vec<u8>, String> {
-        let mut buf = Vec::new();
-        let n = self
-            .reader
-            .read_until(b'\n', &mut buf)
-            .map_err(|e| e.to_string())?;
-        if n == 0 {
-            return Err("unexpected EOF".to_string());
+        match read_capped_line(&mut self.reader)? {
+            Some(line) => Ok(line),
+            None => Err("unexpected EOF".to_string()),
         }
-        while buf.last() == Some(&b'\n') || buf.last() == Some(&b'\r') {
-            buf.pop();
-        }
-        Ok(buf)
     }
 }
 
