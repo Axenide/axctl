@@ -4,6 +4,7 @@
 //! category and owns subscribed-connection ordering.
 
 pub mod applications;
+pub mod audio;
 pub mod bluetooth;
 pub mod brightness;
 pub mod clipboard;
@@ -22,6 +23,7 @@ pub mod server;
 pub mod tray;
 
 pub use applications::{ApplicationHandler, IconHandler};
+pub use audio::AudioHandler;
 pub use bluetooth::BluetoothHandler;
 pub use brightness::BrightnessHandler;
 pub use clipboard::ClipboardHandler;
