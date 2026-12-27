@@ -1,5 +1,7 @@
+use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 
@@ -16,12 +18,49 @@ pub trait ToolRunner: Send + Sync {
 
 pub struct SystemToolRunner;
 
+const TOOL_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn run_with_timeout(name: &str, args: &[&str], timeout: Duration) -> Result<Output, String> {
+    let mut child = Command::new(name)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let mut stdout = Vec::new();
+                if let Some(mut pipe) = child.stdout.take() {
+                    let _ = pipe.read_to_end(&mut stdout);
+                }
+                let mut stderr = Vec::new();
+                if let Some(mut pipe) = child.stderr.take() {
+                    let _ = pipe.read_to_end(&mut stderr);
+                }
+                return Ok(Output {
+                    status,
+                    stdout,
+                    stderr,
+                });
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("{name} timed out after {}s", timeout.as_secs()));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(err) => return Err(err.to_string()),
+        }
+    }
+}
+
 impl ToolRunner for SystemToolRunner {
     fn output(&self, name: &str, args: &[&str]) -> Result<String, String> {
-        let output = Command::new(name)
-            .args(args)
-            .output()
-            .map_err(|e| e.to_string())?;
+        let output = run_with_timeout(name, args, TOOL_TIMEOUT)?;
         if !output.status.success() {
             return Err(format!("exit status {}", output.status.code().unwrap_or(1)));
         }
@@ -29,12 +68,9 @@ impl ToolRunner for SystemToolRunner {
     }
 
     fn run(&self, name: &str, args: &[&str]) -> Result<(), String> {
-        let status = Command::new(name)
-            .args(args)
-            .status()
-            .map_err(|e| e.to_string())?;
-        if !status.success() {
-            return Err(format!("exit status {}", status.code().unwrap_or(1)));
+        let output = run_with_timeout(name, args, TOOL_TIMEOUT)?;
+        if !output.status.success() {
+            return Err(format!("exit status {}", output.status.code().unwrap_or(1)));
         }
         Ok(())
     }

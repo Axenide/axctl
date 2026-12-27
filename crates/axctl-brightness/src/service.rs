@@ -1,5 +1,7 @@
+use std::any::Any;
 use std::collections::HashMap;
 use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::thread;
@@ -54,6 +56,16 @@ fn wait_done(token: &DoneToken) {
     let mut done = token.0.lock().unwrap();
     while !*done {
         done = token.1.wait(done).unwrap();
+    }
+}
+
+fn panic_message(payload: Box<dyn Any + Send>) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        format!("backend panicked: {message}")
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        format!("backend panicked: {message}")
+    } else {
+        "backend panicked".to_string()
     }
 }
 
@@ -456,6 +468,7 @@ impl Service {
             ApplyNow(DoneToken),
             Queued,
         }
+        let mut schedule_wait: Option<Duration> = None;
         let action = {
             let mut ws = writer.state.lock().unwrap();
             let idle = !ws.in_flight
@@ -481,16 +494,18 @@ impl Service {
                         })
                         .unwrap_or_default();
                     ws.timer_active = true;
-                    self.spawn_fire(writer.clone(), wait);
+                    schedule_wait = Some(wait);
                 }
                 Action::Queued
             }
         };
+        if let Some(wait) = schedule_wait {
+            self.spawn_fire(writer.clone(), wait);
+        }
         match action {
             Action::Queued => Ok(()),
             Action::ApplyNow(token) => {
-                let result = writer.backend.apply(&writer.device, value);
-                self.finish_apply(&writer, value, result.clone(), &token);
+                let result = self.apply_and_finish(&writer, value, &token);
                 wait_done(&token);
                 result.map_err(|e| e.to_string())
             }
@@ -499,10 +514,52 @@ impl Service {
 
     fn spawn_fire(&self, writer: Arc<DeviceWriter>, wait: Duration) {
         let service = self.clone_handle();
-        thread::spawn(move || {
+        let thread_writer = writer.clone();
+        let spawned = thread::Builder::new().spawn(move || {
             thread::sleep(wait);
-            service.fire_writer(writer);
+            service.fire_writer(thread_writer);
         });
+        if let Err(err) = spawned {
+            let mut ws = writer.state.lock().unwrap();
+            ws.timer_active = false;
+            ws.last_err = Some(err.to_string());
+        }
+    }
+
+    fn apply_and_finish(
+        &self,
+        writer: &Arc<DeviceWriter>,
+        value: f64,
+        token: &DoneToken,
+    ) -> Result<(), String> {
+        let result = match catch_unwind(AssertUnwindSafe(|| {
+            writer.backend.apply(&writer.device, value)
+        })) {
+            Ok(result) => result,
+            Err(payload) => Err(panic_message(payload)),
+        };
+        let finish_result = catch_unwind(AssertUnwindSafe(|| {
+            self.finish_apply(writer, value, result.clone(), token);
+        }));
+        match finish_result {
+            Ok(()) => result,
+            Err(payload) => {
+                let message = panic_message(payload);
+                {
+                    let mut ws = match writer.state.lock() {
+                        Ok(guard) => guard,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    ws.in_flight = false;
+                    ws.last_apply = Some(self.now());
+                    if ws.last_err.is_none() {
+                        ws.last_err = Some(message.clone());
+                    }
+                }
+                signal_done(token);
+                Err(message)
+            }
+        }
     }
 
     fn fire_writer(&self, writer: Arc<DeviceWriter>) {
@@ -519,8 +576,7 @@ impl Service {
             ws.done = Some(token.clone());
             (value, token)
         };
-        let result = writer.backend.apply(&writer.device, value);
-        self.finish_apply(&writer, value, result, &token);
+        let _ = self.apply_and_finish(&writer, value, &token);
         wait_done(&token);
     }
 
@@ -643,8 +699,7 @@ impl Service {
                     continue;
                 }
                 Step::Apply(value, token) => {
-                    let result = writer.backend.apply(&writer.device, value);
-                    self.finish_apply(writer, value, result.clone(), &token);
+                    let result = self.apply_and_finish(writer, value, &token);
                     wait_done(&token);
                     return result;
                 }
