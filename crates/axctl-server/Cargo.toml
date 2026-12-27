@@ -6,6 +6,7 @@ license.workspace = true
 description = "Daemon transport loop, request dispatch, and event broadcast"
 
 [dependencies]
+axctl-brightness.workspace = true
 axctl-config.workspace = true
 axctl-darkmode.workspace = true
 axctl-ipc.workspace = true

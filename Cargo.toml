@@ -7,6 +7,7 @@ edition = "2024"
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
+axctl-brightness = { path = "crates/axctl-brightness" }
 axctl-config = { path = "crates/axctl-config" }
 axctl-darkmode = { path = "crates/axctl-darkmode" }
 axctl-hyprland = { path = "crates/axctl-hyprland" }

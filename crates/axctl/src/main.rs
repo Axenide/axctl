@@ -273,6 +273,14 @@ fn run_daemon(custom_config: &str) -> i32 {
         axctl_server::Category::Darkmode,
         Arc::new(axctl_server::DarkmodeHandler::new()),
     );
+    let brightness_service = Arc::new(axctl_brightness::Service::new(Default::default()));
+    brightness_service.warm();
+    handlers.insert(
+        axctl_server::Category::Brightness,
+        Arc::new(axctl_server::BrightnessHandler::new(
+            brightness_service.clone(),
+        )),
+    );
     let server = Arc::new(Server::with_options(
         bundle.clone(),
         socket_path.clone(),
@@ -282,6 +290,18 @@ fn run_daemon(custom_config: &str) -> i32 {
         },
     ));
     server.start_event_watching();
+    {
+        let hub = server.hub();
+        brightness_service.set_on_change(Arc::new(move |key, value| {
+            let mut params = serde_json::Map::new();
+            params.insert("monitor".into(), serde_json::Value::String(key));
+            params.insert("value".into(), axctl_protocol::f64_value(value));
+            hub.broadcast(
+                "Event.BrightnessChanged",
+                Some(serde_json::Value::Object(params)),
+            );
+        }));
+    }
 
     println!("Starting axctl daemon on {}", socket_path.display());
 
@@ -376,6 +396,7 @@ fn run_daemon(custom_config: &str) -> i32 {
     if let Some(mut watcher) = watcher.take() {
         watcher.stop();
     }
+    brightness_service.close();
     let _ = std::fs::remove_file(&socket_path);
     0
 }
