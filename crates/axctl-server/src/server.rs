@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::{BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread;
 
@@ -115,6 +115,7 @@ pub struct Server {
     keymon_status: Option<Arc<dyn KeymonStatusProbe>>,
     max_request_bytes: usize,
     next_client_id: AtomicU64,
+    watch_started: AtomicBool,
 }
 
 /// Seeds the state cache from the live bundle (errors ignored, as in
@@ -173,6 +174,7 @@ impl Server {
             keymon_status: options.keymon_status,
             max_request_bytes: options.max_request_bytes.unwrap_or(MAX_REQUEST_BYTES),
             next_client_id: AtomicU64::new(1),
+            watch_started: AtomicBool::new(false),
         }
     }
 
@@ -364,5 +366,37 @@ impl Server {
 
     pub fn set_overview_open(&self, open: Option<bool>) {
         *self.overview_open.write().unwrap() = open;
+    }
+
+    pub(crate) fn init_cache(&self) {
+        init_cache(&self.bundle, &self.cache);
+    }
+
+    /// Subscribes to compositor events and starts the watch loop that
+    /// maintains the cache and broadcasts `Event.*` notifications.
+    /// Returns false when there is no event source or watching was
+    /// already started.
+    pub fn start_event_watching(self: &Arc<Self>) -> bool {
+        let Some(events) = &self.bundle.events else {
+            return false;
+        };
+        if self.watch_started.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        let receiver = match events.subscribe() {
+            Ok(receiver) => receiver,
+            Err(err) => {
+                println!("[Server] Error subscribing to events: {err}");
+                self.watch_started.store(false, Ordering::SeqCst);
+                return false;
+            }
+        };
+        let server = self.clone();
+        thread::spawn(move || {
+            for event in receiver {
+                server.handle_compositor_event(event);
+            }
+        });
+        true
     }
 }

@@ -5,6 +5,7 @@
 
 pub mod compositor;
 pub mod dispatch;
+pub mod events;
 pub mod hub;
 pub mod server;
 
@@ -16,6 +17,7 @@ pub use dispatch::{
     COMPOSITOR_PREFIXES, COMPOSITOR_SYSTEM_METHODS, Category, IDLE_ACTIONS, is_idle_action,
     method_requires_compositor, route_for_method,
 };
+pub use events::event_wire_params;
 pub use hub::{EventHub, StateDump};
 pub use server::{
     CategoryHandler, HandlerCtx, KeymonStatusProbe, Server, ServerOptions, ServiceStatusFlags,
