@@ -1,4 +1,5 @@
 pub mod bundled;
+pub mod clipboard;
 pub mod docs;
 pub mod goformat;
 pub mod json_text;
