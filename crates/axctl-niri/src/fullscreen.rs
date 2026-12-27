@@ -69,6 +69,7 @@ impl Niri {
                 .is_some_and(|at| at.elapsed() < crate::OUTPUT_SIZE_CACHE_TTL)
     }
 
+    #[allow(dead_code)]
     pub(crate) fn cached_output_sizes(&self) -> HashMap<String, [i64; 2]> {
         let (fresh, outputs) = {
             let fs = self.inner.fs.lock().unwrap();
@@ -117,6 +118,7 @@ impl Niri {
         outputs.unwrap_or_default()
     }
 
+    #[allow(dead_code)]
     pub(crate) fn workspace_output_map(&self) -> HashMap<String, String> {
         let (fresh, outputs) = {
             let fs = self.inner.fs.lock().unwrap();

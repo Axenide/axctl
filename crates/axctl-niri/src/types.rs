@@ -49,6 +49,7 @@ pub(crate) struct NiriWorkspace {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[allow(dead_code)]
 pub(crate) struct NiriOutputMode {
     #[serde(default)]
     pub(crate) width: u16,
@@ -77,6 +78,7 @@ pub(crate) struct NiriLogicalOutput {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[allow(dead_code)]
 pub(crate) struct NiriOutput {
     #[serde(default)]
     pub(crate) name: String,

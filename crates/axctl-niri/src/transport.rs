@@ -120,16 +120,6 @@ impl Niri {
         Ok(())
     }
 
-    pub(crate) fn typed<T: serde::de::DeserializeOwned>(&self, req: &Value) -> Result<T, IpcError> {
-        let ok = self.request_raw(req)?;
-        if ok.is_null() {
-            return Err(IpcError::Message(
-                "unexpected end of JSON input".to_string(),
-            ));
-        }
-        serde_json::from_value(ok).map_err(|e| IpcError::Message(e.to_string()))
-    }
-
     pub(crate) fn request_action(&self, action: Value) -> Result<(), IpcError> {
         self.request(&serde_json::json!({"Action": action}))
     }
