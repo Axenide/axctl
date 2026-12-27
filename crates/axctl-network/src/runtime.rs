@@ -3,11 +3,10 @@
 //! facade calls arrive as commands and reply over std channels.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_lite::StreamExt;
-use tokio::sync::mpsc as tokio_mpsc;
 use zbus::message::Type;
 use zbus::wire::OwnedVariant;
 use zbus::{Connection, MatchRule, MessageStream};
@@ -198,11 +197,50 @@ pub(crate) enum Command {
     },
 }
 
+pub(crate) const COMMAND_CHANNEL_CAPACITY: usize = 128;
+
+pub(crate) struct CommandEnvelope {
+    cancelled: Arc<AtomicBool>,
+    command: Command,
+}
+
+struct CancelGuard {
+    cancelled: Arc<AtomicBool>,
+    armed: bool,
+}
+
+impl CancelGuard {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for CancelGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.cancelled.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
 pub(crate) fn call<R>(
     inner: &ServiceInner,
     build: impl FnOnce(Reply<R>) -> Command,
 ) -> Result<R, String> {
+    call_with_timeout(inner, Duration::from_secs(180), build)
+}
+
+pub(crate) fn call_with_timeout<R>(
+    inner: &ServiceInner,
+    timeout: Duration,
+    build: impl FnOnce(Reply<R>) -> Command,
+) -> Result<R, String> {
     let (tx, rx) = std::sync::mpsc::channel();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let mut guard = CancelGuard {
+        cancelled: cancelled.clone(),
+        armed: true,
+    };
     let command = build(Reply::Std(tx));
     let sender = inner
         .backend_tx
@@ -210,13 +248,31 @@ pub(crate) fn call<R>(
         .unwrap()
         .clone()
         .ok_or_else(|| format!("{ERR_UNAVAILABLE}: network backend closed"))?;
-    sender
-        .send(command)
-        .map_err(|_| format!("{ERR_UNAVAILABLE}: network backend closed"))?;
-    match rx.recv_timeout(Duration::from_secs(180)) {
-        Ok(result) => result,
-        Err(_) => Err("context deadline exceeded".to_string()),
+    let deadline = Instant::now() + timeout;
+    let mut envelope = CommandEnvelope { cancelled, command };
+    loop {
+        match sender.try_send(envelope) {
+            Ok(()) => break,
+            Err(std::sync::mpsc::TrySendError::Full(returned)) => {
+                envelope = returned;
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err("context deadline exceeded".to_string());
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(1)));
+            }
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
+                return Err(format!("{ERR_UNAVAILABLE}: network backend closed"));
+            }
+        }
     }
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let result = match rx.recv_timeout(remaining) {
+        Ok(result) => result,
+        Err(_) => return Err("context deadline exceeded".to_string()),
+    };
+    guard.disarm();
+    result
 }
 
 async fn run_blocking<T>(
@@ -244,7 +300,7 @@ fn sleep_while_shutdown(shutdown: &std::sync::atomic::AtomicBool, duration: Dura
 
 pub(crate) fn run_runtime(
     inner: Arc<ServiceInner>,
-    mut rx: tokio_mpsc::UnboundedReceiver<Command>,
+    rx: std::sync::mpsc::Receiver<CommandEnvelope>,
 ) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -263,8 +319,19 @@ pub(crate) fn run_runtime(
             observer_watch_started: false,
             wpa_watch_started: false,
         };
-        while let Some(command) = rx.recv().await {
-            match command {
+        loop {
+            let envelope = match rx.try_recv() {
+                Ok(envelope) => envelope,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                    continue;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+            };
+            if envelope.cancelled.load(Ordering::SeqCst) {
+                continue;
+            }
+            match envelope.command {
                 Command::Probe { kind, reply } => {
                     let result = async {
                         match kind {

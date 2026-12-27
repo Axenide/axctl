@@ -6,8 +6,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tokio::sync::mpsc as tokio_mpsc;
-
 use crate::rfkill::RfkillBackend;
 use crate::runtime::{self, Command, ProbeKind};
 use crate::types::{
@@ -101,7 +99,7 @@ pub(crate) struct State {
 
 pub(crate) struct ServiceInner {
     pub state: std::sync::Mutex<State>,
-    pub backend_tx: std::sync::Mutex<Option<tokio_mpsc::UnboundedSender<Command>>>,
+    pub backend_tx: std::sync::Mutex<Option<std::sync::mpsc::SyncSender<runtime::CommandEnvelope>>>,
     pub shutdown: Arc<AtomicBool>,
 }
 
@@ -180,7 +178,9 @@ impl Service {
             rfkill: RfkillBackend::default(),
         });
         if !disabled {
-            let (tx, rx) = tokio_mpsc::unbounded_channel::<Command>();
+            let (tx, rx) = std::sync::mpsc::sync_channel::<runtime::CommandEnvelope>(
+                runtime::COMMAND_CHANNEL_CAPACITY,
+            );
             *inner.backend_tx.lock().unwrap() = Some(tx);
             let thread_inner = inner.clone();
             let handle = std::thread::spawn(move || runtime::run_runtime(thread_inner, rx));
@@ -235,7 +235,9 @@ impl Service {
 
     pub fn close(&self) -> Result<(), String> {
         self.inner.shutdown.store(true, Ordering::SeqCst);
-        let _ = runtime::call::<()>(&self.inner, |reply| Command::Shutdown { reply });
+        let _ = runtime::call_with_timeout::<()>(&self.inner, Duration::from_secs(5), |reply| {
+            Command::Shutdown { reply }
+        });
         if let Some(handle) = self.thread.lock().unwrap().take() {
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
