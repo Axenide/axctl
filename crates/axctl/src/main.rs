@@ -75,7 +75,14 @@ fn run(args: &[String]) -> i32 {
     }
 
     match remaining[0].as_str() {
-        "daemon" => run_daemon(&custom_config),
+        "daemon" => {
+            // Release the stdio locks: daemon threads print from many
+            // threads, and holding stdout()/stderr() locks here would
+            // block every println!/eprintln! outside the main thread.
+            drop(stdout);
+            drop(stderr);
+            run_daemon(&custom_config)
+        }
         "subscribe" => run_subscribe(),
         "media" => run_media_cli(&remaining[1..], &mut stdout, &mut stderr),
         "clipboard" => {
@@ -210,15 +217,29 @@ struct Detected {
 
 fn detect_compositor() -> (Detected, Option<String>) {
     if mango_session_detected() {
-        // Mango adapter lands later; a Mango session tries Mango only.
-        return (
-            Detected {
-                bundle: Bundle::default(),
-                type_name: None,
-                descriptor: None,
-            },
-            Some("MANGO_INSTANCE_SIGNATURE not set".to_string()),
-        );
+        // A Mango session tries Mango only.
+        return match axctl_mango::Mango::new() {
+            Ok(mango) => {
+                let instance = Arc::new(mango);
+                let descriptor: Arc<dyn axctl_ipc::BackendDescriptor> = instance.clone();
+                (
+                    Detected {
+                        bundle: instance.bundle(),
+                        type_name: Some("*mango.Mango"),
+                        descriptor: Some(descriptor),
+                    },
+                    None,
+                )
+            }
+            Err(err) => (
+                Detected {
+                    bundle: Bundle::default(),
+                    type_name: None,
+                    descriptor: None,
+                },
+                Some(err),
+            ),
+        };
     }
     if let Ok(hyprland) = axctl_hyprland::Hyprland::new() {
         let instance = Arc::new(hyprland);
@@ -239,6 +260,18 @@ fn detect_compositor() -> (Detected, Option<String>) {
             Detected {
                 bundle: instance.bundle(),
                 type_name: Some("*niri.Niri"),
+                descriptor: Some(descriptor),
+            },
+            None,
+        );
+    }
+    if let Ok(mango) = axctl_mango::Mango::new() {
+        let instance = Arc::new(mango);
+        let descriptor: Arc<dyn axctl_ipc::BackendDescriptor> = instance.clone();
+        return (
+            Detected {
+                bundle: instance.bundle(),
+                type_name: Some("*mango.Mango"),
                 descriptor: Some(descriptor),
             },
             None,
@@ -293,6 +326,10 @@ fn run_daemon(custom_config: &str) -> i32 {
     renderers.insert(
         "niri".to_string(),
         Arc::new(axctl_niri::Niri::headless()) as Arc<dyn axctl_ipc::BackendDescriptor>,
+    );
+    renderers.insert(
+        "mango".to_string(),
+        Arc::new(axctl_mango::Mango::headless()) as Arc<dyn axctl_ipc::BackendDescriptor>,
     );
     let _ = &detected.descriptor;
 
