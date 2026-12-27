@@ -27,6 +27,13 @@ pub struct HandlerCtx {
     pub cache: Arc<StateCache>,
     pub hub: EventHub,
     pub overview_open: Arc<RwLock<Option<bool>>>,
+    pub keymon_status: Option<Arc<dyn KeymonStatusProbe>>,
+}
+
+/// Narrow port for `System.KeymonStatus`, supplied by the keymon
+/// context through the composition root.
+pub trait KeymonStatusProbe: Send + Sync {
+    fn status_json(&self) -> Box<RawValue>;
 }
 
 /// One service category (for example `Window.`): the server routes by
@@ -92,6 +99,7 @@ pub struct ServerOptions {
     pub handlers: HashMap<Category, Arc<dyn CategoryHandler>>,
     pub idle_handler: Option<Arc<dyn CategoryHandler>>,
     pub status_probe: Option<Arc<dyn ServiceStatusProbe>>,
+    pub keymon_status: Option<Arc<dyn KeymonStatusProbe>>,
     pub max_request_bytes: Option<usize>,
 }
 
@@ -104,8 +112,34 @@ pub struct Server {
     handlers: HashMap<Category, Arc<dyn CategoryHandler>>,
     idle_handler: Option<Arc<dyn CategoryHandler>>,
     status_probe: Arc<dyn ServiceStatusProbe>,
+    keymon_status: Option<Arc<dyn KeymonStatusProbe>>,
     max_request_bytes: usize,
     next_client_id: AtomicU64,
+}
+
+/// Seeds the state cache from the live bundle (errors ignored, as in
+/// Go's `initCache`).
+fn init_cache(bundle: &Bundle, cache: &StateCache) {
+    if let Some(windows) = &bundle.windows {
+        if let Ok(list) = windows.list_windows() {
+            cache.set_windows(list);
+        }
+        if let Ok(active_id) = windows.active_window() {
+            if !active_id.is_empty() {
+                cache.mark_window_focused(&active_id);
+            }
+        }
+    }
+    if let Some(workspaces) = &bundle.workspaces {
+        if let Ok(list) = workspaces.list_workspaces() {
+            cache.set_workspaces(list);
+        }
+    }
+    if let Some(monitors) = &bundle.monitors {
+        if let Ok(list) = monitors.list_monitors() {
+            cache.set_monitors(list);
+        }
+    }
 }
 
 enum DispatchOutcome {
@@ -122,6 +156,9 @@ impl Server {
         let cache = Arc::new(StateCache::new());
         let overview_open = Arc::new(RwLock::new(None));
         let hub = EventHub::new(cache.clone(), overview_open.clone());
+        if !bundle.is_zero() {
+            init_cache(&bundle, &cache);
+        }
         Self {
             bundle,
             socket_path,
@@ -133,6 +170,7 @@ impl Server {
             status_probe: options
                 .status_probe
                 .unwrap_or_else(|| Arc::new(StaticServiceStatusProbe::default())),
+            keymon_status: options.keymon_status,
             max_request_bytes: options.max_request_bytes.unwrap_or(MAX_REQUEST_BYTES),
             next_client_id: AtomicU64::new(1),
         }
@@ -156,6 +194,7 @@ impl Server {
             cache: self.cache.clone(),
             hub: self.hub.clone(),
             overview_open: self.overview_open.clone(),
+            keymon_status: self.keymon_status.clone(),
         }
     }
 
@@ -215,7 +254,13 @@ impl Server {
         };
         let outcome = match handler {
             Some(handler) => handler.handle(&self.ctx(), action, req.params.as_deref()),
-            None => Err(ERR_NOT_SUPPORTED.to_string()),
+            None => {
+                if category == Category::System && is_idle_action(action) {
+                    Err("Idle management not supported on this session".to_string())
+                } else {
+                    Err(ERR_NOT_SUPPORTED.to_string())
+                }
+            }
         };
         DispatchOutcome::Respond(match outcome {
             Ok(result) => Response::from_outcome(id, true, result, None),

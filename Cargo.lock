@@ -68,6 +68,7 @@ name = "axctl-server"
 version = "0.1.0"
 dependencies = [
  "axctl-ipc",
+ "axctl-ipc-mock",
  "axctl-protocol",
  "axctl-transport",
  "serde",

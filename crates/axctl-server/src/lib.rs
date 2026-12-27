@@ -3,16 +3,21 @@
 //! routes `Category.Action` requests to the handler that owns the
 //! category and owns subscribed-connection ordering.
 
+pub mod compositor;
 pub mod dispatch;
 pub mod hub;
 pub mod server;
 
+pub use compositor::{
+    LayoutHandler, MonitorHandler, SystemHandler, WindowHandler, WorkspaceHandler,
+    compositor_handlers,
+};
 pub use dispatch::{
     COMPOSITOR_PREFIXES, COMPOSITOR_SYSTEM_METHODS, Category, IDLE_ACTIONS, is_idle_action,
     method_requires_compositor, route_for_method,
 };
 pub use hub::{EventHub, StateDump};
 pub use server::{
-    CategoryHandler, HandlerCtx, Server, ServerOptions, ServiceStatusFlags, ServiceStatusProbe,
-    StaticServiceStatusProbe,
+    CategoryHandler, HandlerCtx, KeymonStatusProbe, Server, ServerOptions, ServiceStatusFlags,
+    ServiceStatusProbe, StaticServiceStatusProbe,
 };
