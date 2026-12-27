@@ -47,12 +47,12 @@ Build/test during migration:
 | `axctl-config` (types/paths/loader/state Plan-Commit/handler/apply/watcher) | Done |
 | Compositor handlers Window/Workspace/Monitor/Layout/System/Config | Done (Config handler registered in daemon) |
 | niri adapter (JSON-RPC socket, events, KDL generator) | Done (fake-socket tests; no live niri session here) |
-| Services: darkmode, brightness (sysfs+DDC, live-verified), applications+icons (live-verified), keymon, mpris (zbus, live-verified), notifications (zbus server, private-bus verified), tray (zbus watcher server, private-bus verified byte-identical vs Go), bluetooth (BlueZ system-bus backend + pairing agent prompts, live-verified byte-identical vs Go on the real adapter) | Done |
+| Services: darkmode, brightness (sysfs+DDC, live-verified), applications+icons (live-verified), keymon, mpris (zbus, live-verified), notifications (zbus server, private-bus verified), tray (zbus watcher server, private-bus verified byte-identical vs Go), bluetooth (BlueZ system-bus backend + pairing agent prompts, live-verified byte-identical vs Go on the real adapter), audio (pure-Rust native Pulse protocol client port, live-verified byte-identical snapshots vs Go on pipewire-pulse) | Done |
 | Hyprland adapter (IPC, events+geometry poll, generators) | Done, live-verified |
 | Mock compositor (`axctl-ipc-mock`) | Done |
 | Mango adapter (+ dwl-ipc Wayland) | Pending |
 | Wayland client contexts: idle (ext-idle-notify, idle-inhibit, layer-shell overlay mapping; live-verified byte-identical vs Go on Hyprland), clipboard manager (generated ext/wlr data-control bindings replace the hand-rolled wire codec; encrypted history + Secret Service keyring; live-verified byte-identical vs Go incl. external capture via wl-copy/wl-paste), screenshot (wlr-screencopy + ext-image-copy-capture + Hyprland export via vendored XML generation; pixel-identical frames vs Go on Hyprland, PNG encoder differs) | Done |
-| Services: network, audio (Pulse) | Pending (CLI sides for media/clipboard/screenshot/bluetooth are done) |
+| Services: network | Pending (CLI sides for media/clipboard/screenshot/bluetooth are done) |
 | `Service.Status` availability flags | Pending service wiring (currently all false) |
 | Nix packaging (`flake.nix` rust build, vendorHash) | Pending |
 
