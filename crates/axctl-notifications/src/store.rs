@@ -282,8 +282,18 @@ pub(crate) fn set_do_not_disturb(core: &Core, enabled: bool) {
 
 #[derive(Serialize, Deserialize)]
 struct Persisted {
+    // Go wrote a nil slice as JSON null for an empty history.
+    #[serde(default, deserialize_with = "de_history")]
     history: Vec<Notification>,
     dnd: bool,
+}
+
+fn de_history<'de, D>(deserializer: D) -> Result<Vec<Notification>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let history = Option::<Vec<Notification>>::deserialize(deserializer)?;
+    Ok(history.unwrap_or_default())
 }
 
 struct PersistSnapshot {
@@ -699,5 +709,25 @@ fn scheduler_loop(shared: Arc<SchedulerShared>, core: Weak<Core>) {
             return;
         };
         expire_notification(&core, id as u32, generation, deadline);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn persisted_accepts_go_null_history() {
+        let persisted: Persisted = serde_json::from_str(r#"{"history":null,"dnd":true}"#).unwrap();
+        assert!(persisted.history.is_empty());
+        assert!(persisted.dnd);
+    }
+
+    #[test]
+    fn persisted_accepts_empty_and_missing_history() {
+        let persisted: Persisted = serde_json::from_str(r#"{"history":[],"dnd":false}"#).unwrap();
+        assert!(persisted.history.is_empty());
+        let persisted: Persisted = serde_json::from_str(r#"{"dnd":false}"#).unwrap();
+        assert!(persisted.history.is_empty());
     }
 }
