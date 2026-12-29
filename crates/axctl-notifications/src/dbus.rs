@@ -78,16 +78,12 @@ impl NotificationsIface {
         input.resident = store::hint_bool(hints.get("resident")).unwrap_or(false);
         input.transient = store::hint_bool(hints.get("transient")).unwrap_or(false);
 
-        let mut expire_timeout = expire_timeout;
-        if expire_timeout < -1 {
-            expire_timeout = -1;
-        }
-        if expire_timeout == -1 || expire_timeout == 0 {
-            expire_timeout = 5000;
-            if input.urgency == 2 {
-                expire_timeout = 0;
-            }
-        }
+        let expire_timeout = normalize_expire_timeout(
+            expire_timeout,
+            urgency,
+            input.resident,
+            !input.actions.is_empty(),
+        );
         input.timeout = expire_timeout;
         let core = self.core.clone();
         let result = tokio::task::spawn_blocking(move || {
@@ -183,6 +179,24 @@ impl NotificationsIface {
         id: u32,
         action_key: String,
     ) -> Result<(), zbus::Error>;
+}
+
+pub(crate) fn normalize_expire_timeout(
+    expire_timeout: i32,
+    urgency: u8,
+    resident: bool,
+    has_actions: bool,
+) -> i32 {
+    if expire_timeout < -1 {
+        return normalize_expire_timeout(-1, urgency, resident, has_actions);
+    }
+    if expire_timeout == -1 {
+        if urgency == 2 || resident || has_actions {
+            return 0;
+        }
+        return 5000;
+    }
+    expire_timeout
 }
 
 /// Starts the D-Bus server thread. Returns Err with the same semantics
@@ -352,5 +366,26 @@ async fn serve_loop(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_expire_timeout;
+
+    #[test]
+    fn expire_timeout_defaults() {
+        assert_eq!(normalize_expire_timeout(-1, 1, false, false), 5000);
+        assert_eq!(normalize_expire_timeout(-1, 1, false, true), 0);
+        assert_eq!(normalize_expire_timeout(-1, 1, true, false), 0);
+        assert_eq!(normalize_expire_timeout(-1, 2, false, false), 0);
+        assert_eq!(normalize_expire_timeout(-99, 1, false, false), 5000);
+    }
+
+    #[test]
+    fn expire_timeout_explicit_values_pass_through() {
+        assert_eq!(normalize_expire_timeout(0, 1, false, false), 0);
+        assert_eq!(normalize_expire_timeout(0, 1, false, true), 0);
+        assert_eq!(normalize_expire_timeout(1234, 1, false, true), 1234);
     }
 }

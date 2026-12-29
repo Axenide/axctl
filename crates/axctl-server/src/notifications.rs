@@ -142,12 +142,13 @@ impl CategoryHandler for NotificationHandler {
                 map.insert("id".into(), Value::from(id));
                 Ok(Some(raw_value(&Value::Object(map))))
             }
-            "Close" | "Dismiss" | "Delete" => {
+            "Close" | "Dismiss" | "Delete" | "Hide" => {
                 let p: IdParams = decode(params)?;
                 let service = self.service()?;
                 match action {
                     "Dismiss" => service.dismiss(p.id),
                     "Delete" => service.delete(p.id),
+                    "Hide" => service.hide(p.id),
                     _ => service.close_user(p.id),
                 }
                 Ok(None)

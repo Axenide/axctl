@@ -529,7 +529,10 @@ pub fn build_rpc_params(
                 }
             }
         }
-        "Notification.Dismiss" | "Notification.Close" | "Notification.Delete" => {
+        "Notification.Dismiss"
+        | "Notification.Close"
+        | "Notification.Delete"
+        | "Notification.Hide" => {
             if has(1) {
                 match scan_u32(arg(1).unwrap()) {
                     Some(id) => {

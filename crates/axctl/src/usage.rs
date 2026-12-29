@@ -51,6 +51,7 @@ Commands:
     list                    List notification history
     active                  List active notifications
     dismiss <id>            Dismiss an active notification
+    hide <id>               Hide the popup, keep the notification open
 
   media <action> [args]     List, inspect, and control MPRIS players (see media --help)
   clipboard <action>       Copy, paste, and query clipboard history (see clipboard --help)
