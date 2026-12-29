@@ -875,6 +875,17 @@ mod tests {
     }
 
     #[test]
+    fn bare_image_name_without_cache_file_stays_raw_on_serve() {
+        let (service, dir) = test_service();
+        let mut input = input("bare-icon");
+        input.image = "some-icon-name.png".to_string();
+        service.notify_internal(input).unwrap();
+        assert_eq!(service.snapshot()[0].image, "some-icon-name.png");
+        assert_eq!(service.active()[0].image, "some-icon-name.png");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn load_migration_reduces_already_cached_absolute_path() {
         let (service, dir) = test_service();
         let mut input = input("legacy");

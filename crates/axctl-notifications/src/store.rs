@@ -824,11 +824,10 @@ fn is_bare_filename(value: &str) -> bool {
 
 pub(crate) fn resolve_image_for_serve(core: &Core, notification: &mut Notification) {
     if is_bare_filename(&notification.image) {
-        notification.image = core
-            .image_dir
-            .join(&notification.image)
-            .to_string_lossy()
-            .into_owned();
+        let cached = core.image_dir.join(&notification.image);
+        if cached.is_file() {
+            notification.image = cached.to_string_lossy().into_owned();
+        }
     }
 }
 
