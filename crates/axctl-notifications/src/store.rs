@@ -1,8 +1,9 @@
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap, HashMap};
-use std::io::{Read, Write};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -20,6 +21,8 @@ pub(crate) fn now_millis() -> i64 {
 }
 
 pub(crate) fn publish(core: &Core, event: Event) {
+    let mut event = event;
+    resolve_image_for_serve(core, &mut event.notification);
     let mut listeners = core.listeners.lock().unwrap();
     listeners.retain(|slot| match slot.sender.try_send(event.clone()) {
         Ok(()) => true,
@@ -86,6 +89,10 @@ fn insert_locked(
     if input.time == 0 {
         input.time = now_millis();
     }
+    if core.state.lock().unwrap().closed {
+        return Err(NotificationError::Closed);
+    }
+    normalize_input_image(core, &mut input.image)?;
     let (id, snapshot, backup) = {
         let mut state = core.state.lock().unwrap();
         if state.closed {
@@ -154,6 +161,7 @@ fn insert_locked(
             reason: 0,
         },
     );
+    gc_unreferenced_images(core);
     Ok(id)
 }
 
@@ -418,6 +426,7 @@ pub(crate) fn delete(core: &Core, id: u32) -> Result<(), NotificationError> {
             reason: 0,
         },
     );
+    gc_unreferenced_images(core);
     Ok(())
 }
 
@@ -441,6 +450,7 @@ pub(crate) fn clear_history(core: &Core) -> Result<(), NotificationError> {
             ..Default::default()
         },
     );
+    gc_unreferenced_images(core);
     Ok(())
 }
 
@@ -475,6 +485,7 @@ pub(crate) fn clear_all(core: &Core) -> Result<(), NotificationError> {
             ..Default::default()
         },
     );
+    gc_unreferenced_images(core);
     Ok(())
 }
 
@@ -523,7 +534,9 @@ struct PersistSnapshot {
 }
 
 const MAX_STATE_FILE_SIZE: u64 = 64 * 1024 * 1024;
+// Maximum unreferenced cached images retained beyond the grace window.
 const MAX_IMAGE_FILES: usize = 512;
+const IMAGE_GC_GRACE: Duration = Duration::from_secs(60);
 
 fn snapshot_state(state: &mut crate::State) -> PersistSnapshot {
     state.persist_seq = state.persist_seq.wrapping_add(1);
@@ -632,6 +645,54 @@ pub(crate) fn load(core: &Core) {
                 state.next_id = 1;
             }
         }
+    }
+}
+
+pub(crate) fn migrate_legacy_images(core: &Core) {
+    let _guard = core.mutation_lock.lock().unwrap();
+    let (snapshot, backup) = {
+        let mut state = core.state.lock().unwrap();
+        let backup = backup_state(&state);
+        let mut changed = false;
+        for entry in state.history.iter_mut() {
+            let raw = entry.image.clone();
+            if raw.is_empty() || is_bare_filename(&raw) {
+                continue;
+            }
+            let path = Path::new(&raw);
+            if !path.is_absolute() {
+                continue;
+            }
+            if path.parent() == Some(core.image_dir.as_path()) {
+                if let Some(name) = path.file_name() {
+                    entry.image = name.to_string_lossy().into_owned();
+                    changed = true;
+                }
+                continue;
+            }
+            match cache_image_from_path(core, path) {
+                Ok(Some(name)) => {
+                    entry.image = name;
+                    changed = true;
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    eprintln!(
+                        "[notifications] migrate legacy image {}: {err}",
+                        path.display()
+                    )
+                }
+            }
+        }
+        if !changed {
+            return;
+        }
+        let snapshot = snapshot_state(&mut state);
+        (snapshot, backup)
+    };
+    if let Err(err) = save_snapshot(core, snapshot) {
+        restore_state(core, backup);
+        eprintln!("[notifications] persist migrated images: {err}");
     }
 }
 
@@ -757,6 +818,165 @@ pub(crate) fn parse_image_data(variant: &OwnedVariant) -> Result<ImageData, Stri
     })
 }
 
+fn is_bare_filename(value: &str) -> bool {
+    !value.is_empty() && !value.contains('/') && !value.contains('\\')
+}
+
+pub(crate) fn resolve_image_for_serve(core: &Core, notification: &mut Notification) {
+    if is_bare_filename(&notification.image) {
+        notification.image = core
+            .image_dir
+            .join(&notification.image)
+            .to_string_lossy()
+            .into_owned();
+    }
+}
+
+pub(crate) fn image_ext_by_magic(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        Some("png")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("jpg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else if bytes.starts_with(b"BM") {
+        Some("bmp")
+    } else if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
+        Some("ico")
+    } else {
+        None
+    }
+}
+
+fn sanitize_image_ext(ext: &str) -> Option<String> {
+    let lowered = ext.trim().trim_start_matches('.').to_lowercase();
+    if (1..=8).contains(&lowered.len()) && lowered.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        Some(lowered)
+    } else {
+        None
+    }
+}
+
+fn read_cacheable_image(path: &Path) -> Option<Vec<u8>> {
+    let metadata = std::fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_IMAGE_SIZE as u64 {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() > MAX_IMAGE_SIZE || image_ext_by_magic(&bytes).is_none() {
+        return None;
+    }
+    Some(bytes)
+}
+
+fn cache_image_from_path(core: &Core, path: &Path) -> Result<Option<String>, String> {
+    let Some(bytes) = read_cacheable_image(path) else {
+        return Ok(None);
+    };
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .and_then(sanitize_image_ext)
+        .or_else(|| image_ext_by_magic(&bytes).map(|e| e.to_string()))
+        .unwrap_or_else(|| "img".to_string());
+    Ok(Some(save_image_bytes(core, &bytes, &ext)?))
+}
+
+pub(crate) fn normalize_input_image(
+    core: &Core,
+    image: &mut String,
+) -> Result<(), NotificationError> {
+    if image.is_empty() || is_bare_filename(image) {
+        return Ok(());
+    }
+    let raw = image.clone();
+    let path = Path::new(&raw);
+    if !path.is_absolute() {
+        return Ok(());
+    }
+    if path.parent() == Some(core.image_dir.as_path()) {
+        if let Some(name) = path.file_name() {
+            *image = name.to_string_lossy().into_owned();
+        }
+        return Ok(());
+    }
+    match cache_image_from_path(core, path) {
+        Ok(Some(name)) => {
+            *image = name;
+            Ok(())
+        }
+        Ok(None) => Ok(()),
+        Err(err) => Err(NotificationError::Persistence(err)),
+    }
+}
+
+static IMAGE_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn save_image_bytes(core: &Core, bytes: &[u8], ext: &str) -> Result<String, String> {
+    let ext = sanitize_image_ext(ext)
+        .or_else(|| image_ext_by_magic(bytes).map(|e| e.to_string()))
+        .unwrap_or_else(|| "img".to_string());
+    let hash: [u8; 32] = sha2::Sha256::digest(bytes).into();
+    let name = format!("{}.{}", hex::encode(hash), ext);
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&core.image_dir)
+        .map_err(|e| e.to_string())?;
+    let final_path = core.image_dir.join(&name);
+    if final_path.is_file() {
+        return Ok(name);
+    }
+    let mut attempt = 0u32;
+    loop {
+        attempt += 1;
+        if attempt > 1000 {
+            return Err("could not create temporary notification image file".to_string());
+        }
+        let counter = IMAGE_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp_path = core
+            .image_dir
+            .join(format!(".tmp-{}-{counter}-{nanos}", std::process::id()));
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp_path)
+        {
+            Ok(file) => file,
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err.to_string()),
+        };
+        let write_result = file.write_all(bytes).and_then(|_| file.sync_all());
+        drop(file);
+        if let Err(err) = write_result {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err.to_string());
+        }
+        match std::fs::rename(&tmp_path, &final_path) {
+            Ok(()) => break,
+            Err(err) if final_path.is_file() => {
+                let _ = std::fs::remove_file(&tmp_path);
+                let _ = err;
+                break;
+            }
+            Err(err) => {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(err.to_string());
+            }
+        }
+    }
+    let dir_file = std::fs::File::open(&core.image_dir).map_err(|e| e.to_string())?;
+    dir_file.sync_all().map_err(|e| e.to_string())?;
+    Ok(name)
+}
+
 pub(crate) fn image_from_hints(
     core: &Core,
     hints: &HashMap<String, OwnedVariant>,
@@ -765,8 +985,14 @@ pub(crate) fn image_from_hints(
         if let Some(value) = hint_string(hints.get(key)).filter(|v| !v.is_empty()) {
             let value = value.strip_prefix("file://").unwrap_or(&value).to_string();
             let path = std::path::Path::new(&value);
-            if path.is_absolute() && path.is_file() {
-                return Ok(value);
+            if path.is_absolute() {
+                match cache_image_from_path(core, path) {
+                    Ok(Some(name)) => return Ok(name),
+                    Ok(None) => {}
+                    Err(err) => {
+                        eprintln!("[notifications] cache image hint {}: {err}", path.display())
+                    }
+                }
             }
         }
     }
@@ -821,33 +1047,35 @@ pub(crate) fn save_image_data(core: &Core, data: &ImageData) -> Result<String, S
     if encoded.len() > MAX_IMAGE_SIZE {
         return Err("encoded notification image is too large".to_string());
     }
-    let hash: [u8; 32] = sha2::Sha256::digest(&encoded).into();
-    let name = format!("{}.png", hex::encode(hash));
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&core.image_dir)
-        .map_err(|e| e.to_string())?;
-    let path = core.image_dir.join(&name);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&path)
-        .map_err(|e| e.to_string())?;
-    file.write_all(&encoded).map_err(|e| e.to_string())?;
-    drop(file);
-    prune_image_dir(&core.image_dir, &path);
-    Ok(path.to_string_lossy().into_owned())
+    save_image_bytes(core, &encoded, "png")
 }
 
-fn prune_image_dir(dir: &Path, keep: &Path) {
+pub(crate) fn referenced_image_names(state: &crate::State, image_dir: &Path) -> HashSet<String> {
+    let mut referenced = HashSet::new();
+    for notification in state.active.values().chain(state.history.iter()) {
+        let image = &notification.image;
+        if image.is_empty() {
+            continue;
+        }
+        if is_bare_filename(image) {
+            referenced.insert(image.clone());
+            continue;
+        }
+        let path = Path::new(image);
+        if path.is_absolute() && path.parent() == Some(image_dir) {
+            if let Some(name) = path.file_name() {
+                referenced.insert(name.to_string_lossy().into_owned());
+            }
+        }
+    }
+    referenced
+}
+
+pub(crate) fn prune_image_dir(dir: &Path, referenced: &HashSet<String>, now: SystemTime) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(_) => return,
     };
-    let mut total = 0usize;
     let mut candidates: Vec<(SystemTime, std::path::PathBuf)> = Vec::new();
     for entry in entries {
         let Ok(entry) = entry else { continue };
@@ -857,25 +1085,37 @@ fn prune_image_dir(dir: &Path, keep: &Path) {
         if !metadata.is_file() {
             continue;
         }
-        total += 1;
-        let path = entry.path();
-        if path == keep {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_temp = name.starts_with(".tmp-");
+        if referenced.contains(&name) && !is_temp {
             continue;
         }
-        if let Ok(modified) = metadata.modified() {
-            candidates.push((modified, path));
-        } else {
-            candidates.push((UNIX_EPOCH, path));
+        let modified = metadata.modified().unwrap_or(UNIX_EPOCH);
+        candidates.push((modified, entry.path()));
+    }
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let excess = candidates.len().saturating_sub(MAX_IMAGE_FILES);
+    for (index, (modified, path)) in candidates.iter().enumerate() {
+        let past_grace = now
+            .duration_since(*modified)
+            .map(|age| age > IMAGE_GC_GRACE)
+            .unwrap_or(false);
+        if index < excess || past_grace {
+            let _ = std::fs::remove_file(path);
         }
     }
-    if total <= MAX_IMAGE_FILES {
-        return;
-    }
-    candidates.sort_by(|a, b| a.0.cmp(&b.0));
-    let excess = total - MAX_IMAGE_FILES;
-    for (_, path) in candidates.into_iter().take(excess) {
-        let _ = std::fs::remove_file(path);
-    }
+}
+
+pub(crate) fn gc_unreferenced_images(core: &Core) {
+    gc_unreferenced_images_at(core, SystemTime::now());
+}
+
+pub(crate) fn gc_unreferenced_images_at(core: &Core, now: SystemTime) {
+    let referenced = {
+        let state = core.state.lock().unwrap();
+        referenced_image_names(&state, &core.image_dir)
+    };
+    prune_image_dir(&core.image_dir, &referenced, now);
 }
 
 pub(crate) fn schedule_timer_arc(core: &Arc<Core>, id: u32, duration: Duration) {
@@ -1038,6 +1278,161 @@ mod tests {
         let persisted: Persisted = serde_json::from_str(r#"{"history":null,"dnd":true}"#).unwrap();
         assert!(persisted.history.is_empty());
         assert!(persisted.dnd);
+    }
+
+    fn test_service() -> (crate::Service, std::path::PathBuf) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "axctl-notifications-store-test-{}-{n}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let service =
+            crate::Service::with_paths(dir.join("notifications.json"), dir.join("images")).unwrap();
+        (service, dir)
+    }
+
+    fn str_variant(value: &str) -> OwnedVariant {
+        OwnedVariant::try_from(Variant::new(value)).unwrap()
+    }
+
+    #[test]
+    fn save_image_bytes_is_idempotent_and_atomic() {
+        let (service, dir) = test_service();
+        let bytes: &[u8] = b"\x89PNG\r\n\x1a\npayload";
+        let name = save_image_bytes(&service.core, bytes, "PNG").unwrap();
+        assert!(name.ends_with(".png"), "{name}");
+        assert!(!name.contains('/'), "{name}");
+        let path = dir.join("images").join(&name);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(save_image_bytes(&service.core, bytes, "png").unwrap(), name);
+        assert_eq!(
+            save_image_bytes(&service.core, bytes, "../evil").unwrap(),
+            name
+        );
+        let fallback = save_image_bytes(&service.core, b"hello", "bin!").unwrap();
+        assert!(fallback.ends_with(".img"), "{fallback}");
+        let entries: Vec<String> = std::fs::read_dir(dir.join("images"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            entries.iter().all(|entry| !entry.starts_with(".tmp-")),
+            "{entries:?}"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(dir.join("images"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn image_path_hint_is_cached_by_filename() {
+        let (service, dir) = test_service();
+        std::fs::create_dir_all(&dir).unwrap();
+        let bytes: &[u8] = b"\x89PNG\r\n\x1a\npayload";
+        let source = dir.join("source.png");
+        std::fs::write(&source, bytes).unwrap();
+        let hints = HashMap::from([(
+            "image-path".to_string(),
+            str_variant(&format!("file://{}", source.display())),
+        )]);
+        let name = image_from_hints(&service.core, &hints).unwrap();
+        assert!(!name.contains('/'), "{name}");
+        assert!(!name.contains('\\'), "{name}");
+        assert!(name.ends_with(".png"), "{name}");
+        let cached = dir.join("images").join(&name);
+        assert_eq!(std::fs::read(&cached).unwrap(), bytes);
+        std::fs::remove_file(&source).unwrap();
+        let mut probe = Notification {
+            image: name,
+            ..Default::default()
+        };
+        resolve_image_for_serve(&service.core, &mut probe);
+        assert_eq!(probe.image, cached.to_string_lossy());
+        assert!(std::path::Path::new(&probe.image).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn non_image_path_hint_is_tolerated_as_empty() {
+        let (service, dir) = test_service();
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("notes.txt");
+        std::fs::write(&source, b"not an image").unwrap();
+        let hints = HashMap::from([(
+            "image-path".to_string(),
+            str_variant(&source.to_string_lossy()),
+        )]);
+        let image = image_from_hints(&service.core, &hints).unwrap();
+        assert_eq!(image, "");
+        service
+            .notify_internal(Notification {
+                app_name: "test".into(),
+                summary: "no image".into(),
+                image,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(service.active()[0].image.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prune_caps_unreferenced_and_never_deletes_referenced() {
+        let (_service, dir) = test_service();
+        let images = dir.join("images");
+        std::fs::create_dir_all(&images).unwrap();
+        std::fs::write(images.join("referenced.png"), b"ref").unwrap();
+        for i in 0..513 {
+            std::fs::write(images.join(format!("old-{i:03}.png")), b"x").unwrap();
+        }
+        let referenced = HashSet::from(["referenced.png".to_string()]);
+        let now = SystemTime::now();
+        let unreferenced_count = |dir: &std::path::Path| {
+            std::fs::read_dir(dir)
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.file_name().to_string_lossy() != "referenced.png")
+                .count()
+        };
+        prune_image_dir(&images, &referenced, now);
+        assert!(images.join("referenced.png").exists());
+        assert_eq!(unreferenced_count(&images), MAX_IMAGE_FILES);
+        prune_image_dir(&images, &referenced, now + Duration::from_secs(3600));
+        assert!(images.join("referenced.png").exists());
+        assert_eq!(unreferenced_count(&images), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prune_respects_grace_for_fresh_unreferenced() {
+        let (_service, dir) = test_service();
+        let images = dir.join("images");
+        std::fs::create_dir_all(&images).unwrap();
+        let fresh = images.join("fresh.png");
+        std::fs::write(&fresh, b"x").unwrap();
+        let now = SystemTime::now();
+        prune_image_dir(&images, &HashSet::new(), now);
+        assert!(fresh.exists());
+        prune_image_dir(&images, &HashSet::new(), now + Duration::from_secs(3600));
+        assert!(!fresh.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

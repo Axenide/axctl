@@ -211,7 +211,9 @@ impl Service {
     }
 
     fn load(&self) {
-        store::load(&self.core)
+        store::load(&self.core);
+        store::migrate_legacy_images(&self.core);
+        store::gc_unreferenced_images(&self.core);
     }
 
     pub fn status(&self) -> String {
@@ -219,7 +221,11 @@ impl Service {
     }
 
     pub fn snapshot(&self) -> Vec<Notification> {
-        self.core.state.lock().unwrap().history.clone()
+        let mut result = self.core.state.lock().unwrap().history.clone();
+        for notification in &mut result {
+            store::resolve_image_for_serve(&self.core, notification);
+        }
+        result
     }
 
     pub fn active(&self) -> Vec<Notification> {
@@ -233,6 +239,9 @@ impl Service {
             .cloned()
             .collect();
         result.sort_by_key(|n| n.time);
+        for notification in &mut result {
+            store::resolve_image_for_serve(&self.core, notification);
+        }
         result
     }
 
@@ -830,6 +839,141 @@ mod tests {
         assert_eq!(received.event_type, "received");
         assert_eq!(received.notification.id, id2);
         service.dismiss(id).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn external_image_path_is_cached_and_resolved_on_serve() {
+        let (service, dir) = test_service();
+        std::fs::create_dir_all(&dir).unwrap();
+        let bytes: &[u8] = b"\x89PNG\r\n\x1a\npayload";
+        let source = dir.join("source.png");
+        let source_str = source.to_string_lossy().into_owned();
+        std::fs::write(&source, bytes).unwrap();
+        let (receiver, _unsub) = service.subscribe();
+        let mut input = input("pic");
+        input.image = source_str.clone();
+        let id = service.notify_internal(input).unwrap();
+        let received = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        let resolved = std::path::Path::new(&received.notification.image);
+        assert_eq!(resolved.parent(), Some(dir.join("images").as_path()));
+        assert!(resolved.is_file());
+        let bare = resolved.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(service.active()[0].image, received.notification.image);
+        assert_eq!(service.snapshot()[0].image, received.notification.image);
+        assert_eq!(service.core.state.lock().unwrap().history[0].image, bare);
+        let json = std::fs::read_to_string(dir.join("notifications.json")).unwrap();
+        assert!(json.contains(&bare), "{json}");
+        assert!(!json.contains(&source_str), "{json}");
+        std::fs::remove_file(&source).unwrap();
+        assert!(resolved.exists());
+        assert!(std::path::Path::new(&service.snapshot()[0].image).exists());
+        service.dismiss(id).unwrap();
+        let closed = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(closed.notification.image, received.notification.image);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_migration_reduces_already_cached_absolute_path() {
+        let (service, dir) = test_service();
+        let mut input = input("legacy");
+        input.image = "legacy.png".into();
+        service.notify_internal(input).unwrap();
+        drop(service);
+        let images = dir.join("images");
+        std::fs::create_dir_all(&images).unwrap();
+        std::fs::write(images.join("legacy.png"), b"\x89PNG\r\n\x1a\npayload").unwrap();
+        let absolute = images.join("legacy.png").to_string_lossy().into_owned();
+        let state_path = dir.join("notifications.json");
+        let json = std::fs::read_to_string(&state_path).unwrap();
+        std::fs::write(
+            &state_path,
+            json.replace("\"legacy.png\"", &format!("\"{absolute}\"")),
+        )
+        .unwrap();
+        let service = Service::with_paths(state_path.clone(), images.clone()).unwrap();
+        assert_eq!(
+            service.core.state.lock().unwrap().history[0].image,
+            "legacy.png"
+        );
+        assert_eq!(service.snapshot()[0].image, absolute);
+        assert!(std::path::Path::new(&service.snapshot()[0].image).exists());
+        let migrated = std::fs::read_to_string(&state_path).unwrap();
+        assert!(migrated.contains("\"legacy.png\""), "{migrated}");
+        assert!(!migrated.contains(&absolute), "{migrated}");
+        service.set_do_not_disturb(true).unwrap();
+        assert!(
+            !std::fs::read_to_string(&state_path)
+                .unwrap()
+                .contains(&absolute)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_migration_caches_external_legacy_image() {
+        let (service, dir) = test_service();
+        let mut input = input("legacy-external");
+        input.image = "placeholder.png".into();
+        service.notify_internal(input).unwrap();
+        drop(service);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bytes: &[u8] = b"\x89PNG\r\n\x1a\nexternal";
+        let external = dir.join("external.png");
+        let external_str = external.to_string_lossy().into_owned();
+        std::fs::write(&external, bytes).unwrap();
+        let state_path = dir.join("notifications.json");
+        let json = std::fs::read_to_string(&state_path).unwrap();
+        std::fs::write(
+            &state_path,
+            json.replace("\"placeholder.png\"", &format!("\"{external_str}\"")),
+        )
+        .unwrap();
+        let service = Service::with_paths(state_path.clone(), dir.join("images")).unwrap();
+        let bare = service.core.state.lock().unwrap().history[0].image.clone();
+        assert!(bare.ends_with(".png"), "{bare}");
+        assert!(!bare.contains('/'), "{bare}");
+        let migrated = std::fs::read_to_string(&state_path).unwrap();
+        assert!(migrated.contains(&bare), "{migrated}");
+        assert!(!migrated.contains(&external_str), "{migrated}");
+        let resolved = service.snapshot()[0].image.clone();
+        assert_eq!(std::fs::read(&resolved).unwrap(), bytes);
+        std::fs::remove_file(&external).unwrap();
+        assert!(std::path::Path::new(&resolved).exists());
+        assert!(std::path::Path::new(&service.snapshot()[0].image).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gc_removes_sole_reference_and_keeps_shared_image() {
+        let (service, dir) = test_service();
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("shared.png");
+        std::fs::write(&source, b"\x89PNG\r\n\x1a\nshared").unwrap();
+        let mut first = input("one");
+        first.image = source.to_string_lossy().into_owned();
+        let mut second = input("two");
+        second.image = source.to_string_lossy().into_owned();
+        let id1 = service.notify_internal(first).unwrap();
+        let id2 = service.notify_internal(second).unwrap();
+        let bare = service.core.state.lock().unwrap().history[0].image.clone();
+        assert_eq!(service.core.state.lock().unwrap().history[1].image, bare);
+        let cached = dir.join("images").join(&bare);
+        assert!(cached.is_file());
+        service.delete(id1).unwrap();
+        store::gc_unreferenced_images_at(
+            &service.core,
+            std::time::SystemTime::now() + Duration::from_secs(3600),
+        );
+        assert!(cached.exists());
+        service.delete(id2).unwrap();
+        assert!(cached.exists());
+        store::gc_unreferenced_images_at(
+            &service.core,
+            std::time::SystemTime::now() + Duration::from_secs(3600),
+        );
+        assert!(!cached.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
