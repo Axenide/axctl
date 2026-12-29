@@ -109,6 +109,7 @@ These methods are emitted without a `state` snapshot:
 | `Event.NotificationReceived` | Event with `type: "received"` and a `notification` object. |
 | `Event.NotificationActionInvoked` | Event with a notification and `actionId`. |
 | `Event.NotificationClosed` | Event with a notification and `reason`. |
+| `Event.NotificationPopupHidden` | Event with `type: "popup-hidden"` and a notification with `popup: false`; the sender session stays open. |
 | `Event.NotificationDeleted` | `deleted` event and the deleted ID. |
 | `Event.NotificationHistoryCleared` | `history-cleared` event. |
 | `Event.NotificationDNDChanged` | `dnd-changed` event; query `Notification.DND` for the value. |

@@ -613,6 +613,7 @@ notification daemon.
 | `Notification.Send` | `NotificationSendParams` | `{ "id": uint }`. |
 | `Notification.Close` | `{ "id": uint }` | Close as requested by the user; retain history. |
 | `Notification.Dismiss` | `{ "id": uint }` | Remove from active notifications; retain history. |
+| `Notification.Hide` | `{ "id": uint }` | Hide the popup without closing the notification; it stays active, actionable, and in history. |
 | `Notification.Delete` | `{ "id": uint }` | Close and remove from history. |
 | `Notification.Action` | `{ "id": uint, "actionId": string }` | Emit the D-Bus action; a non-resident notification is closed afterward. |
 | `Notification.Pause` / `Notification.Resume` | `{ "id": uint }` | Pause/resume its timeout. |
@@ -643,8 +644,10 @@ type NotificationSendParams = {
 For `Notification.Send`, urgency accepts `low`/`0`, `normal` (the default), and
 `critical`/`2`; other strings are normalized to `normal`. `popup` defaults to
 true. A timeout of `0` disables expiration for this IPC method; a negative
-value is normalized to 5000 ms. Do not confuse this with the special timeout
-value of the standard D-Bus `Notify` method, which has its own defaults.
+value uses the server default (5000 ms, or no expiration for critical,
+resident, or actionable notifications). Do not confuse this with the special
+timeout value of the standard D-Bus `Notify` method, which has its own
+defaults.
 `historyPriority` and `ownerToken` are stored as metadata but do not currently
 affect history ordering, eviction, or ownership behavior.
 

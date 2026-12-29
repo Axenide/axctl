@@ -89,8 +89,9 @@ the service starts.
 
 Notifications are kept in two collections:
 
-- **Active**: notifications not yet closed or dismissed; entries can have
-  `popup=false`. They have an expiration timer when `timeout > 0`.
+- **Active**: notifications whose sender session is still open; entries can
+  have `popup=false` (hidden, expired popup, or received under DND). They
+  have a popup timer when `timeout > 0`.
 - **History**: persistent, limited to 1000 entries. On restart, history is
   loaded but the active list is not reconstructed.
 
@@ -102,6 +103,17 @@ Persistent data:
   and stored under `$XDG_CACHE_HOME/axctl/notifications/images` or
   `~/.cache/...`. An existing absolute path supplied by an image-path hint is
   used directly rather than copied.
+
+The D-Bus `expire_timeout` follows the notification spec: `-1` selects the
+server default and `0` never expires. The default is 5000 ms for plain
+notifications; critical, resident, and notifications with actions do not
+auto-expire by default. An explicit positive timeout is the popup duration.
+When that popup timer fires for a notification with actions or with the
+`resident` hint, only the popup is hidden (`popup=false`,
+`Event.NotificationPopupHidden`): the sender session stays open and
+actionable from history, and no `NotificationClosed` signal is sent. A plain
+notification instead closes with reason 1. `Hide` (IPC only) hides the popup
+the same way without closing the session.
 
 When Do Not Disturb is enabled, newly received notifications are still retained
 in the active list and history but are stored with `popup=false`; changing DND

@@ -506,12 +506,14 @@ axctl notification list
 axctl notification history
 axctl notification active
 axctl notification dismiss <id>
+axctl notification hide <id>
 axctl notification close <id>
 axctl notification delete <id>
 axctl subscribe
 ```
 
 `close` and `dismiss` remove a notification from the active list but keep it in
-history. `delete` also removes it from history. The CLI does not expose every
+history. `hide` only hides the popup and keeps the notification open and
+actionable. `delete` also removes it from history. The CLI does not expose every
 notification method or any tray methods; they are available through the IPC
 API documented in [IPC API](ipc-api.md).
