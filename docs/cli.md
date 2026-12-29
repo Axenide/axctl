@@ -505,13 +505,23 @@ explicit usage recording.
 axctl notification list
 axctl notification history
 axctl notification active
+axctl notification status
 axctl notification dismiss <id>
 axctl notification close <id>
 axctl notification delete <id>
+axctl notification pause <id>
+axctl notification resume <id>
+axctl notification action <id> <actionId>
+axctl notification set-dnd <on|off>
+axctl notification clear-history
+axctl notification clear
 axctl subscribe
 ```
 
 `close` and `dismiss` remove a notification from the active list but keep it in
-history. `delete` also removes it from history. The CLI does not expose every
-notification method or any tray methods; they are available through the IPC
-API documented in [IPC API](ipc-api.md).
+history. `delete` also removes it from history. Operating on an unknown or
+non-active ID is an error (`notification not found: <id>`). The CLI exposes
+only the verbs above: creating notifications is done with `notify-send` (D-Bus)
+or the IPC `Notification.Send` method, not with a CLI verb — `axctl notification
+send` is rejected instead of creating an empty notification. Remaining methods
+are available through the IPC API documented in [IPC API](ipc-api.md).

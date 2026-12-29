@@ -81,47 +81,91 @@ change it.
 ## D-Bus notifications
 
 The daemon can act as an `org.freedesktop.Notifications` server on the session
-bus. Set `AXCTL_NOTIFICATIONS=0` to disable it. If another process already owns
+bus. Set `AXCTL_NOTIFICATIONS=0` to disable only that D-Bus server; the IPC
+`Notification.*` methods and the in-daemon notification store keep working.
+If another process already owns
 the D-Bus name, the service enters a conflict state and does not replace the
 existing owner. Query `Notification.Status` to distinguish `available`,
 `disabled`, `conflict: ...`, and `unavailable: ...`; it reports `stopped` before
 the service starts.
 
-Notifications are kept in two collections:
+Notifications are kept in two overlapping collections:
 
-- **Active**: notifications not yet closed or dismissed; entries can have
-  `popup=false`. They have an expiration timer when `timeout > 0`.
-- **History**: persistent, limited to 1000 entries. On restart, history is
-  loaded but the active list is not reconstructed.
+- **Active**: notifications whose sender session is still open; entries can be
+  paused and can have `popup=false` (hidden by policy, received under DND, or
+  replaced content). They have an expiration timer when `timeout > 0`, unless
+  paused. `Notification.Active` returns them sorted by time.
+- **History**: persistent, limited to 1000 entries in insertion order.
+  `Notification.List`/`Notification.History` return this collection, which
+  also contains the still-active entries (with their current `popup` value)
+  until they are deleted, cleared, or evicted by the cap. On restart, history
+  is loaded with `popup=false` and DND is restored, but the active list,
+  timers, and paused state are not reconstructed. Transient notifications are
+  active normally but are never added to history (see below).
 
 Persistent data:
 
 - History and DND: `$XDG_STATE_HOME/axctl/notifications.json` or
-  `~/.local/state/axctl/notifications.json`.
+  `~/.local/state/axctl/notifications.json`. The file is JSON in plain text,
+  created with a `0700` directory and `0600` file mode, and rewritten
+  atomically (temporary file, fsync, rename) before a mutating operation
+  reports success. If the write fails, the operation returns an error, the
+  in-memory state is left unchanged, and no event is emitted. A state file
+  larger than 64 MiB is rejected the same way, so saving can never produce a
+  file the loader would refuse. If the file cannot be read or parsed at
+  startup, it is quarantined to `notifications.json.corrupt` (or
+  `.corrupt-1`, `.corrupt-2`, ...), a warning is logged, and the service
+  starts with an empty history instead of becoming unavailable.
 - Raster image data received through D-Bus image-data hints is converted to PNG
   and stored under `$XDG_CACHE_HOME/axctl/notifications/images` or
   `~/.cache/...`. An existing absolute path supplied by an image-path hint is
-  used directly rather than copied.
+  used directly rather than copied. Cached images are not removed by
+  `Delete`/`Clear`/`ClearHistory`; they are pruned by age once the cache
+  exceeds 512 files.
 
-The D-Bus `expire_timeout` follows the notification spec: `-1` selects the
-server default and `0` never expires. The default expiration is 5000 ms;
-critical notifications do not expire by default. An explicit positive timeout
-is the expiration duration. Expiry closes the notification with reason 1.
-Clients that render popups may pause the timer while a notification is being
-read or acted on.
+The D-Bus `expire_timeout` follows the notification spec: `-1` (and any other
+negative value) selects the server default and `0` never expires. The default
+expiration is 5000 ms; critical notifications do not expire by default. An
+explicit positive timeout is the expiration duration and also applies to
+critical notifications. Expiry closes the notification with reason 1. Clients
+that render popups may pause the timer while a notification is being read or
+acted on; pausing is in-memory only and does not survive a restart. Pausing an
+active notification without a timer, or resuming one that is not paused, is a
+successful no-op.
+
+Notification close reasons follow the spec: `1` expired, `2` dismissed by the
+user (IPC `Dismiss`/`Close`, the close phase of `Delete`, and the automatic
+close after an action on a non-resident notification), and `3` requested
+through D-Bus `CloseNotification`. Reason `4` is never emitted. IPC operations
+on an unknown or non-active ID return a `notification not found: <id>` error
+instead of succeeding silently; D-Bus `CloseNotification` for an unknown ID is
+tolerated silently, as the spec defines no error for it. Likewise, a D-Bus
+`Notify` with an invalid `image-data`/`icon-data` hint fails instead of
+dropping the image silently.
 
 When Do Not Disturb is enabled, newly received notifications are still retained
 in the active list and history but are stored with `popup=false`; changing DND
 does not alter notifications already active. A matching `replaceKey` replaces
-the active notification with the same ID and updates its history entry. Actions
-emitted by axctl produce
-`Event.NotificationActionInvoked`; non-resident notifications are closed when
-an action is invoked. `Delete` removes the history entry; `Dismiss`/`Close`
-only remove it from the active list; `Clear` closes active notifications and
-clears history.
+the active notification with the same ID and updates its history entry in
+place; D-Bus `replaces_id` behaves the same way and allocates a new ID when the
+given ID is not active. Neither replacement emits a closed event for the old
+content. A notification with the `transient` hint (D-Bus) or `transient: true`
+(IPC `Send`) is active, expires, and emits events normally, but is never added
+to history or persisted; replacing a stored notification with a transient one
+removes its history entry, and replacing it back re-adds it. Actions emitted by
+axctl produce `Event.NotificationActionInvoked`; non-resident notifications are
+then closed with reason 2, while resident notifications stay active and can be
+actioned again. `Delete` first closes the notification if it is active
+(`closed` event, reason 2) and then removes its history entry (`deleted`
+event); `Dismiss`/`Close` only remove it from the active list; `ClearHistory`
+empties the history without touching active notifications; `Clear` closes every
+active notification and clears the history.
 
 The service advertises the D-Bus capabilities `actions`, `body`, `body-markup`,
-`icon-static`, and `persistence`. It may share the standard name with another
+`icon-static`, and `persistence`. `body-markup` content is stored and forwarded
+raw, without parsing or sanitization, so clients must treat it accordingly.
+`persistence` covers only the history and DND setting described above. It may
+share the standard name with another
 daemon, so check its status before relying on it.
 
 ## StatusNotifier tray

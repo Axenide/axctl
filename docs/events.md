@@ -107,11 +107,11 @@ These methods are emitted without a `state` snapshot:
 |---|---|
 | `Event.ApplicationsChanged` | `{ "revision": uint }`; query `Application.List` or `Application.Search` again. |
 | `Event.NotificationReceived` | Event with `type: "received"` and a `notification` object. |
-| `Event.NotificationActionInvoked` | Event with a notification and `actionId`. |
-| `Event.NotificationClosed` | Event with a notification and `reason`. |
-| `Event.NotificationDeleted` | `deleted` event and the deleted ID. |
-| `Event.NotificationHistoryCleared` | `history-cleared` event. |
-| `Event.NotificationDNDChanged` | `dnd-changed` event; query `Notification.DND` for the value. |
+| `Event.NotificationActionInvoked` | Event with a notification and `actionId`. For a non-resident notification this is followed by `Event.NotificationClosed` with `reason: 2`. |
+| `Event.NotificationClosed` | Event with a notification and `reason` (`1` expired, `2` dismissed by the user, `3` D-Bus `CloseNotification`). Deleting an active notification emits this (`reason: 2`) before `Event.NotificationDeleted`. |
+| `Event.NotificationDeleted` | `deleted` event; its `notification` object carries the deleted `id` (other fields are default/empty). Only emitted when the ID actually existed. |
+| `Event.NotificationHistoryCleared` | `history-cleared` event with a default (empty) `notification` object. |
+| `Event.NotificationDNDChanged` | `dnd-changed` event with a default (empty) `notification` object; query `Notification.DND` for the value. |
 | `Event.TrayChanged` | Event with `type: "changed"` and an `items` list. |
 | `Event.TrayItemRemoved` | `removed` event with `id`. |
 | `Event.MediaPlayerAdded` | `{ "player": string }` when a player name appears on session D-Bus. |
@@ -135,8 +135,15 @@ These methods are emitted without a `state` snapshot:
 | `Event.BluetoothChanged` | Fallback Bluetooth change event with `{ "type", "action"?, "adapter"?, "device"?, "pairing"?, "reason"?, "backend"? }`; re-query `Bluetooth.Adapters`, `Bluetooth.Devices`, and (during pairing) `Bluetooth.PairingPending`. |
 
 The notification object includes fields such as `id`, `appName`, `summary`,
-`body`, `actions`, `urgency`, `time`, `timeout`, and `popup`; some fields are
-optional. See the [IPC API](ipc-api.md) for more details about the methods.
+`body`, `actions`, `urgency`, `time`, `timeout`, `category`, `desktopEntry`,
+`replaceKey`, `ownerToken`, `historyPriority`, `resident`, `transient`, `image`,
+and `popup`; some fields are optional, and `actionId`/`reason` are omitted when
+empty/zero. `popup` means the notification is currently eligible to be shown as
+a popup by a client; it is not the daemon hiding anything, and paused
+notifications keep `popup: true`. Events are emitted only after the change has
+been persisted, so a failed operation (unknown ID, persistence error) produces
+no event. See the [IPC API](ipc-api.md) for more details about the methods and
+the notification JSON shape.
 
 Media events identify the exact instance name returned by `Media.List`.
 `changed` contains the new values the player sent, such as `Metadata`,

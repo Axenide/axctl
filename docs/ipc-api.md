@@ -603,22 +603,26 @@ usage component), and `totalScore` (the sum used for ranking). `Top` sets
 
 These methods use the `org.freedesktop.Notifications` D-Bus service hosted by
 the daemon. It may be disabled, unavailable, or in conflict with another
-notification daemon.
+notification daemon. Like every IPC method, they are reachable by any process
+running as the same user as the daemon (see the socket authorization model in
+[Architecture](architecture.md)); notification bodies, actions, and history
+are therefore only private to that user account, not between same-user
+processes.
 
 | Method | Parameters | Result/semantics |
 |---|---|---|
-| `Notification.List` / `Notification.History` | `{}` | `Notification[]` containing persistent history, up to 1000 entries. |
+| `Notification.List` / `Notification.History` | `{}` | `Notification[]` containing persistent history in insertion order, up to 1000 entries. Still-active notifications are included (with their current `popup` value) until deleted, cleared, or evicted; transient notifications never appear here. |
 | `Notification.Active` | `{}` | `Notification[]` of active notifications sorted by time. |
 | `Notification.Status` | `{}` | `{ "status": string }`; values are `available`, `disabled`, `conflict: <reason>`, `unavailable: <reason>`, or `stopped` before service startup. If the service is absent, the result is `unavailable`. |
-| `Notification.Send` | `NotificationSendParams` | `{ "id": uint }`. |
-| `Notification.Close` | `{ "id": uint }` | Close as requested by the user; retain history. |
-| `Notification.Dismiss` | `{ "id": uint }` | Remove from active notifications; retain history. |
-| `Notification.Delete` | `{ "id": uint }` | Close and remove from history. |
-| `Notification.Action` | `{ "id": uint, "actionId": string }` | Emit the D-Bus action; a non-resident notification is closed afterward. |
-| `Notification.Pause` / `Notification.Resume` | `{ "id": uint }` | Pause/resume its timeout. |
-| `Notification.ClearHistory` | `{}` | Clear the history. |
-| `Notification.Clear` | `{}` | Close active notifications and clear the history. |
-| `Notification.SetDND` | `{ "enabled": bool }` | Persist the Do Not Disturb setting. |
+| `Notification.Send` | `NotificationSendParams` | `{ "id": uint }`. Fails without side effects if persisting the new state fails. |
+| `Notification.Close` | `{ "id": uint }` | Close as requested by the user (reason 2); retain history. Error if the ID is not active. |
+| `Notification.Dismiss` | `{ "id": uint }` | Remove from active notifications (reason 2); retain history. Error if the ID is not active. Identical in effect to `Close`. |
+| `Notification.Delete` | `{ "id": uint }` | Close first if active (reason 2, `closed` event), then remove from history (`deleted` event). Error if the ID is neither active nor in history. Cached image files are not removed. |
+| `Notification.Action` | `{ "id": uint, "actionId": string }` | Emit the D-Bus action; a non-resident notification is closed afterward (reason 2), a resident one stays active. Error if the ID is not active or the action is unknown. |
+| `Notification.Pause` / `Notification.Resume` | `{ "id": uint }` | Pause/resume its timeout (in-memory only; pausing a notification without a timer, or resuming one that is not paused, is a successful no-op). Error if the ID is not active. |
+| `Notification.ClearHistory` | `{}` | Clear the history; active notifications are untouched. |
+| `Notification.Clear` | `{}` | Close active notifications (reason 2 each) and clear the history. |
+| `Notification.SetDND` | `{ "enabled": bool }` | Persist the Do Not Disturb setting. Fails (previous setting kept) if persisting fails. |
 | `Notification.DND` | `{}` | `{ "enabled": bool }`. |
 
 `Notification.Send` accepts:
@@ -636,17 +640,23 @@ type NotificationSendParams = {
   replaceKey?: string
   ownerToken?: string
   popup?: boolean
+  transient?: boolean
   actions?: { identifier: string; text: string }[]
 }
 ```
 
 For `Notification.Send`, urgency accepts `low`/`0`, `normal` (the default), and
 `critical`/`2`; other strings are normalized to `normal`. `popup` defaults to
-true. A timeout of `0` disables expiration for this IPC method; a negative
-value uses the server default (5000 ms, or no expiration for critical
-notifications). Do not confuse this with the special
+true. An omitted `expireTimeout` is `0`, which disables expiration for this IPC
+method; a negative value uses the server default (5000 ms, or no expiration for
+critical notifications). Do not confuse this with the special
 timeout value of the standard D-Bus `Notify` method, which has its own
-defaults.
+defaults. `transient: true` (the default is `false`) makes the notification
+active-only: it is never added to history or persisted, while its receive,
+action, and close events behave normally. Operations on unknown or non-active
+IDs fail with `notification not found: <id>` (unknown actions with
+`unknown action "<actionId>"`); failed persistence likewise returns an error
+and leaves the previous state unchanged, without emitting events.
 `historyPriority` and `ownerToken` are stored as metadata but do not currently
 affect history ordering, eviction, or ownership behavior.
 
