@@ -141,6 +141,32 @@ pub fn build_rpc_params(
         }};
     }
 
+    if let Some(verb) = method.strip_prefix("Notification.") {
+        let supported = matches!(
+            method,
+            "Notification.List"
+                | "Notification.History"
+                | "Notification.Active"
+                | "Notification.Status"
+                | "Notification.Dismiss"
+                | "Notification.Close"
+                | "Notification.Delete"
+                | "Notification.Pause"
+                | "Notification.Resume"
+                | "Notification.Action"
+                | "Notification.SetDnd"
+                | "Notification.SetDND"
+                | "Notification.ClearHistory"
+                | "Notification.Clear"
+        );
+        if !supported {
+            abort!(format!(
+                "Error: unsupported notification action {} (supported: list, history, active, status, dismiss, close, delete, pause, resume, action, set-dnd, clear-history, clear; use notify-send or IPC Notification.Send to create notifications)",
+                go_quote(arg(0).unwrap_or(verb))
+            ));
+        }
+    }
+
     match method {
         "Window.Focus" => {
             if has(1) {
@@ -529,7 +555,11 @@ pub fn build_rpc_params(
                 }
             }
         }
-        "Notification.Dismiss" | "Notification.Close" | "Notification.Delete" => {
+        "Notification.Dismiss"
+        | "Notification.Close"
+        | "Notification.Delete"
+        | "Notification.Pause"
+        | "Notification.Resume" => {
             if has(1) {
                 match scan_u32(arg(1).unwrap()) {
                     Some(id) => {
@@ -540,6 +570,36 @@ pub fn build_rpc_params(
                         go_quote(arg(1).unwrap())
                     )),
                 }
+            }
+        }
+        "Notification.Action" => {
+            if has(1) {
+                match scan_u32(arg(1).unwrap()) {
+                    Some(id) => {
+                        params.insert("id".into(), Value::from(id));
+                    }
+                    None => abort!(format!(
+                        "Error: invalid notification ID {}",
+                        go_quote(arg(1).unwrap())
+                    )),
+                }
+            }
+            if has(2) {
+                params.insert("actionId".into(), Value::String(arg(2).unwrap().into()));
+            }
+        }
+        "Notification.SetDnd" | "Notification.SetDND" => {
+            if has(1) {
+                let v = arg(1).unwrap().trim().to_lowercase();
+                let enabled = match v.as_str() {
+                    "on" | "true" | "1" => true,
+                    "off" | "false" | "0" => false,
+                    _ => abort!(format!(
+                        "Error: invalid set-dnd value {} (expected on, off, true, or false)",
+                        go_quote(arg(1).unwrap())
+                    )),
+                };
+                params.insert("enabled".into(), Value::Bool(enabled));
             }
         }
         "Network.WifiNetworks" | "Network.WifiScan" => {
@@ -836,6 +896,78 @@ mod tests {
         }
         let (params, _) = build("Config.Batch", &["batch", r#"{"a":1}"#]);
         assert_eq!(params.unwrap()["configs"], serde_json::json!({"a": 1}));
+    }
+
+    #[test]
+    fn notification_cases() {
+        let (params, _) = build("Notification.Pause", &["pause", "7"]);
+        assert_eq!(params.unwrap()["id"], Value::from(7));
+
+        let (params, _) = build("Notification.Resume", &["resume", "8"]);
+        assert_eq!(params.unwrap()["id"], Value::from(8));
+
+        let (params, _) = build("Notification.Action", &["action", "3", "open"]);
+        let params = params.unwrap();
+        assert_eq!(params["id"], Value::from(3));
+        assert_eq!(params["actionId"], Value::String("open".into()));
+
+        for (token, expected) in [
+            ("on", true),
+            ("off", false),
+            ("true", true),
+            ("false", false),
+        ] {
+            let (params, _) = build("Notification.SetDnd", &["set-dnd", token]);
+            assert_eq!(params.unwrap()["enabled"], Value::Bool(expected), "{token}");
+        }
+
+        let (params, out) = build("Notification.Dismiss", &["dismiss", "banana"]);
+        assert!(params.is_none());
+        assert_eq!(out, "Error: invalid notification ID \"banana\"\n");
+
+        let (params, out) = build("Notification.SetDnd", &["set-dnd", "banana"]);
+        assert!(params.is_none());
+        assert_eq!(
+            out,
+            "Error: invalid set-dnd value \"banana\" (expected on, off, true, or false)\n"
+        );
+    }
+
+    #[test]
+    fn notification_send_and_unknown_verbs_rejected() {
+        let supported = "list, history, active, status, dismiss, close, delete, pause, \
+            resume, action, set-dnd, clear-history, clear";
+        let (params, out) = build("Notification.Send", &["send"]);
+        assert!(params.is_none());
+        assert_eq!(
+            out,
+            format!(
+                "Error: unsupported notification action \"send\" (supported: {supported}; \
+                 use notify-send or IPC Notification.Send to create notifications)\n"
+            )
+        );
+
+        let (params, out) = build("Notification.Frobnicate", &["frobnicate"]);
+        assert!(params.is_none());
+        assert_eq!(
+            out,
+            format!(
+                "Error: unsupported notification action \"frobnicate\" (supported: {supported}; \
+                 use notify-send or IPC Notification.Send to create notifications)\n"
+            )
+        );
+
+        for (method, verb) in [
+            ("Notification.List", "list"),
+            ("Notification.History", "history"),
+            ("Notification.Active", "active"),
+            ("Notification.Status", "status"),
+            ("Notification.ClearHistory", "clear-history"),
+            ("Notification.Clear", "clear"),
+        ] {
+            let (params, _) = build(method, &[verb]);
+            assert!(params.unwrap().is_empty(), "{method}");
+        }
     }
 
     #[test]

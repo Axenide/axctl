@@ -47,10 +47,20 @@ Commands:
 
   icon resolve <name> [size]
 
-  notification <action> [id]
+  notification <action> [args]
     list                    List notification history
+    history                 List notification history
     active                  List active notifications
+    status                  Show notification service status
     dismiss <id>            Dismiss an active notification
+    close <id>              Close an active notification
+    delete <id>             Delete an active or historical notification
+    pause <id>              Pause an active notification expiry timer
+    resume <id>             Resume an active notification expiry timer
+    action <id> <actionId>  Invoke an action on an active notification
+    set-dnd <on|off|true|false> Set do-not-disturb mode
+    clear-history           Clear notification history
+    clear                   Dismiss active notifications and clear history
 
   media <action> [args]     List, inspect, and control MPRIS players (see media --help)
   clipboard <action>       Copy, paste, and query clipboard history (see clipboard --help)
