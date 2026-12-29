@@ -92,6 +92,16 @@ expire after 3 minutes). See `axctl docs services` ("Bluetooth") for agent
 capabilities, PIN/passkey prompt kinds, and out-of-scope limits (GATT
 server/advertising, custom profiles).
 
+For notifications, start with `axctl notification status`. `list` returns the
+persistent history and still includes active notifications; transient ones
+never appear in it. Use the IDs from a current `list`/`active` for `dismiss`,
+`close`, `delete`, `pause`, `resume`, or `action` — unknown IDs are errors.
+There is no CLI verb to create a notification: use `notify-send` (D-Bus) or
+IPC `Notification.Send`. Subscribe before querying initial state for live
+received/action/closed events. See `axctl docs services` ("D-Bus
+notifications") for expiry, close reasons, and persistence/corruption
+recovery.
+
 For the clipboard, start with `axctl clipboard status`. `copy` reads stdin,
 `paste` writes raw bytes, and `history` only lists metadata. Read
 `axctl docs configuration` before enabling this service or its optional
