@@ -42,6 +42,8 @@ struct SendParams {
     #[serde(default)]
     popup: Option<bool>,
     #[serde(default)]
+    transient: bool,
+    #[serde(default)]
     actions: Vec<ActionParams>,
 }
 
@@ -116,28 +118,32 @@ impl CategoryHandler for NotificationHandler {
                     "critical" | "2" => 2,
                     _ => 1,
                 };
-                let id = self.service()?.notify_internal(Notification {
-                    app_name: p.app_name,
-                    app_icon: p.app_icon,
-                    summary: p.summary,
-                    body: p.body,
-                    image: p.image,
-                    urgency,
-                    timeout: p.timeout,
-                    history_priority: p.history_priority,
-                    replace_key: p.replace_key,
-                    owner_token: p.owner_token,
-                    actions: p
-                        .actions
-                        .into_iter()
-                        .map(|a| Action {
-                            id: a.id,
-                            label: a.label,
-                        })
-                        .collect(),
-                    popup: p.popup.unwrap_or(true),
-                    ..Default::default()
-                })?;
+                let id = self
+                    .service()?
+                    .notify_internal(Notification {
+                        app_name: p.app_name,
+                        app_icon: p.app_icon,
+                        summary: p.summary,
+                        body: p.body,
+                        image: p.image,
+                        urgency,
+                        timeout: p.timeout,
+                        history_priority: p.history_priority,
+                        replace_key: p.replace_key,
+                        owner_token: p.owner_token,
+                        actions: p
+                            .actions
+                            .into_iter()
+                            .map(|a| Action {
+                                id: a.id,
+                                label: a.label,
+                            })
+                            .collect(),
+                        popup: p.popup.unwrap_or(true),
+                        transient: p.transient,
+                        ..Default::default()
+                    })
+                    .map_err(|e| e.to_string())?;
                 let mut map = Map::new();
                 map.insert("id".into(), Value::from(id));
                 Ok(Some(raw_value(&Value::Object(map))))
@@ -145,39 +151,45 @@ impl CategoryHandler for NotificationHandler {
             "Close" | "Dismiss" | "Delete" => {
                 let p: IdParams = decode(params)?;
                 let service = self.service()?;
-                match action {
+                let result = match action {
                     "Dismiss" => service.dismiss(p.id),
                     "Delete" => service.delete(p.id),
                     _ => service.close_user(p.id),
-                }
+                };
+                result.map_err(|e| e.to_string())?;
                 Ok(None)
             }
             "Action" => {
                 let p: ActionInvokeParams = decode(params)?;
-                self.service()?.invoke_action(p.id, &p.action_id)?;
+                self.service()?
+                    .invoke_action(p.id, &p.action_id)
+                    .map_err(|e| e.to_string())?;
                 Ok(None)
             }
             "Pause" | "Resume" => {
                 let p: IdParams = decode(params)?;
                 let service = self.service()?;
-                if action == "Pause" {
-                    service.pause(p.id);
+                let result = if action == "Pause" {
+                    service.pause(p.id)
                 } else {
-                    service.resume(p.id);
-                }
+                    service.resume(p.id)
+                };
+                result.map_err(|e| e.to_string())?;
                 Ok(None)
             }
             "ClearHistory" => {
-                self.service()?.clear_history()?;
+                self.service()?.clear_history().map_err(|e| e.to_string())?;
                 Ok(None)
             }
             "Clear" => {
-                self.service()?.clear_all()?;
+                self.service()?.clear_all().map_err(|e| e.to_string())?;
                 Ok(None)
             }
-            "SetDND" => {
+            "SetDND" | "SetDnd" => {
                 let p: EnabledParams = decode(params)?;
-                self.service()?.set_do_not_disturb(p.enabled);
+                self.service()?
+                    .set_do_not_disturb(p.enabled)
+                    .map_err(|e| e.to_string())?;
                 Ok(None)
             }
             "DND" => {
@@ -215,6 +227,25 @@ mod tests {
 
     fn raw(json: &str) -> Box<RawValue> {
         RawValue::from_string(json.to_string()).unwrap()
+    }
+
+    fn test_handler() -> (NotificationHandler, std::path::PathBuf) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "axctl-notif-handler-test-{}-{n}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let service = Arc::new(
+            axctl_notifications::Service::with_paths(
+                dir.join("notifications.json"),
+                dir.join("images"),
+            )
+            .unwrap(),
+        );
+        (NotificationHandler::new(Some(service)), dir)
     }
 
     #[test]
@@ -280,6 +311,109 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(active.get(), "[]");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dismiss_unknown_id_errors() {
+        let (handler, dir) = test_handler();
+        let ctx = ctx();
+        assert_eq!(
+            handler
+                .handle(&ctx, "Dismiss", Some(&raw(r#"{"id":999}"#)))
+                .unwrap_err(),
+            "notification not found: 999"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pause_unknown_id_errors() {
+        let (handler, dir) = test_handler();
+        let ctx = ctx();
+        assert_eq!(
+            handler
+                .handle(&ctx, "Pause", Some(&raw(r#"{"id":999}"#)))
+                .unwrap_err(),
+            "notification not found: 999"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_unknown_id_errors() {
+        let (handler, dir) = test_handler();
+        let ctx = ctx();
+        assert_eq!(
+            handler
+                .handle(&ctx, "Delete", Some(&raw(r#"{"id":999}"#)))
+                .unwrap_err(),
+            "notification not found: 999"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normal_send_appears_in_active_and_history() {
+        let (handler, dir) = test_handler();
+        let ctx = ctx();
+        handler
+            .handle(
+                &ctx,
+                "Send",
+                Some(&raw(r#"{"appName":"test","summary":"Normal"}"#)),
+            )
+            .unwrap()
+            .unwrap();
+        for action in ["Active", "List", "History"] {
+            let result = handler
+                .handle(&ctx, action, Some(&raw("{}")))
+                .unwrap()
+                .unwrap();
+            assert!(
+                result.get().contains("\"summary\":\"Normal\""),
+                "{action}: {}",
+                result.get()
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn transient_send_appears_in_active_but_not_history() {
+        let (handler, dir) = test_handler();
+        let ctx = ctx();
+        handler
+            .handle(
+                &ctx,
+                "Send",
+                Some(&raw(
+                    r#"{"appName":"test","summary":"Transient","transient":true}"#,
+                )),
+            )
+            .unwrap()
+            .unwrap();
+        let active = handler
+            .handle(&ctx, "Active", Some(&raw("{}")))
+            .unwrap()
+            .unwrap();
+        assert!(
+            active.get().contains("\"summary\":\"Transient\""),
+            "{}",
+            active.get()
+        );
+        assert!(
+            active.get().contains("\"transient\":true"),
+            "{}",
+            active.get()
+        );
+        for action in ["List", "History"] {
+            let result = handler
+                .handle(&ctx, action, Some(&raw("{}")))
+                .unwrap()
+                .unwrap();
+            assert_eq!(result.get(), "[]", "{action}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
