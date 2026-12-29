@@ -20,6 +20,35 @@ pub const INTERFACE_ID: &str = "org.freedesktop.Notifications";
 pub const MAX_IMAGE_SIZE: usize = 32 * 1024 * 1024;
 pub const MAX_HISTORY: usize = 1000;
 
+#[derive(Debug)]
+pub enum NotificationError {
+    NotFound(u32),
+    NotActive(u32),
+    UnknownAction(String),
+    Closed,
+    Persistence(String),
+}
+
+impl std::fmt::Display for NotificationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound(id) => write!(f, "notification not found: {id}"),
+            Self::NotActive(id) => write!(f, "notification {id} is not active"),
+            Self::UnknownAction(action) => write!(f, "unknown action \"{action}\""),
+            Self::Closed => write!(f, "notification service is closed"),
+            Self::Persistence(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for NotificationError {}
+
+impl From<String> for NotificationError {
+    fn from(error: String) -> Self {
+        Self::Persistence(error)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Action {
     #[serde(rename = "identifier")]
@@ -135,6 +164,7 @@ pub(crate) struct Core {
     pub(crate) image_dir: PathBuf,
     pub(crate) emit_tx: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Emit>>>,
     pub(crate) persist_lock: Mutex<PersistLockState>,
+    pub(crate) mutation_lock: Mutex<()>,
     pub(crate) scheduler: store::Scheduler,
 }
 
@@ -171,15 +201,16 @@ impl Service {
                 persist_lock: Mutex::new(PersistLockState {
                     last_written_seq: 0,
                 }),
+                mutation_lock: Mutex::new(()),
                 scheduler: store::Scheduler::new(),
             }),
             server: Mutex::new(None),
         };
-        service.load()?;
+        service.load();
         Ok(service)
     }
 
-    fn load(&self) -> Result<(), String> {
+    fn load(&self) {
         store::load(&self.core)
     }
 
@@ -244,6 +275,7 @@ impl Service {
 
     pub fn close(&self) -> Result<(), String> {
         {
+            let _guard = self.core.mutation_lock.lock().unwrap();
             let mut state = self.core.state.lock().unwrap();
             if state.closed {
                 return Ok(());
@@ -262,79 +294,52 @@ impl Service {
 
     // --- operations delegated to store.rs ---
 
-    pub fn notify_internal(&self, input: Notification) -> Result<u32, String> {
+    pub fn notify_internal(&self, input: Notification) -> Result<u32, NotificationError> {
         store::notify_internal(&self.core, input)
     }
 
-    pub fn dismiss(&self, id: u32) {
-        store::close_notification(&self.core, id, 2);
-    }
-
-    pub fn close_user(&self, id: u32) {
-        store::close_notification(&self.core, id, 2);
-    }
-
-    pub fn pause(&self, id: u32) {
-        store::pause(&self.core, id);
-    }
-
-    pub fn resume(&self, id: u32) {
-        store::resume(&self.core, id);
-    }
-
-    pub fn delete(&self, id: u32) {
-        store::delete(&self.core, id);
-    }
-
-    pub fn clear_all(&self) -> Result<(), String> {
-        for notification in self.active() {
-            store::close_notification(&self.core, notification.id, 2);
+    pub fn dismiss(&self, id: u32) -> Result<(), NotificationError> {
+        if store::close_notification(&self.core, id, 2)? {
+            Ok(())
+        } else {
+            Err(NotificationError::NotFound(id))
         }
-        self.clear_history()
     }
 
-    pub fn clear_history(&self) -> Result<(), String> {
+    pub fn close_user(&self, id: u32) -> Result<(), NotificationError> {
+        self.dismiss(id)
+    }
+
+    pub fn pause(&self, id: u32) -> Result<(), NotificationError> {
+        store::pause(&self.core, id)
+    }
+
+    pub fn resume(&self, id: u32) -> Result<(), NotificationError> {
+        store::resume(&self.core, id)
+    }
+
+    pub fn delete(&self, id: u32) -> Result<(), NotificationError> {
+        store::delete(&self.core, id)
+    }
+
+    pub fn clear_all(&self) -> Result<(), NotificationError> {
+        store::clear_all(&self.core)
+    }
+
+    pub fn clear_history(&self) -> Result<(), NotificationError> {
         store::clear_history(&self.core)
     }
 
-    pub fn set_do_not_disturb(&self, enabled: bool) {
-        store::set_do_not_disturb(&self.core, enabled);
+    pub fn set_do_not_disturb(&self, enabled: bool) -> Result<(), NotificationError> {
+        store::set_do_not_disturb(&self.core, enabled)
     }
 
     pub fn do_not_disturb(&self) -> bool {
         self.core.state.lock().unwrap().dnd
     }
 
-    pub fn invoke_action(&self, id: u32, action_id: &str) -> Result<(), String> {
-        let notification = {
-            let state = self.core.state.lock().unwrap();
-            match state.active.get(&id) {
-                Some(notification) => notification.clone(),
-                None => {
-                    return Err(format!("notification {id} is not active"));
-                }
-            }
-        };
-        if !notification.actions.iter().any(|a| a.id == action_id) {
-            return Err(format!("unknown action \"{action_id}\""));
-        }
-        self.core.emit(Emit::ActionInvoked {
-            id,
-            action: action_id.to_string(),
-        });
-        store::publish(
-            &self.core,
-            Event {
-                event_type: "action-invoked".to_string(),
-                notification: notification.clone(),
-                action_id: action_id.to_string(),
-                reason: 0,
-            },
-        );
-        if !notification.resident {
-            store::close_notification(&self.core, id, 2);
-        }
-        Ok(())
+    pub fn invoke_action(&self, id: u32, action_id: &str) -> Result<(), NotificationError> {
+        store::invoke_action(&self.core, id, action_id)
     }
 }
 
@@ -393,6 +398,13 @@ mod tests {
         }
     }
 
+    fn assert_no_event(receiver: &mpsc::Receiver<Event>) {
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+    }
+
     #[test]
     fn insert_replace_and_history_cap() {
         let (service, dir) = test_service();
@@ -429,13 +441,13 @@ mod tests {
                 ..input("timed")
             })
             .unwrap();
-        service.pause(id);
-        service.resume(id);
+        service.pause(id).unwrap();
+        service.resume(id).unwrap();
         assert_eq!(service.active().len(), 1);
-        service.dismiss(id);
+        service.dismiss(id).unwrap();
         assert!(service.active().is_empty());
         assert_eq!(service.snapshot().len(), 1);
-        service.delete(id);
+        service.delete(id).unwrap();
         assert!(service.snapshot().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -496,7 +508,7 @@ mod tests {
             label: "Open".into(),
         }];
         let id = service.notify_internal(with_action).unwrap();
-        service.pause(id);
+        service.pause(id).unwrap();
         assert_eq!(service.active().len(), 1);
         assert!(service.active()[0].popup);
         service.invoke_action(id, "open").unwrap();
@@ -507,7 +519,7 @@ mod tests {
     #[test]
     fn dnd_suppresses_popup_and_persists() {
         let (service, dir) = test_service();
-        service.set_do_not_disturb(true);
+        service.set_do_not_disturb(true).unwrap();
         let id = service.notify_internal(input("quiet")).unwrap();
         let active = service.active();
         assert_eq!(active[0].id, id);
@@ -533,6 +545,291 @@ mod tests {
         service.invoke_action(id, "open").unwrap();
         assert!(service.active().is_empty());
         assert!(service.invoke_action(id, "open").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invoke_action_orders_events_and_resident_stays_active() {
+        let (service, dir) = test_service();
+        let (receiver, _unsub) = service.subscribe();
+        let mut resident = input("resident");
+        resident.resident = true;
+        resident.actions = vec![Action {
+            id: "open".into(),
+            label: "Open".into(),
+        }];
+        let resident_id = service.notify_internal(resident).unwrap();
+        receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        service.invoke_action(resident_id, "open").unwrap();
+        let event = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(event.event_type, "action-invoked");
+        assert_eq!(event.notification.id, resident_id);
+        assert_eq!(service.active().len(), 1);
+        service.dismiss(resident_id).unwrap();
+        receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        let mut plain = input("plain");
+        plain.actions = vec![Action {
+            id: "open".into(),
+            label: "Open".into(),
+        }];
+        let plain_id = service.notify_internal(plain).unwrap();
+        receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        service.invoke_action(plain_id, "open").unwrap();
+        let action = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(action.event_type, "action-invoked");
+        let closed = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(closed.event_type, "closed");
+        assert_eq!(closed.reason, 2);
+        assert_eq!(closed.notification.id, plain_id);
+        assert!(service.active().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_ids_return_not_found_and_emit_no_event() {
+        let (service, dir) = test_service();
+        let (receiver, _unsub) = service.subscribe();
+        for result in [
+            service.dismiss(999),
+            service.close_user(999),
+            service.pause(999),
+            service.resume(999),
+            service.delete(999),
+        ] {
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "notification not found: 999"
+            );
+        }
+        assert_no_event(&receiver);
+        assert!(service.active().is_empty());
+        assert!(service.snapshot().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pause_resume_without_deadline_are_noops() {
+        let (service, dir) = test_service();
+        let id = service.notify_internal(input("no-timer")).unwrap();
+        service.pause(id).unwrap();
+        service.resume(id).unwrap();
+        assert_eq!(service.active().len(), 1);
+        service.pause(id).unwrap();
+        service.resume(id).unwrap();
+        assert_eq!(service.active().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_active_emits_closed_then_deleted() {
+        let (service, dir) = test_service();
+        let (receiver, _unsub) = service.subscribe();
+        let id = service.notify_internal(input("delete-me")).unwrap();
+        let received = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(received.event_type, "received");
+        service.delete(id).unwrap();
+        let closed = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(closed.event_type, "closed");
+        assert_eq!(closed.reason, 2);
+        assert_eq!(closed.notification.id, id);
+        let deleted = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(deleted.event_type, "deleted");
+        assert_eq!(deleted.notification.id, id);
+        assert!(service.active().is_empty());
+        assert!(service.snapshot().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn transient_notification_is_active_but_not_persisted() {
+        let (service, dir) = test_service();
+        let (receiver, _unsub) = service.subscribe();
+        let mut transient = input("transient");
+        transient.timeout = 30;
+        transient.transient = true;
+        let id = service.notify_internal(transient).unwrap();
+        let received = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(received.event_type, "received");
+        assert!(received.notification.transient);
+        assert_eq!(service.active().len(), 1);
+        assert!(service.snapshot().is_empty());
+        let reloaded =
+            Service::with_paths(dir.join("notifications.json"), dir.join("images")).unwrap();
+        assert!(reloaded.snapshot().is_empty());
+        drop(reloaded);
+        let closed = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(closed.event_type, "closed");
+        assert_eq!(closed.reason, 1);
+        assert_eq!(closed.notification.id, id);
+        assert!(service.active().is_empty());
+        assert!(service.snapshot().is_empty());
+        let reloaded =
+            Service::with_paths(dir.join("notifications.json"), dir.join("images")).unwrap();
+        assert!(reloaded.snapshot().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn transient_replacement_removes_history_slot() {
+        let (service, dir) = test_service();
+        let mut normal = input("normal");
+        normal.replace_key = "k".into();
+        let id = service.notify_internal(normal).unwrap();
+        assert_eq!(service.snapshot().len(), 1);
+        let mut transient = input("transient-v2");
+        transient.replace_key = "k".into();
+        transient.transient = true;
+        assert_eq!(service.notify_internal(transient).unwrap(), id);
+        assert_eq!(service.active().len(), 1);
+        assert!(service.active()[0].transient);
+        assert!(service.snapshot().is_empty());
+        let mut back = input("normal-v3");
+        back.replace_key = "k".into();
+        assert_eq!(service.notify_internal(back).unwrap(), id);
+        assert_eq!(service.snapshot().len(), 1);
+        assert_eq!(service.snapshot()[0].summary, "normal-v3");
+        service.dismiss(id).unwrap();
+        assert_eq!(service.snapshot().len(), 1);
+        service.delete(id).unwrap();
+        assert!(service.snapshot().is_empty());
+        let mut transient_only = input("transient-only");
+        transient_only.transient = true;
+        let transient_id = service.notify_internal(transient_only).unwrap();
+        service.dismiss(transient_id).unwrap();
+        assert_eq!(
+            service.delete(transient_id).unwrap_err().to_string(),
+            format!("notification not found: {transient_id}")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_replace_key_notifications_collapse_to_one() {
+        let (service, dir) = test_service();
+        let mut first = input("first");
+        first.replace_key = "k".into();
+        let mut second = input("second");
+        second.replace_key = "k".into();
+        let ids: Vec<u32> = std::thread::scope(|scope| {
+            let first_handle = scope.spawn(|| service.notify_internal(first));
+            let second_handle = scope.spawn(|| service.notify_internal(second));
+            vec![
+                first_handle.join().unwrap().unwrap(),
+                second_handle.join().unwrap().unwrap(),
+            ]
+        });
+        assert_eq!(ids[0], ids[1]);
+        assert_eq!(service.active().len(), 1);
+        assert_eq!(service.snapshot().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_state_file_is_quarantined_and_service_starts_empty() {
+        let (service, dir) = test_service();
+        drop(service);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let state_path = dir.join("notifications.json");
+        std::fs::write(&state_path, b"not json {{{").unwrap();
+        let service = Service::with_paths(state_path.clone(), dir.join("images")).unwrap();
+        assert!(service.snapshot().is_empty());
+        assert!(!service.do_not_disturb());
+        assert_eq!(
+            std::fs::read(dir.join("notifications.json.corrupt")).unwrap(),
+            b"not json {{{"
+        );
+        assert!(!state_path.exists());
+        let id = service.notify_internal(input("fresh")).unwrap();
+        drop(service);
+        let reloaded = Service::with_paths(state_path.clone(), dir.join("images")).unwrap();
+        assert_eq!(reloaded.snapshot().len(), 1);
+        assert_eq!(reloaded.snapshot()[0].id, id);
+        drop(reloaded);
+        std::fs::write(&state_path, b"garbage again").unwrap();
+        let service = Service::with_paths(state_path.clone(), dir.join("images")).unwrap();
+        assert!(service.snapshot().is_empty());
+        assert_eq!(
+            std::fs::read(dir.join("notifications.json.corrupt")).unwrap(),
+            b"not json {{{"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("notifications.json.corrupt-1")).unwrap(),
+            b"garbage again"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn oversize_state_file_is_quarantined() {
+        let (service, dir) = test_service();
+        drop(service);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let state_path = dir.join("notifications.json");
+        std::fs::File::create(&state_path)
+            .unwrap()
+            .set_len(64 * 1024 * 1024 + 1)
+            .unwrap();
+        let service = Service::with_paths(state_path.clone(), dir.join("images")).unwrap();
+        assert!(service.snapshot().is_empty());
+        assert!(!service.do_not_disturb());
+        assert_eq!(
+            std::fs::metadata(dir.join("notifications.json.corrupt"))
+                .unwrap()
+                .len(),
+            64 * 1024 * 1024 + 1
+        );
+        assert!(!state_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persistence_failure_rolls_back_without_events() {
+        let (service, dir) = test_service();
+        let (receiver, _unsub) = service.subscribe();
+        let mut initial = input("initial");
+        initial.actions = vec![Action {
+            id: "open".into(),
+            label: "Open".into(),
+        }];
+        let id = service.notify_internal(initial).unwrap();
+        let received = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(received.event_type, "received");
+        assert!(dir.join("notifications.json").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, b"blocked").unwrap();
+        assert!(service.notify_internal(input("failed")).is_err());
+        assert_no_event(&receiver);
+        assert_eq!(service.active().len(), 1);
+        assert_eq!(service.active()[0].id, id);
+        assert_eq!(service.snapshot().len(), 1);
+        assert!(service.invoke_action(id, "open").is_err());
+        assert_no_event(&receiver);
+        assert_eq!(service.active().len(), 1);
+        assert!(service.set_do_not_disturb(true).is_err());
+        assert!(!service.do_not_disturb());
+        assert_no_event(&receiver);
+        assert!(service.dismiss(id).is_err());
+        assert_eq!(service.active().len(), 1);
+        assert_no_event(&receiver);
+        assert!(service.delete(id).is_err());
+        assert_eq!(service.snapshot().len(), 1);
+        assert_no_event(&receiver);
+        assert!(service.clear_history().is_err());
+        assert_eq!(service.snapshot().len(), 1);
+        assert_no_event(&receiver);
+        assert!(service.clear_all().is_err());
+        assert_eq!(service.active().len(), 1);
+        assert_eq!(service.snapshot().len(), 1);
+        assert_no_event(&receiver);
+        std::fs::remove_file(&dir).unwrap();
+        let id2 = service.notify_internal(input("after")).unwrap();
+        assert_eq!(id2, id + 1);
+        let received = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(received.event_type, "received");
+        assert_eq!(received.notification.id, id2);
+        service.dismiss(id).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

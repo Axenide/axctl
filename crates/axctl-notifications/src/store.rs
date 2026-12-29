@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BinaryHeap, HashMap};
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use zbus::wire::{OwnedVariant, Variant};
 
-use crate::{Core, Emit, Event, MAX_HISTORY, MAX_IMAGE_SIZE, Notification};
+use crate::{Core, Emit, Event, MAX_HISTORY, MAX_IMAGE_SIZE, Notification, NotificationError};
 
 pub(crate) fn now_millis() -> i64 {
     SystemTime::now()
@@ -28,23 +28,70 @@ pub(crate) fn publish(core: &Core, event: Event) {
     });
 }
 
+struct StateBackup {
+    active: BTreeMap<u32, Notification>,
+    history: Vec<Notification>,
+    deadlines: HashMap<u32, Instant>,
+    generations: HashMap<u32, u64>,
+    remaining: HashMap<u32, Duration>,
+    next_id: u32,
+    persist_seq: u64,
+    dnd: bool,
+}
+
+fn backup_state(state: &crate::State) -> StateBackup {
+    StateBackup {
+        active: state.active.clone(),
+        history: state.history.clone(),
+        deadlines: state.deadlines.clone(),
+        generations: state.generations.clone(),
+        remaining: state.remaining.clone(),
+        next_id: state.next_id,
+        persist_seq: state.persist_seq,
+        dnd: state.dnd,
+    }
+}
+
+fn restore_state(core: &Core, backup: StateBackup) {
+    let mut state = core.state.lock().unwrap();
+    state.active = backup.active;
+    state.history = backup.history;
+    state.deadlines = backup.deadlines;
+    state.generations = backup.generations;
+    state.remaining = backup.remaining;
+    state.next_id = backup.next_id;
+    state.persist_seq = backup.persist_seq;
+    state.dnd = backup.dnd;
+}
+
 pub(crate) fn insert(
+    core: &Arc<Core>,
+    replaces_id: u32,
+    input: Notification,
+    timeout: i32,
+) -> Result<u32, NotificationError> {
+    let _guard = core.mutation_lock.lock().unwrap();
+    insert_locked(core, replaces_id, input, timeout)
+}
+
+fn insert_locked(
     core: &Arc<Core>,
     replaces_id: u32,
     mut input: Notification,
     timeout: i32,
-) -> Result<u32, String> {
+) -> Result<u32, NotificationError> {
     if input.app_name.is_empty() {
         input.app_name = "Unknown".to_string();
     }
     if input.time == 0 {
         input.time = now_millis();
     }
-    let (id, snapshot) = {
+    let (id, snapshot, backup) = {
         let mut state = core.state.lock().unwrap();
         if state.closed {
-            return Err("notification service is closed".to_string());
+            return Err(NotificationError::Closed);
         }
+        let backup = backup_state(&state);
         let mut id = replaces_id;
         let replacing = state.active.get(&id).cloned();
         if id == 0 || replacing.is_none() {
@@ -74,12 +121,14 @@ pub(crate) fn insert(
         state.active.insert(id, input.clone());
         if let Some(old) = replacing {
             state.timers_remove(id);
-            for entry in state.history.iter_mut() {
-                if entry.id == old.id {
-                    *entry = input.clone();
-                }
+            if input.transient {
+                state.history.retain(|entry| entry.id != id);
+            } else if let Some(entry) = state.history.iter_mut().find(|entry| entry.id == old.id) {
+                *entry = input.clone();
+            } else {
+                state.history.push(input.clone());
             }
-        } else {
+        } else if !input.transient {
             state.history.push(input.clone());
         }
         if state.history.len() > MAX_HISTORY {
@@ -87,14 +136,14 @@ pub(crate) fn insert(
             state.history.drain(..excess);
         }
         let snapshot = snapshot_state(&mut state);
-        (id, snapshot)
+        (id, snapshot, backup)
     };
-    let save_result = save_snapshot(core, snapshot);
+    if let Err(err) = save_snapshot(core, snapshot) {
+        restore_state(core, backup);
+        return Err(NotificationError::Persistence(err));
+    }
     if timeout > 0 {
         schedule_timer_arc(core, id, Duration::from_millis(timeout as u64));
-    }
-    if let Err(err) = &save_result {
-        eprintln!("[notifications] persist history: {err}");
     }
     publish(
         core,
@@ -121,41 +170,11 @@ impl TimerState for crate::State {
     }
 }
 
-pub(crate) fn close_notification(core: &Core, id: u32, reason: u32) {
-    close_notification_inner(core, id, reason, None);
-}
-
-pub(crate) fn expire_notification(core: &Core, id: u32, generation: u64, deadline: Instant) {
-    close_notification_inner(core, id, 1, Some((generation, deadline)));
-}
-
-fn close_notification_inner(core: &Core, id: u32, reason: u32, expected: Option<(u64, Instant)>) {
-    let (notification, snapshot) = {
-        let mut state = core.state.lock().unwrap();
-        if let Some((generation, deadline)) = expected {
-            if state.closed
-                || state.generations.get(&id).copied() != Some(generation)
-                || state.deadlines.get(&id) != Some(&deadline)
-            {
-                return;
-            }
-        }
-        let Some(mut notification) = state.active.remove(&id) else {
-            return;
-        };
-        state.timers_remove(id);
-        notification.popup = false;
-        for entry in state.history.iter_mut() {
-            if entry.id == id {
-                entry.popup = false;
-                break;
-            }
-        }
-        let snapshot = snapshot_state(&mut state);
-        (notification, snapshot)
-    };
-    let save_result = save_snapshot(core, snapshot);
-    core.emit(Emit::NotificationClosed { id, reason });
+fn emit_closed(core: &Core, notification: Notification, reason: u32) {
+    core.emit(Emit::NotificationClosed {
+        id: notification.id,
+        reason,
+    });
     publish(
         core,
         Event {
@@ -165,18 +184,92 @@ fn close_notification_inner(core: &Core, id: u32, reason: u32, expected: Option<
             reason,
         },
     );
-    if let Err(err) = save_result {
-        eprintln!("[notifications] persist close: {err}");
-    }
 }
 
-pub(crate) fn notify_internal(core: &Arc<Core>, mut input: Notification) -> Result<u32, String> {
+fn close_mutate_locked(
+    core: &Core,
+    id: u32,
+    expected: Option<(u64, Instant)>,
+) -> Result<Option<Notification>, NotificationError> {
+    let (notification, snapshot, backup) = {
+        let mut state = core.state.lock().unwrap();
+        if let Some((generation, deadline)) = expected {
+            if state.closed
+                || state.generations.get(&id).copied() != Some(generation)
+                || state.deadlines.get(&id) != Some(&deadline)
+            {
+                return Ok(None);
+            }
+        }
+        if !state.active.contains_key(&id) {
+            return Ok(None);
+        }
+        let backup = backup_state(&state);
+        let mut notification = state
+            .active
+            .remove(&id)
+            .expect("active notification checked above");
+        state.timers_remove(id);
+        notification.popup = false;
+        for entry in state.history.iter_mut() {
+            if entry.id == id {
+                entry.popup = false;
+                break;
+            }
+        }
+        let snapshot = snapshot_state(&mut state);
+        (notification, snapshot, backup)
+    };
+    if let Err(err) = save_snapshot(core, snapshot) {
+        restore_state(core, backup);
+        return Err(NotificationError::Persistence(err));
+    }
+    Ok(Some(notification))
+}
+
+fn close_locked(
+    core: &Core,
+    id: u32,
+    reason: u32,
+    expected: Option<(u64, Instant)>,
+) -> Result<bool, NotificationError> {
+    let Some(notification) = close_mutate_locked(core, id, expected)? else {
+        return Ok(false);
+    };
+    emit_closed(core, notification, reason);
+    Ok(true)
+}
+
+pub(crate) fn close_notification(
+    core: &Core,
+    id: u32,
+    reason: u32,
+) -> Result<bool, NotificationError> {
+    let _guard = core.mutation_lock.lock().unwrap();
+    close_locked(core, id, reason, None)
+}
+
+pub(crate) fn expire_notification(
+    core: &Core,
+    id: u32,
+    generation: u64,
+    deadline: Instant,
+) -> Result<bool, NotificationError> {
+    let _guard = core.mutation_lock.lock().unwrap();
+    close_locked(core, id, 1, Some((generation, deadline)))
+}
+
+pub(crate) fn notify_internal(
+    core: &Arc<Core>,
+    mut input: Notification,
+) -> Result<u32, NotificationError> {
     if input.time == 0 {
         input.time = now_millis();
     }
     if input.timeout < 0 {
         input.timeout = if input.urgency == 2 { 0 } else { 5000 };
     }
+    let _guard = core.mutation_lock.lock().unwrap();
     let mut replaces_id = 0u32;
     if !input.replace_key.is_empty() {
         let state = core.state.lock().unwrap();
@@ -188,45 +281,131 @@ pub(crate) fn notify_internal(core: &Arc<Core>, mut input: Notification) -> Resu
         }
     }
     let timeout = input.timeout;
-    insert(core, replaces_id, input, timeout)
+    insert_locked(core, replaces_id, input, timeout)
 }
 
-pub(crate) fn pause(core: &Core, id: u32) {
+pub(crate) fn pause(core: &Core, id: u32) -> Result<(), NotificationError> {
+    let _guard = core.mutation_lock.lock().unwrap();
     let mut state = core.state.lock().unwrap();
+    if !state.active.contains_key(&id) {
+        return Err(NotificationError::NotFound(id));
+    }
     if let Some(deadline) = state.deadlines.remove(&id) {
         let next_gen = state.generations.get(&id).copied().unwrap_or(0) + 1;
         state.generations.insert(id, next_gen);
         let remaining = deadline.saturating_duration_since(Instant::now());
         state.remaining.insert(id, remaining);
     }
+    Ok(())
 }
 
-pub(crate) fn resume(core: &Arc<Core>, id: u32) {
+pub(crate) fn resume(core: &Arc<Core>, id: u32) -> Result<(), NotificationError> {
+    let _guard = core.mutation_lock.lock().unwrap();
     let remaining = {
         let mut state = core.state.lock().unwrap();
-        if state.closed {
-            return;
+        if !state.active.contains_key(&id) {
+            return Err(NotificationError::NotFound(id));
         }
         state.remaining.remove(&id)
     };
     let Some(remaining) = remaining else {
-        return;
+        return Ok(());
     };
     if remaining.is_zero() {
-        close_notification(core, id, 1);
-        return;
+        return match close_locked(core, id, 1, None) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(NotificationError::NotFound(id)),
+            Err(error) => {
+                let mut state = core.state.lock().unwrap();
+                if state.active.contains_key(&id) {
+                    state.remaining.entry(id).or_insert(remaining);
+                }
+                Err(error)
+            }
+        };
     }
     schedule_timer_arc(core, id, remaining);
+    Ok(())
 }
 
-pub(crate) fn delete(core: &Core, id: u32) {
-    close_notification(core, id, 2);
-    let snapshot = {
-        let mut state = core.state.lock().unwrap();
-        state.history.retain(|n| n.id != id);
-        snapshot_state(&mut state)
+pub(crate) fn invoke_action(
+    core: &Core,
+    id: u32,
+    action_id: &str,
+) -> Result<(), NotificationError> {
+    let _guard = core.mutation_lock.lock().unwrap();
+    let notification = {
+        let state = core.state.lock().unwrap();
+        let notification = state
+            .active
+            .get(&id)
+            .cloned()
+            .ok_or(NotificationError::NotActive(id))?;
+        if !notification.actions.iter().any(|a| a.id == action_id) {
+            return Err(NotificationError::UnknownAction(action_id.to_string()));
+        }
+        notification
     };
-    let save_result = save_snapshot(core, snapshot);
+    if notification.resident {
+        core.emit(Emit::ActionInvoked {
+            id,
+            action: action_id.to_string(),
+        });
+        publish(
+            core,
+            Event {
+                event_type: "action-invoked".to_string(),
+                notification,
+                action_id: action_id.to_string(),
+                reason: 0,
+            },
+        );
+        return Ok(());
+    }
+    let Some(closed) = close_mutate_locked(core, id, None)? else {
+        return Err(NotificationError::NotActive(id));
+    };
+    core.emit(Emit::ActionInvoked {
+        id,
+        action: action_id.to_string(),
+    });
+    publish(
+        core,
+        Event {
+            event_type: "action-invoked".to_string(),
+            notification,
+            action_id: action_id.to_string(),
+            reason: 0,
+        },
+    );
+    emit_closed(core, closed, 2);
+    Ok(())
+}
+
+pub(crate) fn delete(core: &Core, id: u32) -> Result<(), NotificationError> {
+    let _guard = core.mutation_lock.lock().unwrap();
+    let (closed, snapshot, backup) = {
+        let mut state = core.state.lock().unwrap();
+        if !state.active.contains_key(&id) && !state.history.iter().any(|n| n.id == id) {
+            return Err(NotificationError::NotFound(id));
+        }
+        let backup = backup_state(&state);
+        let closed = state.active.remove(&id).map(|mut notification| {
+            state.timers_remove(id);
+            notification.popup = false;
+            notification
+        });
+        state.history.retain(|n| n.id != id);
+        let snapshot = snapshot_state(&mut state);
+        (closed, snapshot, backup)
+    };
+    if let Err(err) = save_snapshot(core, snapshot) {
+        restore_state(core, backup);
+        return Err(NotificationError::Persistence(err));
+    }
+    if let Some(notification) = closed {
+        emit_closed(core, notification, 2);
+    }
     publish(
         core,
         Event {
@@ -239,18 +418,22 @@ pub(crate) fn delete(core: &Core, id: u32) {
             reason: 0,
         },
     );
-    if let Err(err) = save_result {
-        eprintln!("[notifications] persist delete: {err}");
-    }
+    Ok(())
 }
 
-pub(crate) fn clear_history(core: &Core) -> Result<(), String> {
-    let snapshot = {
+pub(crate) fn clear_history(core: &Core) -> Result<(), NotificationError> {
+    let _guard = core.mutation_lock.lock().unwrap();
+    let (snapshot, backup) = {
         let mut state = core.state.lock().unwrap();
+        let backup = backup_state(&state);
         state.history = Vec::new();
-        snapshot_state(&mut state)
+        let snapshot = snapshot_state(&mut state);
+        (snapshot, backup)
     };
-    let result = save_snapshot(core, snapshot);
+    if let Err(err) = save_snapshot(core, snapshot) {
+        restore_state(core, backup);
+        return Err(NotificationError::Persistence(err));
+    }
     publish(
         core,
         Event {
@@ -258,18 +441,55 @@ pub(crate) fn clear_history(core: &Core) -> Result<(), String> {
             ..Default::default()
         },
     );
-    result
+    Ok(())
 }
 
-pub(crate) fn set_do_not_disturb(core: &Core, enabled: bool) {
-    let snapshot = {
+pub(crate) fn clear_all(core: &Core) -> Result<(), NotificationError> {
+    let _guard = core.mutation_lock.lock().unwrap();
+    let (closed, snapshot, backup) = {
         let mut state = core.state.lock().unwrap();
-        state.dnd = enabled;
-        snapshot_state(&mut state)
+        let backup = backup_state(&state);
+        let active = std::mem::take(&mut state.active);
+        let mut closed: Vec<Notification> = Vec::with_capacity(active.len());
+        for (id, mut notification) in active {
+            state.timers_remove(id);
+            notification.popup = false;
+            closed.push(notification);
+        }
+        closed.sort_by_key(|notification| notification.time);
+        state.history = Vec::new();
+        let snapshot = snapshot_state(&mut state);
+        (closed, snapshot, backup)
     };
-    let result = save_snapshot(core, snapshot);
-    if let Err(err) = result {
-        eprintln!("[notifications] persist do-not-disturb: {err}");
+    if let Err(err) = save_snapshot(core, snapshot) {
+        restore_state(core, backup);
+        return Err(NotificationError::Persistence(err));
+    }
+    for notification in closed {
+        emit_closed(core, notification, 2);
+    }
+    publish(
+        core,
+        Event {
+            event_type: "history-cleared".to_string(),
+            ..Default::default()
+        },
+    );
+    Ok(())
+}
+
+pub(crate) fn set_do_not_disturb(core: &Core, enabled: bool) -> Result<(), NotificationError> {
+    let _guard = core.mutation_lock.lock().unwrap();
+    let (snapshot, backup) = {
+        let mut state = core.state.lock().unwrap();
+        let backup = backup_state(&state);
+        state.dnd = enabled;
+        let snapshot = snapshot_state(&mut state);
+        (snapshot, backup)
+    };
+    if let Err(err) = save_snapshot(core, snapshot) {
+        restore_state(core, backup);
+        return Err(NotificationError::Persistence(err));
     }
     publish(
         core,
@@ -278,6 +498,7 @@ pub(crate) fn set_do_not_disturb(core: &Core, enabled: bool) {
             ..Default::default()
         },
     );
+    Ok(())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -318,26 +539,81 @@ fn snapshot_state(state: &mut crate::State) -> PersistSnapshot {
     }
 }
 
-pub(crate) fn load(core: &Core) -> Result<(), String> {
-    let file = match std::fs::File::open(&core.state_path) {
+fn quarantine_state_file(path: &Path) -> Option<std::path::PathBuf> {
+    let base = path.file_name()?.to_string_lossy().into_owned();
+    let mut n = 0u32;
+    loop {
+        let suffix = if n == 0 {
+            ".corrupt".to_string()
+        } else {
+            format!(".corrupt-{n}")
+        };
+        let candidate = path.with_file_name(format!("{base}{suffix}"));
+        if !candidate.exists() {
+            return match std::fs::rename(path, &candidate) {
+                Ok(()) => Some(candidate),
+                Err(_) => None,
+            };
+        }
+        n += 1;
+        if n > 10_000 {
+            return None;
+        }
+    }
+}
+
+fn discard_corrupt_state_file(path: &Path, reason: String) {
+    match quarantine_state_file(path) {
+        Some(quarantined) => eprintln!(
+            "[notifications] discarding corrupt notification history at {} ({reason}); quarantined to {}",
+            path.display(),
+            quarantined.display()
+        ),
+        None => eprintln!(
+            "[notifications] discarding corrupt notification history at {} ({reason}); starting empty",
+            path.display()
+        ),
+    }
+}
+
+pub(crate) fn load(core: &Core) {
+    let path = &core.state_path;
+    let file = match std::fs::File::open(path) {
         Ok(file) => file,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(err.to_string()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+        Err(err) => {
+            discard_corrupt_state_file(path, err.to_string());
+            return;
+        }
     };
     if let Ok(metadata) = file.metadata() {
         if metadata.len() > MAX_STATE_FILE_SIZE {
-            return Err("persisted notification history exceeds maximum size".to_string());
+            discard_corrupt_state_file(
+                path,
+                "persisted notification history exceeds maximum size".to_string(),
+            );
+            return;
         }
     }
     let mut data = Vec::new();
-    file.take(MAX_STATE_FILE_SIZE + 1)
-        .read_to_end(&mut data)
-        .map_err(|e| e.to_string())?;
-    if data.len() as u64 > MAX_STATE_FILE_SIZE {
-        return Err("persisted notification history exceeds maximum size".to_string());
+    if let Err(err) = file.take(MAX_STATE_FILE_SIZE + 1).read_to_end(&mut data) {
+        discard_corrupt_state_file(path, err.to_string());
+        return;
     }
-    let persisted: Persisted =
-        serde_json::from_slice(&data).map_err(|e| format!("parse notification history: {e}"))?;
+    if data.len() as u64 > MAX_STATE_FILE_SIZE {
+        discard_corrupt_state_file(
+            path,
+            "persisted notification history exceeds maximum size".to_string(),
+        );
+        return;
+    }
+    let persisted: Persisted = match serde_json::from_slice(&data) {
+        Ok(persisted) => persisted,
+        Err(err) => {
+            discard_corrupt_state_file(path, format!("parse notification history: {err}"));
+            return;
+        }
+    };
     let mut state = core.state.lock().unwrap();
     state.history = persisted.history;
     state.dnd = persisted.dnd;
@@ -357,10 +633,18 @@ pub(crate) fn load(core: &Core) -> Result<(), String> {
             }
         }
     }
-    Ok(())
+}
+
+fn persisted_json(persisted: &Persisted) -> Result<String, String> {
+    let data = serde_json::to_string_pretty(persisted).map_err(|e| e.to_string())?;
+    if data.len() as u64 > MAX_STATE_FILE_SIZE {
+        return Err("persisted notification history exceeds maximum size".to_string());
+    }
+    Ok(data)
 }
 
 fn save_snapshot(core: &Core, snapshot: PersistSnapshot) -> Result<(), String> {
+    let data = persisted_json(&snapshot.persisted)?;
     let dir = core
         .state_path
         .parent()
@@ -371,7 +655,6 @@ fn save_snapshot(core: &Core, snapshot: PersistSnapshot) -> Result<(), String> {
         .mode(0o700)
         .create(&dir)
         .map_err(|e| e.to_string())?;
-    let data = serde_json::to_string_pretty(&snapshot.persisted).map_err(|e| e.to_string())?;
     let mut persist = core.persist_lock.lock().unwrap();
     if snapshot.seq <= persist.last_written_seq {
         return Ok(());
@@ -598,6 +881,9 @@ fn prune_image_dir(dir: &Path, keep: &Path) {
 pub(crate) fn schedule_timer_arc(core: &Arc<Core>, id: u32, duration: Duration) {
     let (generation, deadline) = {
         let mut state = core.state.lock().unwrap();
+        if state.closed || !state.active.contains_key(&id) {
+            return;
+        }
         let generation = state.generations.get(&id).copied().unwrap_or(0) + 1;
         state.generations.insert(id, generation);
         let deadline = Instant::now() + duration;
@@ -606,6 +892,19 @@ pub(crate) fn schedule_timer_arc(core: &Arc<Core>, id: u32, duration: Duration) 
     };
     core.scheduler.ensure_started(core);
     core.scheduler.push(deadline, id as u64, generation);
+    let valid = {
+        let state = core.state.lock().unwrap();
+        state.active.contains_key(&id)
+            && state.generations.get(&id).copied() == Some(generation)
+            && state.deadlines.get(&id) == Some(&deadline)
+    };
+    if !valid {
+        core.scheduler.remove(deadline, id as u64, generation);
+        let mut state = core.state.lock().unwrap();
+        if state.deadlines.get(&id) == Some(&deadline) {
+            state.deadlines.remove(&id);
+        }
+    }
 }
 
 struct SchedulerInner {
@@ -678,6 +977,22 @@ impl Scheduler {
         }
         self.shared.condvar.notify_one();
     }
+
+    fn remove(&self, deadline: Instant, id: u64, generation: u64) {
+        {
+            let mut inner = self.shared.inner.lock().unwrap();
+            if inner.shutdown {
+                return;
+            }
+            let target = (deadline, id, generation);
+            inner.heap = inner
+                .heap
+                .drain()
+                .filter(|Reverse(entry)| *entry != target)
+                .collect();
+        }
+        self.shared.condvar.notify_one();
+    }
 }
 
 impl Drop for Scheduler {
@@ -708,7 +1023,9 @@ fn scheduler_loop(shared: Arc<SchedulerShared>, core: Weak<Core>) {
         let Some(core) = core.upgrade() else {
             return;
         };
-        expire_notification(&core, id as u32, generation, deadline);
+        if let Err(err) = expire_notification(&core, id as u32, generation, deadline) {
+            eprintln!("[notifications] persist expiry: {err}");
+        }
     }
 }
 

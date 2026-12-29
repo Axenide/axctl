@@ -81,22 +81,24 @@ impl NotificationsIface {
         let expire_timeout = normalize_expire_timeout(expire_timeout, urgency);
         input.timeout = expire_timeout;
         let core = self.core.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            let mut input = input;
-            input.image = store::image_from_hints(&core, &hints).unwrap_or_default();
-            store::insert(&core, replaces_id, input, expire_timeout)
-        })
-        .await
-        .map_err(|e| FdoError::Failed(e.to_string()))?;
-        result.map_err(FdoError::Failed)
+        let result =
+            tokio::task::spawn_blocking(move || -> Result<u32, crate::NotificationError> {
+                let mut input = input;
+                input.image = store::image_from_hints(&core, &hints)?;
+                store::insert(&core, replaces_id, input, expire_timeout)
+            })
+            .await
+            .map_err(|e| FdoError::Failed(e.to_string()))?;
+        result.map_err(|e| FdoError::Failed(e.to_string()))
     }
 
-    async fn close_notification(&self, id: u32) {
+    async fn close_notification(&self, id: u32) -> Result<(), FdoError> {
         let core = self.core.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            store::close_notification(&core, id, 3);
-        })
-        .await;
+        let result = tokio::task::spawn_blocking(move || store::close_notification(&core, id, 3))
+            .await
+            .map_err(|e| FdoError::Failed(e.to_string()))?;
+        result.map_err(|e| FdoError::Failed(e.to_string()))?;
+        Ok(())
     }
 
     async fn get_capabilities(&self) -> Vec<String> {
@@ -122,43 +124,11 @@ impl NotificationsIface {
     }
 
     async fn invoke_action(&self, id: u32, action_key: String) -> Result<(), FdoError> {
-        // Mirrors the Go exported method used by the RPC handler: the
-        // logic lives on the Service; emit + publish happen there. To
-        // avoid a Core/Service cycle, replicate the essential checks
-        // against core state and emit through the channel.
-        let notification = {
-            let state = self.core.state.lock().unwrap();
-            match state.active.get(&id) {
-                Some(notification) => notification.clone(),
-                None => {
-                    return Err(FdoError::Failed(format!("notification {id} is not active")));
-                }
-            }
-        };
-        if !notification.actions.iter().any(|a| a.id == action_key) {
-            return Err(FdoError::Failed(format!("unknown action \"{action_key}\"")));
-        }
-        self.core.emit(Emit::ActionInvoked {
-            id,
-            action: action_key.clone(),
-        });
-        store::publish(
-            &self.core,
-            crate::Event {
-                event_type: "action-invoked".to_string(),
-                notification: notification.clone(),
-                action_id: action_key,
-                reason: 0,
-            },
-        );
-        if !notification.resident {
-            let core = self.core.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                store::close_notification(&core, id, 2);
-            })
-            .await;
-        }
-        Ok(())
+        let core = self.core.clone();
+        tokio::task::spawn_blocking(move || store::invoke_action(&core, id, &action_key))
+            .await
+            .map_err(|e| FdoError::Failed(e.to_string()))?
+            .map_err(|e| FdoError::Failed(e.to_string()))
     }
 
     #[zbus(signal)]
