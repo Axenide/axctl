@@ -613,7 +613,6 @@ notification daemon.
 | `Notification.Send` | `NotificationSendParams` | `{ "id": uint }`. |
 | `Notification.Close` | `{ "id": uint }` | Close as requested by the user; retain history. |
 | `Notification.Dismiss` | `{ "id": uint }` | Remove from active notifications; retain history. |
-| `Notification.Hide` | `{ "id": uint }` | Hide the popup without closing the notification; it stays active, actionable, and in history. |
 | `Notification.Delete` | `{ "id": uint }` | Close and remove from history. |
 | `Notification.Action` | `{ "id": uint, "actionId": string }` | Emit the D-Bus action; a non-resident notification is closed afterward. |
 | `Notification.Pause` / `Notification.Resume` | `{ "id": uint }` | Pause/resume its timeout. |

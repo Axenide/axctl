@@ -89,9 +89,8 @@ the service starts.
 
 Notifications are kept in two collections:
 
-- **Active**: notifications whose sender session is still open; entries can
-  have `popup=false` (hidden, expired popup, or received under DND). They
-  have a popup timer when `timeout > 0`.
+- **Active**: notifications not yet closed or dismissed; entries can have
+  `popup=false`. They have an expiration timer when `timeout > 0`.
 - **History**: persistent, limited to 1000 entries. On restart, history is
   loaded but the active list is not reconstructed.
 
@@ -105,15 +104,11 @@ Persistent data:
   used directly rather than copied.
 
 The D-Bus `expire_timeout` follows the notification spec: `-1` selects the
-server default and `0` never expires. The default popup duration is 5000 ms;
+server default and `0` never expires. The default expiration is 5000 ms;
 critical notifications do not expire by default. An explicit positive timeout
-is the popup duration.
-When that popup timer fires for a notification with actions or with the
-`resident` hint, only the popup is hidden (`popup=false`,
-`Event.NotificationPopupHidden`): the sender session stays open and
-actionable from history, and no `NotificationClosed` signal is sent. A plain
-notification instead closes with reason 1. `Hide` (IPC only) hides the popup
-the same way without closing the session.
+is the expiration duration. Expiry closes the notification with reason 1.
+Clients that render popups may pause the timer while a notification is being
+read or acted on.
 
 When Do Not Disturb is enabled, newly received notifications are still retained
 in the active list and history but are stored with `popup=false`; changing DND
