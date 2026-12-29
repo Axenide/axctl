@@ -617,7 +617,7 @@ processes.
 | `Notification.Send` | `NotificationSendParams` | `{ "id": uint }`. Fails without side effects if persisting the new state fails. |
 | `Notification.Close` | `{ "id": uint }` | Close as requested by the user (reason 2); retain history. Error if the ID is not active. |
 | `Notification.Dismiss` | `{ "id": uint }` | Remove from active notifications (reason 2); retain history. Error if the ID is not active. Identical in effect to `Close`. |
-| `Notification.Delete` | `{ "id": uint }` | Close first if active (reason 2, `closed` event), then remove from history (`deleted` event). Error if the ID is neither active nor in history. Cached image files are not removed. |
+| `Notification.Delete` | `{ "id": uint }` | Close first if active (reason 2, `closed` event), then remove from history (`deleted` event). Error if the ID is neither active nor in history. Its cached image becomes unreferenced and is garbage-collected after a grace period, unless another notification references the same file. |
 | `Notification.Action` | `{ "id": uint, "actionId": string }` | Emit the D-Bus action; a non-resident notification is closed afterward (reason 2), a resident one stays active. Error if the ID is not active or the action is unknown. |
 | `Notification.Pause` / `Notification.Resume` | `{ "id": uint }` | Pause/resume its timeout (in-memory only; pausing a notification without a timer, or resuming one that is not paused, is a successful no-op). Error if the ID is not active. |
 | `Notification.ClearHistory` | `{}` | Clear the history; active notifications are untouched. |
@@ -691,7 +691,11 @@ type NotificationAction = { identifier: string; text: string }
 `time` is a Unix timestamp in milliseconds; `timeout` is a duration in
 milliseconds. The `urgency` field is a byte; standard values are `0` (low), `1`
 (normal), and `2` (critical). `Notification.Send` normalizes urgency to one of
-those three values.
+those three values. When the daemon has cached the notification's image, the
+`image` field is the absolute path of the cached file (the persisted history
+stores only its filename); otherwise it is the string originally supplied.
+See [System services](services.md) ("D-Bus notifications") for which image
+inputs are cached and how garbage collection treats referenced files.
 
 ## StatusNotifier tray
 

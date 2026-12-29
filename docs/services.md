@@ -116,12 +116,27 @@ Persistent data:
   startup, it is quarantined to `notifications.json.corrupt` (or
   `.corrupt-1`, `.corrupt-2`, ...), a warning is logged, and the service
   starts with an empty history instead of becoming unavailable.
-- Raster image data received through D-Bus image-data hints is converted to PNG
-  and stored under `$XDG_CACHE_HOME/axctl/notifications/images` or
-  `~/.cache/...`. An existing absolute path supplied by an image-path hint is
-  used directly rather than copied. Cached images are not removed by
-  `Delete`/`Clear`/`ClearHistory`; they are pruned by age once the cache
-  exceeds 512 files.
+- Notification images are cached by the daemon under
+  `$XDG_CACHE_HOME/axctl/notifications/images` or `~/.cache/...`, addressed by
+  the SHA-256 of their contents and written atomically (exclusive temporary
+  file, fsync, rename; `0700` directory, `0600` files). Raster data from
+  D-Bus `image-data` hints is re-encoded as PNG; an existing absolute
+  `image-path` hint, and an IPC `Notification.Send` `image` given as an
+  absolute path to an existing image file (PNG, JPEG, GIF, WebP, BMP, or ICO,
+  at most 32 MiB), is copied byte for byte. The persisted history stores only
+  the cache filename; `List`/`Active` and events resolve it to an absolute
+  path in the current cache directory, so images survive losing the original
+  file and restarting the daemon. Legacy entries that stored absolute cached
+  paths are migrated to filenames at startup, and legacy external paths are
+  copied into the cache when the file still exists. A missing, non-image, or
+  oversized `image-path` hint simply yields no image (the notification still
+  succeeds); other `image` strings (icon names, relative paths) are kept raw.
+  `app_icon` is never cached. Garbage collection never deletes a file still
+  referenced by an active or history entry — identical images shared by
+  several notifications are kept while any of them references the file.
+  Unreferenced files (for example after `Delete`/`Clear`/`ClearHistory`) are
+  deleted after a 60-second grace period, and the oldest are deleted sooner
+  once more than 512 unreferenced files accumulate.
 
 The D-Bus `expire_timeout` follows the notification spec: `-1` (and any other
 negative value) selects the server default and `0` never expires. The default
