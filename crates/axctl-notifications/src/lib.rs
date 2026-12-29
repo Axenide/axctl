@@ -274,10 +274,6 @@ impl Service {
         store::close_notification(&self.core, id, 2);
     }
 
-    pub fn hide(&self, id: u32) {
-        store::hide_notification(&self.core, id);
-    }
-
     pub fn pause(&self, id: u32) {
         store::pause(&self.core, id);
     }
@@ -445,7 +441,7 @@ mod tests {
     }
 
     #[test]
-    fn popup_timer_hides_actionable_notification_without_closing() {
+    fn popup_timer_closes_actionable_notification() {
         let (service, dir) = test_service();
         let (receiver, _unsub) = service.subscribe();
         let mut with_action = input("wait");
@@ -457,16 +453,14 @@ mod tests {
         let id = service.notify_internal(with_action).unwrap();
         let received = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
         assert_eq!(received.event_type, "received");
-        let hidden = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(hidden.event_type, "popup-hidden");
-        assert_eq!(hidden.notification.id, id);
-        assert!(!hidden.notification.popup);
-        assert_eq!(service.active().len(), 1);
-        assert!(!service.active()[0].popup);
+        let closed = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(closed.event_type, "closed");
+        assert_eq!(closed.reason, 1);
+        assert_eq!(closed.notification.id, id);
+        assert!(service.active().is_empty());
         assert_eq!(service.snapshot().len(), 1);
         assert!(!service.snapshot()[0].popup);
-        service.invoke_action(id, "open").unwrap();
-        assert!(service.active().is_empty());
+        assert!(service.invoke_action(id, "open").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -493,23 +487,18 @@ mod tests {
     }
 
     #[test]
-    fn hide_keeps_session_actionable() {
+    fn pause_holds_actionable_notification_open() {
         let (service, dir) = test_service();
-        let (receiver, _unsub) = service.subscribe();
-        let mut with_action = input("hide");
+        let mut with_action = input("held");
         with_action.timeout = 60_000;
         with_action.actions = vec![Action {
             id: "open".into(),
             label: "Open".into(),
         }];
         let id = service.notify_internal(with_action).unwrap();
-        let received = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(received.event_type, "received");
-        service.hide(id);
-        let hidden = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(hidden.event_type, "popup-hidden");
+        service.pause(id);
         assert_eq!(service.active().len(), 1);
-        assert!(!service.active()[0].popup);
+        assert!(service.active()[0].popup);
         service.invoke_action(id, "open").unwrap();
         assert!(service.active().is_empty());
         let _ = std::fs::remove_dir_all(&dir);

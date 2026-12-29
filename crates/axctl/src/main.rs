@@ -557,7 +557,6 @@ fn run_daemon(custom_config: &str) -> i32 {
                     "received" => "Event.NotificationReceived",
                     "action-invoked" => "Event.NotificationActionInvoked",
                     "closed" => "Event.NotificationClosed",
-                    "popup-hidden" => "Event.NotificationPopupHidden",
                     "deleted" => "Event.NotificationDeleted",
                     "history-cleared" => "Event.NotificationHistoryCleared",
                     "dnd-changed" => "Event.NotificationDNDChanged",

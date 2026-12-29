@@ -126,82 +126,7 @@ pub(crate) fn close_notification(core: &Core, id: u32, reason: u32) {
 }
 
 pub(crate) fn expire_notification(core: &Core, id: u32, generation: u64, deadline: Instant) {
-    fire_popup_timer(core, id, Some((generation, deadline)));
-}
-
-pub(crate) fn hide_notification(core: &Core, id: u32) {
-    hide_popup_inner(core, id, None);
-}
-
-fn actionable(notification: &Notification) -> bool {
-    notification.resident || !notification.actions.is_empty()
-}
-
-fn fire_popup_timer(core: &Core, id: u32, expected: Option<(u64, Instant)>) {
-    let actionable = {
-        let state = core.state.lock().unwrap();
-        if let Some((generation, deadline)) = expected {
-            if state.closed
-                || state.generations.get(&id).copied() != Some(generation)
-                || state.deadlines.get(&id) != Some(&deadline)
-            {
-                return;
-            }
-        }
-        match state.active.get(&id) {
-            Some(notification) => actionable(notification),
-            None => return,
-        }
-    };
-    if actionable {
-        hide_popup_inner(core, id, expected);
-    } else {
-        close_notification_inner(core, id, 1, expected);
-    }
-}
-
-fn hide_popup_inner(core: &Core, id: u32, expected: Option<(u64, Instant)>) {
-    let (notification, snapshot) = {
-        let mut state = core.state.lock().unwrap();
-        if state.closed {
-            return;
-        }
-        if let Some((generation, deadline)) = expected {
-            if state.generations.get(&id).copied() != Some(generation)
-                || state.deadlines.get(&id) != Some(&deadline)
-            {
-                return;
-            }
-        }
-        if !state.active.contains_key(&id) {
-            return;
-        }
-        state.timers_remove(id);
-        let active = state.active.get_mut(&id).unwrap();
-        active.popup = false;
-        let notification = active.clone();
-        for entry in state.history.iter_mut() {
-            if entry.id == id {
-                entry.popup = false;
-                break;
-            }
-        }
-        let snapshot = snapshot_state(&mut state);
-        (notification, snapshot)
-    };
-    let save_result = save_snapshot(core, snapshot);
-    publish(
-        core,
-        Event {
-            event_type: "popup-hidden".to_string(),
-            notification,
-            action_id: String::new(),
-            reason: 0,
-        },
-    );
-    if let Err(err) = save_result {
-        eprintln!("[notifications] persist popup hide: {err}");
-    }
+    close_notification_inner(core, id, 1, Some((generation, deadline)));
 }
 
 fn close_notification_inner(core: &Core, id: u32, reason: u32, expected: Option<(u64, Instant)>) {
@@ -288,7 +213,7 @@ pub(crate) fn resume(core: &Arc<Core>, id: u32) {
         return;
     };
     if remaining.is_zero() {
-        fire_popup_timer(core, id, None);
+        close_notification(core, id, 1);
         return;
     }
     schedule_timer_arc(core, id, remaining);
