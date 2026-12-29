@@ -250,11 +250,7 @@ pub(crate) fn notify_internal(core: &Arc<Core>, mut input: Notification) -> Resu
         input.time = now_millis();
     }
     if input.timeout < 0 {
-        input.timeout = if actionable(&input) || input.urgency == 2 {
-            0
-        } else {
-            5000
-        };
+        input.timeout = if input.urgency == 2 { 0 } else { 5000 };
     }
     let mut replaces_id = 0u32;
     if !input.replace_key.is_empty() {
