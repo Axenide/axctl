@@ -105,9 +105,9 @@ Persistent data:
   used directly rather than copied.
 
 The D-Bus `expire_timeout` follows the notification spec: `-1` selects the
-server default and `0` never expires. The default is 5000 ms for plain
-notifications; critical, resident, and notifications with actions do not
-auto-expire by default. An explicit positive timeout is the popup duration.
+server default and `0` never expires. The default popup duration is 5000 ms;
+critical notifications do not expire by default. An explicit positive timeout
+is the popup duration.
 When that popup timer fires for a notification with actions or with the
 `resident` hint, only the popup is hidden (`popup=false`,
 `Event.NotificationPopupHidden`): the sender session stays open and

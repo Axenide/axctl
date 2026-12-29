@@ -644,8 +644,8 @@ type NotificationSendParams = {
 For `Notification.Send`, urgency accepts `low`/`0`, `normal` (the default), and
 `critical`/`2`; other strings are normalized to `normal`. `popup` defaults to
 true. A timeout of `0` disables expiration for this IPC method; a negative
-value uses the server default (5000 ms, or no expiration for critical,
-resident, or actionable notifications). Do not confuse this with the special
+value uses the server default (5000 ms, or no expiration for critical
+notifications). Do not confuse this with the special
 timeout value of the standard D-Bus `Notify` method, which has its own
 defaults.
 `historyPriority` and `ownerToken` are stored as metadata but do not currently
