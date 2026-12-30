@@ -5,6 +5,12 @@ description: Use axctl to inspect or manage windows, workspaces, and monitors on
 
 # Use axctl
 
+This page is the agent guide: meta-instructions telling an agent how to
+discover and read the bundled documentation and source snapshot. It is not
+reference material itself — the reference pages linked from the
+[documentation index](README.md) are the content, written for both humans
+and agents.
+
 Read the documentation for the installed version before choosing a command:
 
 ```sh

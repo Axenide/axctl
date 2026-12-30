@@ -48,7 +48,9 @@ absolute paths, backslashes, and `..` segments are rejected.
   MPRIS media players, clipboard, brightness, idle, dark mode, and modifier-alone binds.
   Bluetooth control (adapters, discovery, pairing agent, devices) is the
   [Bluetooth section of System services](services.md#bluetooth).
-- [Agent guide](skill.md): practical workflows and integration checks.
+- [Agent guide](skill.md): for AI agents — how to discover and use
+  `axctl docs`/`axctl source`. (The pages above are the reference content,
+  written for both humans and agents.)
 - [Events and state](events.md): cache/event model and service events.
 - [JSON data schema](wayland_schema.json): structural schema for shared state
   objects; available in the repository, not bundled in the CLI.
