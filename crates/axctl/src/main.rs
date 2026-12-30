@@ -562,7 +562,6 @@ fn run_daemon(custom_config: &str) -> i32 {
                     "closed" => "Event.NotificationClosed",
                     "deleted" => "Event.NotificationDeleted",
                     "history-cleared" => "Event.NotificationHistoryCleared",
-                    "dnd-changed" => "Event.NotificationDNDChanged",
                     _ => continue,
                 };
                 hub_cb.broadcast_standalone_raw(method, &axctl_protocol::raw_value(&event));

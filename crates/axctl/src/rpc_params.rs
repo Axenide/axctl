@@ -154,16 +154,12 @@ pub fn build_rpc_params(
                 | "Notification.Pause"
                 | "Notification.Resume"
                 | "Notification.Action"
-                | "Notification.SetDnd"
-                | "Notification.SetDND"
                 | "Notification.ClearHistory"
                 | "Notification.Clear"
-                | "Notification.DND"
-                | "Notification.Dnd"
         );
         if !supported {
             abort!(format!(
-                "Error: unsupported notification action {} (supported: list, history, active, status, dismiss, close, delete, pause, resume, action, set-dnd, clear-history, clear, dnd; use notify-send or IPC Notification.Send to create notifications)",
+                "Error: unsupported notification action {} (supported: list, history, active, status, dismiss, close, delete, pause, resume, action, clear-history, clear; use notify-send or IPC Notification.Send to create notifications)",
                 go_quote(arg(0).unwrap_or(verb))
             ));
         }
@@ -590,20 +586,6 @@ pub fn build_rpc_params(
                 params.insert("actionId".into(), Value::String(arg(2).unwrap().into()));
             }
         }
-        "Notification.SetDnd" | "Notification.SetDND" => {
-            if has(1) {
-                let v = arg(1).unwrap().trim().to_lowercase();
-                let enabled = match v.as_str() {
-                    "on" | "true" | "1" => true,
-                    "off" | "false" | "0" => false,
-                    _ => abort!(format!(
-                        "Error: invalid set-dnd value {} (expected on, off, true, or false)",
-                        go_quote(arg(1).unwrap())
-                    )),
-                };
-                params.insert("enabled".into(), Value::Bool(enabled));
-            }
-        }
         "Network.WifiNetworks" | "Network.WifiScan" => {
             if has(1) {
                 params.insert("device".into(), Value::String(arg(1).unwrap().into()));
@@ -913,32 +895,15 @@ mod tests {
         assert_eq!(params["id"], Value::from(3));
         assert_eq!(params["actionId"], Value::String("open".into()));
 
-        for (token, expected) in [
-            ("on", true),
-            ("off", false),
-            ("true", true),
-            ("false", false),
-        ] {
-            let (params, _) = build("Notification.SetDnd", &["set-dnd", token]);
-            assert_eq!(params.unwrap()["enabled"], Value::Bool(expected), "{token}");
-        }
-
         let (params, out) = build("Notification.Dismiss", &["dismiss", "banana"]);
         assert!(params.is_none());
         assert_eq!(out, "Error: invalid notification ID \"banana\"\n");
-
-        let (params, out) = build("Notification.SetDnd", &["set-dnd", "banana"]);
-        assert!(params.is_none());
-        assert_eq!(
-            out,
-            "Error: invalid set-dnd value \"banana\" (expected on, off, true, or false)\n"
-        );
     }
 
     #[test]
     fn notification_send_and_unknown_verbs_rejected() {
         let supported = "list, history, active, status, dismiss, close, delete, pause, \
-            resume, action, set-dnd, clear-history, clear, dnd";
+            resume, action, clear-history, clear";
         let (params, out) = build("Notification.Send", &["send"]);
         assert!(params.is_none());
         assert_eq!(
@@ -966,8 +931,6 @@ mod tests {
             ("Notification.Status", "status"),
             ("Notification.ClearHistory", "clear-history"),
             ("Notification.Clear", "clear"),
-            ("Notification.DND", "dnd"),
-            ("Notification.Dnd", "dnd"),
         ] {
             let (params, _) = build(method, &[verb]);
             assert!(params.unwrap().is_empty(), "{method}");

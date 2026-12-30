@@ -58,8 +58,6 @@ Commands:
     pause <id>              Pause an active notification expiry timer
     resume <id>             Resume an active notification expiry timer
     action <id> <actionId>  Invoke an action on an active notification
-    set-dnd <on|off|true|false> Set do-not-disturb mode
-    dnd                     Show do-not-disturb mode
     clear-history           Clear notification history
     clear                   Dismiss active notifications and clear history
 
