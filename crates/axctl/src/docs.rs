@@ -10,11 +10,8 @@ pub struct DocsTopic {
 }
 
 pub fn bundled_docs_topics() -> Result<Vec<DocsTopic>, String> {
-    let mut topics = vec![DocsTopic {
-        name: "skill".to_string(),
-        path: "SKILL.md".to_string(),
-    }];
-    let mut seen = std::collections::HashSet::from(["find".to_string(), "skill".to_string()]);
+    let mut topics = Vec::new();
+    let mut seen = std::collections::HashSet::from(["find".to_string()]);
     for filename in bundled::child_file_names("docs") {
         let Some(stem) = filename.strip_suffix(".md") else {
             continue;
@@ -212,8 +209,8 @@ mod tests {
             assert_eq!(stderr, "");
             assert_eq!(stdout.as_bytes(), canonical(path).as_slice(), "{path}");
         };
-        check("SKILL.md", "skill", &[]);
-        check("SKILL.md", "docs", &["skill"]);
+        check("docs/skill.md", "skill", &[]);
+        check("docs/skill.md", "docs", &["skill"]);
         check("docs/README.md", "docs", &[]);
         check("docs/README.md", "docs", &["index"]);
         for topic in &topics {
@@ -279,7 +276,7 @@ mod tests {
             ),
             ("docs", &["unknown"], 2, "unknown topic"),
             ("docs", &["cli.md"], 2, "unknown topic"),
-            ("docs", &["../SKILL.md"], 2, "unknown topic"),
+            ("docs", &["../skill.md"], 2, "unknown topic"),
             ("docs", &["index", "extra"], 2, "single topic"),
             ("skill", &["extra"], 2, "no arguments"),
         ];

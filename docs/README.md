@@ -48,7 +48,8 @@ absolute paths, backslashes, and `..` segments are rejected.
   MPRIS media players, clipboard, brightness, idle, dark mode, and modifier-alone binds.
   Bluetooth control (adapters, discovery, pairing agent, devices) is the
   [Bluetooth section of System services](services.md#bluetooth).
-- [Agent guide](../SKILL.md): practical workflows and integration checks.
+- [Agent guide](skill.md): practical workflows and integration checks.
+- [Events and state](events.md): cache/event model and service events.
 - [JSON data schema](wayland_schema.json): structural schema for shared state
   objects; available in the repository, not bundled in the CLI.
 
@@ -72,3 +73,19 @@ differences that lack a direct equivalent: some methods return `feature not
 supported`, some lists use static introspection, and some operations are blind
 toggles on a backend. Check [Backends](compositors.md) before relying on an
 operation in portable scripts.
+
+## Hosting this documentation as a wiki
+
+This directory is a self-contained wiki tree: plain Markdown pages, each
+starting with a single `#` heading, linked to each other with relative links
+only (this index is the landing page). It is also the exact tree embedded in
+the `axctl` binary for offline reading, so keep pages self-contained when
+editing — no links out of the directory except to the JSON schema file.
+
+To publish it for humans, point any static site generator that renders a
+Markdown folder at this directory (for example MkDocs with this directory as
+its source/docs directory, or GitHub Pages). For a GitHub Wiki instead, copy
+these pages into the repository's `.wiki` repository, renaming `README.md`
+to `Home.md`; the relative page links then resolve between wiki pages. No
+hosting is wired up yet — when it is, keep the links relative and list new
+pages in the contents above so both the CLI topics and the wiki stay in sync.

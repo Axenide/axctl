@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 
 /// Root files embedded verbatim.
 const ROOT_FILES: &[&str] = &[
-    "SKILL.md",
     "README.md",
     "LICENSE",
     "Makefile",

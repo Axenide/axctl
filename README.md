@@ -47,7 +47,7 @@ axctl docs                         # Open the documentation index
 axctl docs --help                  # List available topics
 axctl docs ipc-api                  # Read a topic
 axctl docs find "Unix socket"       # Search the bundled Markdown
-axctl skill                        # Print the agent guide (SKILL.md)
+axctl skill                        # Print the agent guide (docs/skill.md)
 axctl source list crates/axctl-server       # Browse the bundled source snapshot
 axctl source search 'UnixListener' crates/axctl-server
 axctl source read crates/axctl/src/main.rs:1:80     # Read a 1-based line range
