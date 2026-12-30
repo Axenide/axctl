@@ -162,10 +162,14 @@ async fn secret_key_async(purpose: &str, allow_create: bool) -> Result<Vec<u8>, 
         )
         .await
         .map_err(|e| safe_error(&e))?;
+        // gnome-keyring reports plain-session items it created with the
+        // requested octet-stream content type as "text/plain"; accept both
+        // labels (session, empty params, and the 32-byte value are the
+        // substantive checks).
         if secret.0.as_str() != session
             || !secret.1.is_empty()
             || secret.2.len() != SECRET_SIZE
-            || secret.3 != SECRET_MIME
+            || (secret.3 != SECRET_MIME && secret.3 != "text/plain")
         {
             return Err(KeyError::Invalid);
         }
