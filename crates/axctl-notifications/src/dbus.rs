@@ -49,15 +49,7 @@ impl NotificationsIface {
         hints: HashMap<String, OwnedVariant>,
         expire_timeout: i32,
     ) -> Result<u32, FdoError> {
-        let mut parsed_actions = Vec::with_capacity(actions.len() / 2);
-        let mut i = 0;
-        while i + 1 < actions.len() {
-            parsed_actions.push(crate::Action {
-                id: actions[i].clone(),
-                label: actions[i + 1].clone(),
-            });
-            i += 2;
-        }
+        let parsed_actions = parse_actions(&actions).map_err(FdoError::InvalidArgs)?;
         let mut input = Notification {
             app_name,
             app_icon,
@@ -144,6 +136,19 @@ impl NotificationsIface {
         id: u32,
         action_key: String,
     ) -> Result<(), zbus::Error>;
+}
+
+pub(crate) fn parse_actions(actions: &[String]) -> Result<Vec<crate::Action>, String> {
+    if actions.len() % 2 != 0 {
+        return Err("actions must be identifier/text pairs".to_string());
+    }
+    Ok(actions
+        .chunks(2)
+        .map(|pair| crate::Action {
+            id: pair[0].clone(),
+            label: pair[1].clone(),
+        })
+        .collect())
 }
 
 pub(crate) fn normalize_expire_timeout(expire_timeout: i32, urgency: u8) -> i32 {
@@ -331,7 +336,7 @@ async fn serve_loop(
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_expire_timeout;
+    use super::{normalize_expire_timeout, parse_actions};
 
     #[test]
     fn expire_timeout_defaults() {
@@ -345,5 +350,30 @@ mod tests {
     fn expire_timeout_explicit_values_pass_through() {
         assert_eq!(normalize_expire_timeout(0, 1), 0);
         assert_eq!(normalize_expire_timeout(1234, 1), 1234);
+    }
+
+    #[test]
+    fn parse_actions_pairs_odd_and_empty() {
+        assert!(parse_actions(&[]).unwrap().is_empty());
+        let actions = parse_actions(&[
+            "act1".to_string(),
+            "Act".to_string(),
+            "default".to_string(),
+            "Open".to_string(),
+        ])
+        .unwrap();
+        assert_eq!(actions.len(), 2);
+        assert_eq!(actions[0].id, "act1");
+        assert_eq!(actions[0].label, "Act");
+        assert_eq!(actions[1].id, "default");
+        assert_eq!(
+            parse_actions(&["act1".to_string()]).unwrap_err(),
+            "actions must be identifier/text pairs"
+        );
+        assert_eq!(
+            parse_actions(&["act1".to_string(), "Act".to_string(), "default".to_string()])
+                .unwrap_err(),
+            "actions must be identifier/text pairs"
+        );
     }
 }

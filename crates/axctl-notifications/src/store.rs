@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::io::{ErrorKind, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -69,6 +70,19 @@ fn restore_state(core: &Core, backup: StateBackup) {
     state.dnd = backup.dnd;
 }
 
+fn validate_actions(actions: &[crate::Action]) -> Result<(), NotificationError> {
+    let mut seen = HashSet::new();
+    for action in actions {
+        if action.id.is_empty() {
+            return Err(NotificationError::EmptyActionId);
+        }
+        if !seen.insert(&action.id) {
+            return Err(NotificationError::DuplicateActionId(action.id.clone()));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn insert(
     core: &Arc<Core>,
     replaces_id: u32,
@@ -94,7 +108,9 @@ fn insert_locked(
     if core.state.lock().unwrap().closed {
         return Err(NotificationError::Closed);
     }
+    validate_actions(&input.actions)?;
     normalize_input_image(core, &mut input.image)?;
+    normalize_input_image(core, &mut input.app_icon)?;
     let (id, snapshot, backup) = {
         let mut state = core.state.lock().unwrap();
         if state.closed {
@@ -104,6 +120,9 @@ fn insert_locked(
         let mut id = replaces_id;
         let replacing = state.active.get(&id).cloned();
         if id == 0 || replacing.is_none() {
+            if state.active.len() >= crate::MAX_ACTIVE_NOTIFICATIONS {
+                return Err(NotificationError::TooManyActive);
+            }
             id = state.next_id;
             if id == 0 {
                 id = 1;
@@ -259,6 +278,25 @@ pub(crate) fn close_notification(
     close_locked(core, id, reason, None)
 }
 
+fn requeue_expiry(core: &Core, id: u32, generation: u64) {
+    let retry_deadline = Instant::now() + Duration::from_secs(1);
+    let valid = {
+        let mut state = core.state.lock().unwrap();
+        if state.closed
+            || !state.active.contains_key(&id)
+            || state.generations.get(&id).copied() != Some(generation)
+        {
+            false
+        } else {
+            state.deadlines.insert(id, retry_deadline);
+            true
+        }
+    };
+    if valid {
+        core.scheduler.push(retry_deadline, id as u64, generation);
+    }
+}
+
 pub(crate) fn expire_notification(
     core: &Core,
     id: u32,
@@ -266,7 +304,13 @@ pub(crate) fn expire_notification(
     deadline: Instant,
 ) -> Result<bool, NotificationError> {
     let _guard = core.mutation_lock.lock().unwrap();
-    close_locked(core, id, 1, Some((generation, deadline)))
+    match close_locked(core, id, 1, Some((generation, deadline))) {
+        Err(err) => {
+            requeue_expiry(core, id, generation);
+            Err(err)
+        }
+        Ok(closed) => Ok(closed),
+    }
 }
 
 pub(crate) fn notify_internal(
@@ -516,6 +560,8 @@ pub(crate) fn set_do_not_disturb(core: &Core, enabled: bool) -> Result<(), Notif
 
 #[derive(Serialize, Deserialize)]
 struct Persisted {
+    #[serde(default)]
+    version: u32,
     // Go wrote a nil slice as JSON null for an empty history.
     #[serde(default, deserialize_with = "de_history")]
     history: Vec<Notification>,
@@ -754,7 +800,51 @@ fn ensure_private_dir(path: &Path) -> Result<(), String> {
 
 fn writes_blocked(core: &Core) -> bool {
     let cache = core.key_cache.lock().unwrap();
-    cache.pending_ciphertext || cache.persistence_blocked
+    cache.pending_ciphertext || cache.persistence_blocked || cache.state_lock_blocked
+}
+
+pub(crate) fn open_state_lock(state_path: &Path) -> (Option<std::fs::File>, bool) {
+    let mut lock_os = state_path.to_path_buf().into_os_string();
+    lock_os.push(".lock");
+    let lock_path = std::path::PathBuf::from(lock_os);
+    if let Some(parent) = state_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            if let Err(err) = ensure_private_dir(parent) {
+                eprintln!(
+                    "[notifications] could not lock notification history at {}: {err}; persistence blocked",
+                    lock_path.display()
+                );
+                return (None, true);
+            }
+        }
+    }
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .mode(0o600)
+        .open(&lock_path)
+    {
+        Ok(file) => {
+            let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if rc == 0 {
+                (Some(file), false)
+            } else {
+                let err = std::io::Error::last_os_error();
+                eprintln!(
+                    "[notifications] could not lock notification history at {}: {err}; persistence blocked",
+                    lock_path.display()
+                );
+                (None, true)
+            }
+        }
+        Err(err) => {
+            eprintln!(
+                "[notifications] could not open state lock {}: {err}; persistence blocked",
+                lock_path.display()
+            );
+            (None, true)
+        }
+    }
 }
 
 fn get_key(core: &Core, allow_create: bool) -> Result<Vec<u8>, String> {
@@ -816,6 +906,7 @@ fn snapshot_state(state: &mut crate::State) -> PersistSnapshot {
     PersistSnapshot {
         seq: state.persist_seq,
         persisted: Persisted {
+            version: 1,
             history: state.history.clone(),
             dnd: state.dnd,
         },
@@ -1403,9 +1494,37 @@ pub(crate) fn image_ext_by_magic(bytes: &[u8]) -> Option<&'static str> {
         Some("bmp")
     } else if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
         Some("ico")
+    } else if bytes.starts_with(&[0x49, 0x49, 0x2a, 0x00])
+        || bytes.starts_with(&[0x4d, 0x4d, 0x00, 0x2a])
+    {
+        Some("tiff")
+    } else if bytes.len() >= 12
+        && &bytes[4..8] == b"ftyp"
+        && matches!(&bytes[8..12], b"avif" | b"avis" | b"mif1" | b"msf1")
+    {
+        Some("avif")
+    } else if sniff_svg(bytes) {
+        Some("svg")
     } else {
         None
     }
+}
+
+fn sniff_svg(bytes: &[u8]) -> bool {
+    let window = &bytes[..bytes.len().min(1024)];
+    let lowered: Vec<u8> = window.iter().map(|b| b.to_ascii_lowercase()).collect();
+    let mut start = 0usize;
+    if lowered.starts_with(&[0xef, 0xbb, 0xbf]) {
+        start = 3;
+    }
+    while start < lowered.len() && lowered[start].is_ascii_whitespace() {
+        start += 1;
+    }
+    let rest = &lowered[start..];
+    if rest.starts_with(b"<svg") {
+        return true;
+    }
+    rest.starts_with(b"<?xml") && rest.windows(4).any(|window| window == b"<svg")
 }
 
 fn sanitize_image_ext(ext: &str) -> Option<String> {
@@ -1872,6 +1991,50 @@ mod tests {
 
     fn str_variant(value: &str) -> OwnedVariant {
         OwnedVariant::try_from(Variant::new(value)).unwrap()
+    }
+
+    #[test]
+    fn image_magic_table() {
+        assert_eq!(image_ext_by_magic(b"\x89PNG\r\n\x1a\nx"), Some("png"));
+        assert_eq!(image_ext_by_magic(b"\xff\xd8\xff\xe0x"), Some("jpg"));
+        assert_eq!(image_ext_by_magic(b"GIF87ax"), Some("gif"));
+        assert_eq!(image_ext_by_magic(b"GIF89ax"), Some("gif"));
+        let mut webp = b"RIFF".to_vec();
+        webp.extend_from_slice(&[0, 0, 0, 0]);
+        webp.extend_from_slice(b"WEBPVP8 ");
+        assert_eq!(image_ext_by_magic(&webp), Some("webp"));
+        assert_eq!(image_ext_by_magic(b"BMxxxx"), Some("bmp"));
+        assert_eq!(image_ext_by_magic(&[0, 0, 1, 0, 0]), Some("ico"));
+        assert_eq!(image_ext_by_magic(b"II*\x00x"), Some("tiff"));
+        assert_eq!(image_ext_by_magic(b"MM\x00*x"), Some("tiff"));
+        let mut avif = vec![0u8, 0, 0, 24];
+        avif.extend_from_slice(b"ftypavif");
+        assert_eq!(image_ext_by_magic(&avif), Some("avif"));
+        let mut avis = vec![0u8, 0, 0, 24];
+        avis.extend_from_slice(b"ftypavis");
+        assert_eq!(image_ext_by_magic(&avis), Some("avif"));
+        assert_eq!(
+            image_ext_by_magic(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+            Some("svg")
+        );
+        assert_eq!(
+            image_ext_by_magic(b"\xef\xbb\xbf \n<SVG viewBox=\"0 0 1 1\"/>"),
+            Some("svg")
+        );
+        assert_eq!(
+            image_ext_by_magic(b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><svg/>"),
+            Some("svg")
+        );
+        assert_eq!(image_ext_by_magic(b"not an image"), None);
+        assert_eq!(image_ext_by_magic(b"<sv"), None);
+        assert_eq!(image_ext_by_magic(b"\x89PNG"), None);
+        assert_eq!(image_ext_by_magic(b""), None);
+        let mut far_svg = vec![b' '; 1100];
+        far_svg.extend_from_slice(b"<svg/>");
+        assert_eq!(image_ext_by_magic(&far_svg), None);
+        let mut bad_ftyp = vec![0u8, 0, 0, 24];
+        bad_ftyp.extend_from_slice(b"ftypheic");
+        assert_eq!(image_ext_by_magic(&bad_ftyp), None);
     }
 
     #[test]

@@ -19,6 +19,7 @@ pub const OBJECT_PATH: &str = "/org/freedesktop/Notifications";
 pub const INTERFACE_ID: &str = "org.freedesktop.Notifications";
 pub const MAX_IMAGE_SIZE: usize = 32 * 1024 * 1024;
 pub const MAX_HISTORY: usize = 1000;
+pub const MAX_ACTIVE_NOTIFICATIONS: usize = 1000;
 
 #[derive(Debug)]
 pub enum NotificationError {
@@ -27,6 +28,9 @@ pub enum NotificationError {
     UnknownAction(String),
     Closed,
     Persistence(String),
+    TooManyActive,
+    EmptyActionId,
+    DuplicateActionId(String),
 }
 
 impl std::fmt::Display for NotificationError {
@@ -37,6 +41,9 @@ impl std::fmt::Display for NotificationError {
             Self::UnknownAction(action) => write!(f, "unknown action \"{action}\""),
             Self::Closed => write!(f, "notification service is closed"),
             Self::Persistence(error) => write!(f, "{error}"),
+            Self::TooManyActive => write!(f, "too many active notifications"),
+            Self::EmptyActionId => write!(f, "empty action identifier"),
+            Self::DuplicateActionId(id) => write!(f, "duplicate action \"{id}\""),
         }
     }
 }
@@ -179,6 +186,7 @@ pub(crate) struct KeyCacheState {
     pub(crate) state: KeyState,
     pub(crate) pending_ciphertext: bool,
     pub(crate) persistence_blocked: bool,
+    pub(crate) state_lock_blocked: bool,
 }
 
 pub(crate) struct Core {
@@ -194,6 +202,7 @@ pub(crate) struct Core {
     pub(crate) scheduler: store::Scheduler,
     pub(crate) key_provider: Arc<dyn HistoryKeyProvider>,
     pub(crate) key_cache: Mutex<KeyCacheState>,
+    pub(crate) _state_lock: Option<std::fs::File>,
 }
 
 pub struct Service {
@@ -230,6 +239,7 @@ impl Service {
         image_serve_dir: PathBuf,
         key_provider: Arc<dyn HistoryKeyProvider>,
     ) -> Result<Self, String> {
+        let (state_lock_file, state_lock_blocked) = store::open_state_lock(&state_path);
         let service = Self {
             core: Arc::new(Core {
                 state: Mutex::new(State {
@@ -260,7 +270,9 @@ impl Service {
                     state: KeyState::Unknown,
                     pending_ciphertext: false,
                     persistence_blocked: false,
+                    state_lock_blocked,
                 }),
+                _state_lock: state_lock_file,
             }),
             server: Mutex::new(None),
         };
@@ -286,6 +298,12 @@ impl Service {
                 "degraded".to_string(),
                 "persisted history is locked; unlock the keyring and restart the daemon"
                     .to_string(),
+            );
+        }
+        if cache.state_lock_blocked {
+            return (
+                "degraded".to_string(),
+                "another axctl daemon owns the notification history".to_string(),
             );
         }
         if cache.persistence_blocked {
@@ -680,6 +698,7 @@ mod tests {
         assert_eq!(active[0].id, id);
         assert!(!active[0].popup);
         // Reload from disk retains history + DND but clears popup flags.
+        drop(service);
         let reloaded = service_at(&dir, fixed_provider());
         assert!(reloaded.do_not_disturb());
         assert_eq!(reloaded.snapshot().len(), 1);
@@ -1156,11 +1175,12 @@ mod tests {
         assert!(bytes.starts_with(b"AXN1"), "{bytes:?}");
         assert_eq!(bytes[4], 1);
         assert!(serde_json::from_slice::<serde_json::Value>(&bytes).is_err());
+        assert!(decrypted_state_text(&dir).contains("\"version\": 1"));
+        drop(service);
         let reloaded = service_at(&dir, fixed_provider());
         assert_eq!(reloaded.snapshot().len(), 1);
         assert_eq!(reloaded.snapshot()[0].summary, "secret");
         drop(reloaded);
-        drop(service);
         let wrong = service_at(&dir, Arc::new(FixedKeyProvider(vec![9u8; 32])));
         assert!(wrong.snapshot().is_empty());
         assert!(dir.join("notifications.json.corrupt").exists());
@@ -1514,6 +1534,192 @@ mod tests {
         let migrated = decrypted_state_text(&dir);
         assert!(migrated.contains(&bare), "{migrated}");
         assert!(!migrated.contains("\"legacy.png\""), "{migrated}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn active_cap_rejects_new_but_allows_replace() {
+        let (service, dir) = test_service();
+        let (receiver, _unsub) = service.subscribe();
+        {
+            let mut state = service.core.state.lock().unwrap();
+            for i in 1..=MAX_ACTIVE_NOTIFICATIONS as u32 {
+                state.active.insert(
+                    i,
+                    Notification {
+                        id: i,
+                        replace_key: if i == 1 {
+                            "k".to_string()
+                        } else {
+                            String::new()
+                        },
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        let err = service.notify_internal(input("overflow")).unwrap_err();
+        assert!(matches!(err, NotificationError::TooManyActive));
+        assert_eq!(err.to_string(), "too many active notifications");
+        assert_eq!(service.active().len(), MAX_ACTIVE_NOTIFICATIONS);
+        assert_no_event(&receiver);
+        let mut replacement = input("replaced");
+        replacement.replace_key = "k".into();
+        assert_eq!(service.notify_internal(replacement).unwrap(), 1);
+        assert_eq!(service.active().len(), MAX_ACTIVE_NOTIFICATIONS);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn expiry_persistence_failure_requeues_timer() {
+        let (service, dir) = test_service();
+        let (receiver, _unsub) = service.subscribe();
+        let mut timed = input("timed");
+        timed.timeout = 60_000;
+        let id = service.notify_internal(timed).unwrap();
+        let received = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(received.event_type, "received");
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, b"blocked").unwrap();
+        let (generation, deadline) = {
+            let state = service.core.state.lock().unwrap();
+            (state.generations[&id], state.deadlines[&id])
+        };
+        assert!(store::expire_notification(&service.core, id, generation, deadline).is_err());
+        assert!(service.active().iter().any(|n| n.id == id));
+        assert_no_event(&receiver);
+        let (retry_generation, retry_deadline) = {
+            let state = service.core.state.lock().unwrap();
+            (state.generations[&id], state.deadlines[&id])
+        };
+        assert_eq!(retry_generation, generation);
+        assert_ne!(retry_deadline, deadline);
+        assert!(retry_deadline > Instant::now());
+        assert!(retry_deadline <= Instant::now() + Duration::from_secs(2));
+        std::fs::remove_file(&dir).unwrap();
+        assert!(
+            store::expire_notification(&service.core, id, retry_generation, retry_deadline)
+                .unwrap()
+        );
+        assert!(service.active().is_empty());
+        let closed = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(closed.event_type, "closed");
+        assert_eq!(closed.reason, 1);
+        assert_eq!(closed.notification.id, id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_action_ids_are_rejected() {
+        let (service, dir) = test_service();
+        let (receiver, _unsub) = service.subscribe();
+        let mut dup = input("dup");
+        dup.actions = vec![
+            Action {
+                id: "open".into(),
+                label: "Open".into(),
+            },
+            Action {
+                id: "open".into(),
+                label: "Again".into(),
+            },
+        ];
+        let err = service.notify_internal(dup).unwrap_err();
+        assert!(matches!(err, NotificationError::DuplicateActionId(ref id) if id == "open"));
+        assert_eq!(err.to_string(), "duplicate action \"open\"");
+        let mut empty = input("empty");
+        empty.actions = vec![Action {
+            id: "".into(),
+            label: "Open".into(),
+        }];
+        let err = service.notify_internal(empty).unwrap_err();
+        assert!(matches!(err, NotificationError::EmptyActionId));
+        assert_eq!(err.to_string(), "empty action identifier");
+        assert!(service.active().is_empty());
+        assert!(service.snapshot().is_empty());
+        assert_no_event(&receiver);
+        let mut ok = input("ok");
+        ok.actions = vec![Action {
+            id: "open".into(),
+            label: "".into(),
+        }];
+        service.notify_internal(ok).unwrap();
+        assert_eq!(service.active().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn external_app_icon_is_cached_and_served() {
+        let (service, dir) = test_service();
+        std::fs::create_dir_all(&dir).unwrap();
+        let bytes: &[u8] = b"\x89PNG\r\n\x1a\nicon";
+        let source = dir.join("icon.png");
+        std::fs::write(&source, bytes).unwrap();
+        let mut pic_input = input("pic");
+        pic_input.app_icon = source.to_string_lossy().into_owned();
+        service.notify_internal(pic_input).unwrap();
+        let bare = service.core.state.lock().unwrap().history[0]
+            .app_icon
+            .clone();
+        assert!(bare.ends_with(".png"), "{bare}");
+        assert!(!bare.contains('/'), "{bare}");
+        let resolved = service.snapshot()[0].app_icon.clone();
+        assert_eq!(
+            resolved,
+            dir.join("serve-images").join(&bare).to_string_lossy()
+        );
+        assert_eq!(std::fs::read(&resolved).unwrap(), bytes);
+        std::fs::remove_file(&source).unwrap();
+        assert!(
+            std::path::Path::new(
+                &service
+                    .snapshot()
+                    .iter()
+                    .find(|n| n.summary == "pic")
+                    .unwrap()
+                    .app_icon
+            )
+            .exists()
+        );
+        let mut named = input("icon-name");
+        named.app_icon = "firefox".into();
+        service.notify_internal(named).unwrap();
+        assert_eq!(
+            service
+                .snapshot()
+                .iter()
+                .find(|n| n.summary == "icon-name")
+                .unwrap()
+                .app_icon,
+            "firefox"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn state_lock_blocks_second_service_on_same_dir() {
+        let (service, dir) = test_service();
+        service.notify_internal(input("first")).unwrap();
+        let state_path = dir.join("notifications.json");
+        let persisted = std::fs::read(&state_path).unwrap();
+        let second = service_at(&dir, fixed_provider());
+        assert_eq!(
+            second.persistence_status(),
+            (
+                "degraded".to_string(),
+                "another axctl daemon owns the notification history".to_string()
+            )
+        );
+        assert_eq!(second.snapshot().len(), 1);
+        assert_eq!(second.snapshot()[0].summary, "first");
+        second.notify_internal(input("second-memory")).unwrap();
+        assert_eq!(std::fs::read(&state_path).unwrap(), persisted);
+        drop(second);
+        drop(service);
+        let third = service_at(&dir, fixed_provider());
+        assert_eq!(third.snapshot().len(), 1);
+        assert_eq!(third.snapshot()[0].summary, "first");
+        assert_eq!(third.persistence_status().0, "encrypted");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
