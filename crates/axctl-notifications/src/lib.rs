@@ -187,6 +187,7 @@ pub(crate) struct Core {
     pub(crate) next_listener: AtomicU64,
     pub(crate) state_path: PathBuf,
     pub(crate) image_dir: PathBuf,
+    pub(crate) image_serve_dir: PathBuf,
     pub(crate) emit_tx: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Emit>>>,
     pub(crate) persist_lock: Mutex<PersistLockState>,
     pub(crate) mutation_lock: Mutex<()>,
@@ -214,6 +215,21 @@ impl Service {
         image_dir: PathBuf,
         key_provider: Arc<dyn HistoryKeyProvider>,
     ) -> Result<Self, String> {
+        let serve_dir = default_serve_dir(&image_dir);
+        Self::with_paths_and_key_provider_and_serve_dir(
+            state_path,
+            image_dir,
+            serve_dir,
+            key_provider,
+        )
+    }
+
+    pub fn with_paths_and_key_provider_and_serve_dir(
+        state_path: PathBuf,
+        image_dir: PathBuf,
+        image_serve_dir: PathBuf,
+        key_provider: Arc<dyn HistoryKeyProvider>,
+    ) -> Result<Self, String> {
         let service = Self {
             core: Arc::new(Core {
                 state: Mutex::new(State {
@@ -232,6 +248,7 @@ impl Service {
                 next_listener: AtomicU64::new(1),
                 state_path,
                 image_dir,
+                image_serve_dir,
                 emit_tx: Mutex::new(None),
                 persist_lock: Mutex::new(PersistLockState {
                     last_written_seq: 0,
@@ -253,6 +270,7 @@ impl Service {
 
     fn load(&self) {
         store::load(&self.core);
+        store::sweep_serve_dir(&self.core);
         store::migrate_legacy_images(&self.core);
         store::gc_unreferenced_images(&self.core);
     }
@@ -431,6 +449,20 @@ fn default_state_path() -> Result<PathBuf, String> {
         .join("notifications.json"))
 }
 
+fn default_serve_dir(image_dir: &std::path::Path) -> PathBuf {
+    if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
+        if !runtime_dir.is_empty() {
+            return PathBuf::from(runtime_dir)
+                .join("axctl-notifications")
+                .join("images");
+        }
+    }
+    match image_dir.parent() {
+        Some(parent) => parent.join("serve-images"),
+        None => PathBuf::from("serve-images"),
+    }
+}
+
 fn default_image_dir() -> Result<PathBuf, String> {
     let cache_home = match std::env::var("XDG_CACHE_HOME") {
         Ok(value) if !value.is_empty() => value,
@@ -483,9 +515,10 @@ mod tests {
     }
 
     fn service_at(dir: &std::path::Path, provider: Arc<dyn HistoryKeyProvider>) -> Service {
-        Service::with_paths_and_key_provider(
+        Service::with_paths_and_key_provider_and_serve_dir(
             dir.join("notifications.json"),
             dir.join("images"),
+            dir.join("serve-images"),
             provider,
         )
         .unwrap()
@@ -966,8 +999,9 @@ mod tests {
         let id = service.notify_internal(input).unwrap();
         let received = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
         let resolved = std::path::Path::new(&received.notification.image);
-        assert_eq!(resolved.parent(), Some(dir.join("images").as_path()));
+        assert_eq!(resolved.parent(), Some(dir.join("serve-images").as_path()));
         assert!(resolved.is_file());
+        assert_eq!(std::fs::read(resolved).unwrap(), bytes);
         let bare = resolved.file_name().unwrap().to_string_lossy().into_owned();
         assert_eq!(service.active()[0].image, received.notification.image);
         assert_eq!(service.snapshot()[0].image, received.notification.image);
@@ -1014,14 +1048,28 @@ mod tests {
         )
         .unwrap();
         let service = service_at(&dir, fixed_provider());
-        assert_eq!(
-            service.core.state.lock().unwrap().history[0].image,
-            "legacy.png"
+        let bare = service.core.state.lock().unwrap().history[0].image.clone();
+        assert_ne!(bare, "legacy.png");
+        assert!(bare.ends_with(".png"), "{bare}");
+        assert!(!bare.contains('/'), "{bare}");
+        assert!(!images.join("legacy.png").exists());
+        assert!(
+            std::fs::read(images.join(&bare))
+                .unwrap()
+                .starts_with(b"AXI1")
         );
-        assert_eq!(service.snapshot()[0].image, absolute);
-        assert!(std::path::Path::new(&service.snapshot()[0].image).exists());
+        let resolved = service.snapshot()[0].image.clone();
+        assert_eq!(
+            resolved,
+            dir.join("serve-images").join(&bare).to_string_lossy()
+        );
+        assert_eq!(
+            std::fs::read(&resolved).unwrap(),
+            b"\x89PNG\r\n\x1a\npayload"
+        );
         let migrated = decrypted_state_text(&dir);
-        assert!(migrated.contains("\"legacy.png\""), "{migrated}");
+        assert!(migrated.contains(&bare), "{migrated}");
+        assert!(!migrated.contains("\"legacy.png\""), "{migrated}");
         assert!(!migrated.contains(&absolute), "{migrated}");
         service.set_do_not_disturb(true).unwrap();
         assert!(!decrypted_state_text(&dir).contains(&absolute));
@@ -1078,14 +1126,19 @@ mod tests {
         assert_eq!(service.core.state.lock().unwrap().history[1].image, bare);
         let cached = dir.join("images").join(&bare);
         assert!(cached.is_file());
+        let _ = service.snapshot();
+        let serve = dir.join("serve-images").join(&bare);
+        assert!(serve.is_file());
         service.delete(id1).unwrap();
         store::gc_unreferenced_images_at(
             &service.core,
             std::time::SystemTime::now() + Duration::from_secs(3600),
         );
         assert!(cached.exists());
+        assert!(serve.exists());
         service.delete(id2).unwrap();
         assert!(cached.exists());
+        assert!(!serve.exists());
         store::gc_unreferenced_images_at(
             &service.core,
             std::time::SystemTime::now() + Duration::from_secs(3600),
@@ -1259,7 +1312,10 @@ mod tests {
         let restored = service_at(&dir, fixed_provider());
         assert_eq!(restored.snapshot().len(), 1);
         assert_eq!(restored.snapshot()[0].summary, "original");
-        assert_eq!(restored.snapshot()[0].image, cached.to_string_lossy());
+        assert_eq!(
+            restored.snapshot()[0].image,
+            dir.join("serve-images").join(&bare).to_string_lossy()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1339,7 +1395,125 @@ mod tests {
             std::fs::metadata(&cached).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        assert_eq!(reloaded.snapshot()[0].image, cached.to_string_lossy());
+        assert_eq!(
+            reloaded.snapshot()[0].image,
+            dir.join("serve-images").join(&bare).to_string_lossy()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn degraded_key_leaves_external_image_path_raw() {
+        let (_seed, dir) = test_service();
+        drop(_seed);
+        let service = service_at(
+            &dir,
+            Arc::new(FailingKeyProvider("desktop keyring locked".to_string())),
+        );
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.png");
+        let source_str = source.to_string_lossy().into_owned();
+        std::fs::write(&source, b"\x89PNG\r\n\x1a\npayload").unwrap();
+        let mut input = input("pic");
+        input.image = source_str.clone();
+        service.notify_internal(input).unwrap();
+        assert_eq!(
+            service.core.state.lock().unwrap().history[0].image,
+            source_str
+        );
+        assert_eq!(service.snapshot()[0].image, source_str);
+        assert!(!dir.join("images").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wrong_key_serve_falls_back_to_encrypted_cache_path() {
+        let (service, dir) = test_service();
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.png");
+        std::fs::write(&source, b"\x89PNG\r\n\x1a\npayload").unwrap();
+        let mut input = input("pic");
+        input.image = source.to_string_lossy().into_owned();
+        service.notify_internal(input).unwrap();
+        let bare = service.core.state.lock().unwrap().history[0].image.clone();
+        let cached = dir.join("images").join(&bare);
+        drop(service);
+        let wrong = service_at(&dir, Arc::new(FixedKeyProvider(vec![9u8; 32])));
+        let mut probe = Notification {
+            image: bare.clone(),
+            ..Default::default()
+        };
+        store::resolve_image_for_serve(&wrong.core, &mut probe);
+        assert_eq!(probe.image, cached.to_string_lossy());
+        assert!(!dir.join("serve-images").join(&bare).exists());
+        drop(wrong);
+        let failing = service_at(
+            &dir,
+            Arc::new(FailingKeyProvider("desktop keyring locked".to_string())),
+        );
+        let mut probe = Notification {
+            image: bare.clone(),
+            ..Default::default()
+        };
+        store::resolve_image_for_serve(&failing.core, &mut probe);
+        assert_eq!(probe.image, cached.to_string_lossy());
+        assert!(!dir.join("serve-images").join(&bare).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn serve_dir_is_swept_at_startup() {
+        let (service, dir) = test_service();
+        std::fs::create_dir_all(&dir).unwrap();
+        let bytes: &[u8] = b"\x89PNG\r\n\x1a\npayload";
+        let source = dir.join("source.png");
+        std::fs::write(&source, bytes).unwrap();
+        let mut input = input("pic");
+        input.image = source.to_string_lossy().into_owned();
+        service.notify_internal(input).unwrap();
+        let served = service.snapshot()[0].image.clone();
+        assert!(std::path::Path::new(&served).is_file());
+        drop(service);
+        std::fs::write(dir.join("serve-images").join("stale.txt"), b"stale").unwrap();
+        let reloaded = service_at(&dir, fixed_provider());
+        assert!(!std::path::Path::new(&served).exists());
+        assert!(!dir.join("serve-images").join("stale.txt").exists());
+        let resolved = reloaded.snapshot()[0].image.clone();
+        assert_eq!(resolved, served);
+        assert_eq!(std::fs::read(&resolved).unwrap(), bytes);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_plaintext_bare_cache_file_migrates_to_encrypted() {
+        let (service, dir) = test_service();
+        let mut input = input("legacy");
+        input.image = "legacy.png".into();
+        service.notify_internal(input).unwrap();
+        drop(service);
+        let images = dir.join("images");
+        std::fs::create_dir_all(&images).unwrap();
+        let bytes: &[u8] = b"\x89PNG\r\n\x1a\npayload";
+        std::fs::write(images.join("legacy.png"), bytes).unwrap();
+        let reloaded = service_at(&dir, fixed_provider());
+        let bare = reloaded.core.state.lock().unwrap().history[0].image.clone();
+        assert_ne!(bare, "legacy.png");
+        assert!(bare.ends_with(".png"), "{bare}");
+        assert!(!images.join("legacy.png").exists());
+        assert!(
+            std::fs::read(images.join(&bare))
+                .unwrap()
+                .starts_with(b"AXI1")
+        );
+        let resolved = reloaded.snapshot()[0].image.clone();
+        assert_eq!(
+            resolved,
+            dir.join("serve-images").join(&bare).to_string_lossy()
+        );
+        assert_eq!(std::fs::read(&resolved).unwrap(), bytes);
+        let migrated = decrypted_state_text(&dir);
+        assert!(migrated.contains(&bare), "{migrated}");
+        assert!(!migrated.contains("\"legacy.png\""), "{migrated}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

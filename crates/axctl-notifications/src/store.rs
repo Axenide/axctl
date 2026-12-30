@@ -543,6 +543,133 @@ const MAX_ENCRYPTED_STATE_FILE_SIZE: u64 = MAX_STATE_FILE_SIZE + 512 * 1024;
 const STATE_MAGIC: &[u8] = b"AXN1";
 const STATE_VERSION: u8 = 1;
 const STATE_AAD: &[u8] = b"axctl notifications history v1:notifications.json";
+const IMAGE_MAGIC: &[u8] = b"AXI1";
+const IMAGE_VERSION: u8 = 1;
+
+#[derive(Debug)]
+pub(crate) enum ImageCacheError {
+    KeyUnavailable(String),
+    Other(String),
+}
+
+impl std::fmt::Display for ImageCacheError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::KeyUnavailable(msg) | Self::Other(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+impl std::error::Error for ImageCacheError {}
+
+fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    let mut key_block = [0u8; 64];
+    if key.len() > 64 {
+        let hashed: [u8; 32] = sha2::Sha256::digest(key).into();
+        key_block[..32].copy_from_slice(&hashed);
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner_hasher = sha2::Sha256::new();
+    inner_hasher.update(key_block.iter().map(|b| b ^ 0x36).collect::<Vec<u8>>());
+    inner_hasher.update(message);
+    let inner: [u8; 32] = inner_hasher.finalize().into();
+    let mut outer_hasher = sha2::Sha256::new();
+    outer_hasher.update(key_block.iter().map(|b| b ^ 0x5c).collect::<Vec<u8>>());
+    outer_hasher.update(inner);
+    outer_hasher.finalize().into()
+}
+
+fn image_key(core: &Core) -> Result<Vec<u8>, ImageCacheError> {
+    if writes_blocked(core) {
+        let cache = core.key_cache.lock().unwrap();
+        let msg = if cache.pending_ciphertext {
+            "persisted history is locked; unlock the keyring and restart the daemon".to_string()
+        } else {
+            "persisted history path is not a private regular file or directory".to_string()
+        };
+        return Err(ImageCacheError::KeyUnavailable(msg));
+    }
+    get_key(core, true).map_err(ImageCacheError::KeyUnavailable)
+}
+
+fn cached_key(core: &Core) -> Option<Vec<u8>> {
+    match &core.key_cache.lock().unwrap().state {
+        crate::KeyState::Available(key) => Some(key.clone()),
+        _ => None,
+    }
+}
+
+fn random_nonce() -> Result<[u8; 12], String> {
+    let mut nonce_bytes = [0u8; 12];
+    let mut file = std::fs::File::open("/dev/urandom").map_err(|e| e.to_string())?;
+    file.read_exact(&mut nonce_bytes)
+        .map_err(|e| e.to_string())?;
+    Ok(nonce_bytes)
+}
+
+fn encrypt_blob(key: &[u8], plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>, String> {
+    let nonce_bytes = random_nonce()?;
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
+    let mut out = cipher
+        .encrypt(
+            Nonce::from_slice(&nonce_bytes),
+            Payload {
+                msg: plaintext,
+                aad,
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    out.splice(0..0, nonce_bytes);
+    Ok(out)
+}
+
+fn decrypt_blob(key: &[u8], data: &[u8], aad: &[u8]) -> Result<Vec<u8>, String> {
+    if data.len() < 12 + 16 {
+        return Err("ciphertext too short".to_string());
+    }
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
+    cipher
+        .decrypt(
+            Nonce::from_slice(&data[..12]),
+            Payload {
+                msg: &data[12..],
+                aad,
+            },
+        )
+        .map_err(|e| e.to_string())
+}
+
+fn image_aad(filename: &str) -> String {
+    format!("axctl notifications image v1:{filename}")
+}
+
+fn encrypt_image(key: &[u8], filename: &str, plaintext: &[u8]) -> Result<Vec<u8>, String> {
+    let blob = encrypt_blob(key, plaintext, image_aad(filename).as_bytes())?;
+    let mut out = Vec::with_capacity(4 + 1 + blob.len());
+    out.extend_from_slice(IMAGE_MAGIC);
+    out.push(IMAGE_VERSION);
+    out.extend_from_slice(&blob);
+    Ok(out)
+}
+
+fn decrypt_image(key: &[u8], filename: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+    if data.len() < 4 + 1 + 12 + 16 || &data[0..4] != IMAGE_MAGIC {
+        return Err("invalid encrypted notification image".to_string());
+    }
+    if data[4] != IMAGE_VERSION {
+        return Err("unsupported notification image format version".to_string());
+    }
+    decrypt_blob(key, &data[5..], image_aad(filename).as_bytes())
+}
+
+pub(crate) fn is_encrypted_image_file(path: &Path) -> bool {
+    let mut magic = [0u8; 4];
+    match std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut magic)) {
+        Ok(()) => &magic == IMAGE_MAGIC,
+        Err(_) => false,
+    }
+}
 const KEY_BACKOFF: Duration = Duration::from_secs(30);
 
 fn current_euid() -> u32 {
@@ -663,27 +790,11 @@ fn get_key(core: &Core, allow_create: bool) -> Result<Vec<u8>, String> {
 }
 
 pub(crate) fn encrypt_state(key: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, String> {
-    let mut nonce_bytes = [0u8; 12];
-    {
-        let mut file = std::fs::File::open("/dev/urandom").map_err(|e| e.to_string())?;
-        file.read_exact(&mut nonce_bytes)
-            .map_err(|e| e.to_string())?;
-    }
-    let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
-    let ciphertext = cipher
-        .encrypt(
-            Nonce::from_slice(&nonce_bytes),
-            Payload {
-                msg: plaintext,
-                aad: STATE_AAD,
-            },
-        )
-        .map_err(|e| e.to_string())?;
-    let mut out = Vec::with_capacity(4 + 1 + 12 + ciphertext.len());
+    let blob = encrypt_blob(key, plaintext, STATE_AAD)?;
+    let mut out = Vec::with_capacity(4 + 1 + blob.len());
     out.extend_from_slice(STATE_MAGIC);
     out.push(STATE_VERSION);
-    out.extend_from_slice(&nonce_bytes);
-    out.extend_from_slice(&ciphertext);
+    out.extend_from_slice(&blob);
     Ok(out)
 }
 
@@ -694,16 +805,7 @@ pub(crate) fn decrypt_state(key: &[u8], data: &[u8]) -> Result<Vec<u8>, String> 
     if data[4] != STATE_VERSION {
         return Err("unsupported notification history format version".to_string());
     }
-    let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
-    cipher
-        .decrypt(
-            Nonce::from_slice(&data[5..17]),
-            Payload {
-                msg: &data[17..],
-                aad: STATE_AAD,
-            },
-        )
-        .map_err(|e| e.to_string())
+    decrypt_blob(key, &data[5..], STATE_AAD)
 }
 
 fn snapshot_state(state: &mut crate::State) -> PersistSnapshot {
@@ -908,18 +1010,68 @@ pub(crate) fn load(core: &Core) {
     apply_persisted(core, persisted);
 }
 
+fn migrate_plain_cache_file(core: &Core, path: &Path) -> Option<String> {
+    if !path.is_file() || is_encrypted_image_file(path) {
+        return None;
+    }
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            eprintln!(
+                "[notifications] migrate legacy image {}: {err}",
+                path.display()
+            );
+            return None;
+        }
+    };
+    if bytes.len() > MAX_IMAGE_SIZE {
+        eprintln!(
+            "[notifications] migrate legacy image {}: image exceeds maximum size",
+            path.display()
+        );
+        return None;
+    }
+    let ext = source_image_ext(path, &bytes);
+    match save_image_bytes(core, &bytes, &ext) {
+        Ok(name) => {
+            let old_name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            if Some(&name) == old_name.as_ref() {
+                return None;
+            }
+            Some(name)
+        }
+        Err(err) => {
+            eprintln!(
+                "[notifications] migrate legacy image {}: {err}",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
 pub(crate) fn migrate_legacy_images(core: &Core) {
     if writes_blocked(core) {
         return;
     }
     let _guard = core.mutation_lock.lock().unwrap();
-    let (snapshot, backup) = {
+    let (snapshot, backup, old_plain_files) = {
         let mut state = core.state.lock().unwrap();
         let backup = backup_state(&state);
         let mut changed = false;
+        let mut old_plain_files: Vec<std::path::PathBuf> = Vec::new();
         for entry in state.history.iter_mut() {
             let raw = entry.image.clone();
-            if raw.is_empty() || is_bare_filename(&raw) {
+            if raw.is_empty() {
+                continue;
+            }
+            if is_bare_filename(&raw) {
+                let path = core.image_dir.join(&raw);
+                if let Some(name) = migrate_plain_cache_file(core, &path) {
+                    entry.image = name;
+                    changed = true;
+                    old_plain_files.push(path);
+                }
                 continue;
             }
             let path = Path::new(&raw);
@@ -927,10 +1079,19 @@ pub(crate) fn migrate_legacy_images(core: &Core) {
                 continue;
             }
             if path.parent() == Some(core.image_dir.as_path()) {
-                if let Some(name) = path.file_name() {
-                    entry.image = name.to_string_lossy().into_owned();
-                    changed = true;
+                let Some(name) = path.file_name() else {
+                    continue;
+                };
+                match migrate_plain_cache_file(core, path) {
+                    Some(new_name) => {
+                        entry.image = new_name;
+                        old_plain_files.push(path.to_path_buf());
+                    }
+                    None => {
+                        entry.image = name.to_string_lossy().into_owned();
+                    }
                 }
+                changed = true;
                 continue;
             }
             match cache_image_from_path(core, path) {
@@ -951,11 +1112,18 @@ pub(crate) fn migrate_legacy_images(core: &Core) {
             return;
         }
         let snapshot = snapshot_state(&mut state);
-        (snapshot, backup)
+        (snapshot, backup, old_plain_files)
     };
-    if let Err(err) = save_snapshot(core, snapshot) {
-        restore_state(core, backup);
-        eprintln!("[notifications] persist migrated images: {err}");
+    match save_snapshot(core, snapshot) {
+        Ok(()) => {
+            for old in old_plain_files {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+        Err(err) => {
+            restore_state(core, backup);
+            eprintln!("[notifications] persist migrated images: {err}");
+        }
     }
 }
 
@@ -1092,11 +1260,132 @@ fn is_bare_filename(value: &str) -> bool {
     !value.is_empty() && !value.contains('/') && !value.contains('\\')
 }
 
+fn write_atomic(dir: &Path, final_path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut attempt = 0u32;
+    loop {
+        attempt += 1;
+        if attempt > 1000 {
+            return Err("could not create temporary notification image file".to_string());
+        }
+        let counter = IMAGE_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp_path = dir.join(format!(".tmp-{}-{counter}-{nanos}", std::process::id()));
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp_path)
+        {
+            Ok(file) => file,
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err.to_string()),
+        };
+        let write_result = file.write_all(bytes).and_then(|_| file.sync_all());
+        drop(file);
+        if let Err(err) = write_result {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err.to_string());
+        }
+        match std::fs::rename(&tmp_path, final_path) {
+            Ok(()) => return Ok(()),
+            Err(err) if final_path.is_file() => {
+                let _ = std::fs::remove_file(&tmp_path);
+                let _ = err;
+                return Ok(());
+            }
+            Err(err) => {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(err.to_string());
+            }
+        }
+    }
+}
+
+fn materialize_image(core: &Core, filename: &str, cached: &Path) -> Option<std::path::PathBuf> {
+    let serve_path = core.image_serve_dir.join(filename);
+    if serve_path.is_file() {
+        return Some(serve_path);
+    }
+    let key = cached_key(core)?;
+    let data = std::fs::read(cached).ok()?;
+    let plaintext = decrypt_image(&key, filename, &data).ok()?;
+    ensure_private_dir(&core.image_serve_dir).ok()?;
+    write_atomic(&core.image_serve_dir, &serve_path, &plaintext).ok()?;
+    if let Ok(dir_file) = std::fs::File::open(&core.image_serve_dir) {
+        let _ = dir_file.sync_all();
+    }
+    Some(serve_path)
+}
+
+fn resolve_cached_name(core: &Core, value: &str) -> String {
+    if !is_bare_filename(value) {
+        return value.to_string();
+    }
+    let cached = core.image_dir.join(value);
+    if !cached.is_file() {
+        return value.to_string();
+    }
+    if !is_encrypted_image_file(&cached) {
+        return cached.to_string_lossy().into_owned();
+    }
+    match materialize_image(core, value, &cached) {
+        Some(serve_path) => serve_path.to_string_lossy().into_owned(),
+        None => cached.to_string_lossy().into_owned(),
+    }
+}
+
 pub(crate) fn resolve_image_for_serve(core: &Core, notification: &mut Notification) {
-    if is_bare_filename(&notification.image) {
-        let cached = core.image_dir.join(&notification.image);
-        if cached.is_file() {
-            notification.image = cached.to_string_lossy().into_owned();
+    let image = notification.image.clone();
+    notification.image = resolve_cached_name(core, &image);
+    let app_icon = notification.app_icon.clone();
+    notification.app_icon = resolve_cached_name(core, &app_icon);
+}
+
+pub(crate) fn sweep_serve_dir(core: &Core) {
+    let dir = &core.image_serve_dir;
+    let Ok(metadata) = std::fs::symlink_metadata(dir) else {
+        return;
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(metadata) = std::fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        if metadata.file_type().is_file() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn prune_serve_dir(core: &Core, referenced: &HashSet<String>) {
+    let dir = &core.image_serve_dir;
+    let Ok(metadata) = std::fs::symlink_metadata(dir) else {
+        return;
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(metadata) = std::fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        if !metadata.file_type().is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !referenced.contains(&name) {
+            let _ = std::fs::remove_file(entry.path());
         }
     }
 }
@@ -1140,16 +1429,19 @@ fn read_cacheable_image(path: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn cache_image_from_path(core: &Core, path: &Path) -> Result<Option<String>, String> {
+fn source_image_ext(path: &Path, bytes: &[u8]) -> String {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .and_then(sanitize_image_ext)
+        .or_else(|| image_ext_by_magic(bytes).map(|e| e.to_string()))
+        .unwrap_or_else(|| "img".to_string())
+}
+
+fn cache_image_from_path(core: &Core, path: &Path) -> Result<Option<String>, ImageCacheError> {
     let Some(bytes) = read_cacheable_image(path) else {
         return Ok(None);
     };
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .and_then(sanitize_image_ext)
-        .or_else(|| image_ext_by_magic(&bytes).map(|e| e.to_string()))
-        .unwrap_or_else(|| "img".to_string());
+    let ext = source_image_ext(path, &bytes);
     Ok(Some(save_image_bytes(core, &bytes, &ext)?))
 }
 
@@ -1177,74 +1469,41 @@ pub(crate) fn normalize_input_image(
             Ok(())
         }
         Ok(None) => Ok(()),
-        Err(err) => Err(NotificationError::Persistence(err)),
+        Err(ImageCacheError::KeyUnavailable(_)) => Ok(()),
+        Err(ImageCacheError::Other(msg)) => Err(NotificationError::Persistence(msg)),
     }
 }
 
 static IMAGE_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn save_image_bytes(core: &Core, bytes: &[u8], ext: &str) -> Result<String, String> {
+pub(crate) fn save_image_bytes(
+    core: &Core,
+    bytes: &[u8],
+    ext: &str,
+) -> Result<String, ImageCacheError> {
+    let key = image_key(core)?;
     let ext = sanitize_image_ext(ext)
         .or_else(|| image_ext_by_magic(bytes).map(|e| e.to_string()))
         .unwrap_or_else(|| "img".to_string());
-    let hash: [u8; 32] = sha2::Sha256::digest(bytes).into();
-    let name = format!("{}.{}", hex::encode(hash), ext);
+    let name = format!("{}.{}", hex::encode(hmac_sha256(&key, bytes)), ext);
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(&core.image_dir)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| ImageCacheError::Other(e.to_string()))?;
     repair_private_dir_mode(&core.image_dir);
     let final_path = core.image_dir.join(&name);
-    if final_path.is_file() {
+    if final_path.is_file() && is_encrypted_image_file(&final_path) {
         repair_private_file_mode(&final_path);
         return Ok(name);
     }
-    let mut attempt = 0u32;
-    loop {
-        attempt += 1;
-        if attempt > 1000 {
-            return Err("could not create temporary notification image file".to_string());
-        }
-        let counter = IMAGE_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let tmp_path = core
-            .image_dir
-            .join(format!(".tmp-{}-{counter}-{nanos}", std::process::id()));
-        let mut file = match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp_path)
-        {
-            Ok(file) => file,
-            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(err.to_string()),
-        };
-        let write_result = file.write_all(bytes).and_then(|_| file.sync_all());
-        drop(file);
-        if let Err(err) = write_result {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(err.to_string());
-        }
-        match std::fs::rename(&tmp_path, &final_path) {
-            Ok(()) => break,
-            Err(err) if final_path.is_file() => {
-                let _ = std::fs::remove_file(&tmp_path);
-                let _ = err;
-                break;
-            }
-            Err(err) => {
-                let _ = std::fs::remove_file(&tmp_path);
-                return Err(err.to_string());
-            }
-        }
-    }
-    let dir_file = std::fs::File::open(&core.image_dir).map_err(|e| e.to_string())?;
-    dir_file.sync_all().map_err(|e| e.to_string())?;
+    let encrypted = encrypt_image(&key, &name, bytes).map_err(ImageCacheError::Other)?;
+    write_atomic(&core.image_dir, &final_path, &encrypted).map_err(ImageCacheError::Other)?;
+    let dir_file =
+        std::fs::File::open(&core.image_dir).map_err(|e| ImageCacheError::Other(e.to_string()))?;
+    dir_file
+        .sync_all()
+        .map_err(|e| ImageCacheError::Other(e.to_string()))?;
     Ok(name)
 }
 
@@ -1270,13 +1529,20 @@ pub(crate) fn image_from_hints(
     for key in ["image-data", "image_data", "icon-data", "icon_data"] {
         if let Some(variant) = hints.get(key) {
             let data = parse_image_data(variant)?;
-            return save_image_data(core, &data);
+            return match save_image_data(core, &data) {
+                Ok(name) => Ok(name),
+                Err(ImageCacheError::KeyUnavailable(msg)) => {
+                    eprintln!("[notifications] image data not cached: {msg}");
+                    Ok(String::new())
+                }
+                Err(ImageCacheError::Other(msg)) => Err(msg),
+            };
         }
     }
     Ok(String::new())
 }
 
-pub(crate) fn save_image_data(core: &Core, data: &ImageData) -> Result<String, String> {
+pub(crate) fn save_image_data(core: &Core, data: &ImageData) -> Result<String, ImageCacheError> {
     if data.width < 1
         || data.height < 1
         || data.width > 4096
@@ -1284,14 +1550,18 @@ pub(crate) fn save_image_data(core: &Core, data: &ImageData) -> Result<String, S
         || data.bits_per_sample != 8
         || (data.channels != 3 && data.channels != 4)
     {
-        return Err("invalid notification image dimensions or format".to_string());
+        return Err(ImageCacheError::Other(
+            "invalid notification image dimensions or format".to_string(),
+        ));
     }
     let row_bytes = data.width as i64 * data.channels as i64;
     if (data.row_stride as i64) < row_bytes
         || (data.row_stride as i64) * (data.height as i64) > MAX_IMAGE_SIZE as i64
         || (data.data.len() as i64) < (data.row_stride as i64) * (data.height as i64)
     {
-        return Err("notification image data exceeds valid bounds".to_string());
+        return Err(ImageCacheError::Other(
+            "notification image data exceeds valid bounds".to_string(),
+        ));
     }
     let mut rgba: Vec<u8> = Vec::with_capacity((data.width * data.height * 4) as usize);
     for y in 0..data.height as usize {
@@ -1312,11 +1582,17 @@ pub(crate) fn save_image_data(core: &Core, data: &ImageData) -> Result<String, S
         let mut encoder = png::Encoder::new(&mut encoded, data.width as u32, data.height as u32);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-        writer.write_image_data(&rgba).map_err(|e| e.to_string())?;
+        let mut writer = encoder
+            .write_header()
+            .map_err(|e| ImageCacheError::Other(e.to_string()))?;
+        writer
+            .write_image_data(&rgba)
+            .map_err(|e| ImageCacheError::Other(e.to_string()))?;
     }
     if encoded.len() > MAX_IMAGE_SIZE {
-        return Err("encoded notification image is too large".to_string());
+        return Err(ImageCacheError::Other(
+            "encoded notification image is too large".to_string(),
+        ));
     }
     save_image_bytes(core, &encoded, "png")
 }
@@ -1402,6 +1678,7 @@ pub(crate) fn gc_unreferenced_images_at(core: &Core, now: SystemTime) {
         referenced_image_names(&state, &core.image_dir)
     };
     prune_image_dir(&core.image_dir, &referenced, now);
+    prune_serve_dir(core, &referenced);
 }
 
 pub(crate) fn schedule_timer_arc(core: &Arc<Core>, id: u32, duration: Duration) {
@@ -1583,9 +1860,10 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        let service = crate::Service::with_paths_and_key_provider(
+        let service = crate::Service::with_paths_and_key_provider_and_serve_dir(
             dir.join("notifications.json"),
             dir.join("images"),
+            dir.join("serve-images"),
             std::sync::Arc::new(FixedKeyProvider),
         )
         .unwrap();
@@ -1604,7 +1882,14 @@ mod tests {
         assert!(name.ends_with(".png"), "{name}");
         assert!(!name.contains('/'), "{name}");
         let path = dir.join("images").join(&name);
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        let stored = std::fs::read(&path).unwrap();
+        assert!(stored.starts_with(b"AXI1"), "{stored:?}");
+        assert_ne!(stored, bytes);
+        assert!(!stored.windows(b"payload".len()).any(|w| w == b"payload"));
+        assert_ne!(
+            name,
+            format!("{}.png", hex::encode(sha2::Sha256::digest(bytes)))
+        );
         assert_eq!(save_image_bytes(&service.core, bytes, "png").unwrap(), name);
         assert_eq!(
             save_image_bytes(&service.core, bytes, "../evil").unwrap(),
@@ -1636,6 +1921,16 @@ mod tests {
                 0o600
             );
         }
+        let serve = dir.join("serve-images").join(&name);
+        for _ in 0..2 {
+            let mut probe = Notification {
+                image: name.clone(),
+                ..Default::default()
+            };
+            resolve_image_for_serve(&service.core, &mut probe);
+            assert_eq!(probe.image, serve.to_string_lossy());
+            assert_eq!(std::fs::read(&serve).unwrap(), bytes);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1655,15 +1950,16 @@ mod tests {
         assert!(!name.contains('\\'), "{name}");
         assert!(name.ends_with(".png"), "{name}");
         let cached = dir.join("images").join(&name);
-        assert_eq!(std::fs::read(&cached).unwrap(), bytes);
+        assert!(std::fs::read(&cached).unwrap().starts_with(b"AXI1"));
         std::fs::remove_file(&source).unwrap();
         let mut probe = Notification {
-            image: name,
+            image: name.clone(),
             ..Default::default()
         };
         resolve_image_for_serve(&service.core, &mut probe);
-        assert_eq!(probe.image, cached.to_string_lossy());
-        assert!(std::path::Path::new(&probe.image).exists());
+        let serve = dir.join("serve-images").join(&name);
+        assert_eq!(probe.image, serve.to_string_lossy());
+        assert_eq!(std::fs::read(&serve).unwrap(), bytes);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1684,6 +1980,51 @@ mod tests {
                 app_name: "test".into(),
                 summary: "no image".into(),
                 image,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(service.active()[0].image.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn image_data_hint_without_key_is_tolerated_as_empty() {
+        struct FailingKeyProvider;
+        impl crate::HistoryKeyProvider for FailingKeyProvider {
+            fn history_key(&self, _allow_create: bool) -> Result<Vec<u8>, String> {
+                Err("desktop keyring locked".to_string())
+            }
+        }
+        let (_seed, dir) = test_service();
+        drop(_seed);
+        let _ = std::fs::remove_dir_all(&dir);
+        let service = crate::Service::with_paths_and_key_provider_and_serve_dir(
+            dir.join("notifications.json"),
+            dir.join("images"),
+            dir.join("serve-images"),
+            std::sync::Arc::new(FailingKeyProvider),
+        )
+        .unwrap();
+        assert!(matches!(
+            save_image_bytes(&service.core, b"\x89PNG\r\n\x1a\npayload", "png"),
+            Err(ImageCacheError::KeyUnavailable(_))
+        ));
+        let image_data = OwnedVariant::try_from(Variant::new(zbus::Structure::from((
+            1i32,
+            1i32,
+            3i32,
+            false,
+            8i32,
+            3i32,
+            vec![255u8, 0, 0],
+        ))))
+        .unwrap();
+        let hints = HashMap::from([("image-data".to_string(), image_data)]);
+        assert_eq!(image_from_hints(&service.core, &hints).unwrap(), "");
+        service
+            .notify_internal(Notification {
+                app_name: "test".into(),
+                summary: "no image".into(),
                 ..Default::default()
             })
             .unwrap();
