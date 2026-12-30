@@ -512,8 +512,6 @@ axctl notification delete <id>
 axctl notification pause <id>
 axctl notification resume <id>
 axctl notification action <id> <actionId>
-axctl notification dnd
-axctl notification set-dnd <on|off>
 axctl notification clear-history
 axctl notification clear
 axctl subscribe

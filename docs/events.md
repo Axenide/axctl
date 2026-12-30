@@ -111,7 +111,6 @@ These methods are emitted without a `state` snapshot:
 | `Event.NotificationClosed` | Event with a notification and `reason` (`1` expired, `2` dismissed by the user, `3` D-Bus `CloseNotification`). Deleting an active notification emits this (`reason: 2`) before `Event.NotificationDeleted`. |
 | `Event.NotificationDeleted` | `deleted` event; its `notification` object carries the deleted `id` (other fields are default/empty). Only emitted when the ID actually existed. |
 | `Event.NotificationHistoryCleared` | `history-cleared` event with a default (empty) `notification` object. |
-| `Event.NotificationDNDChanged` | `dnd-changed` event with a default (empty) `notification` object; query `Notification.DND` for the value. |
 | `Event.TrayChanged` | Event with `type: "changed"` and an `items` list. |
 | `Event.TrayItemRemoved` | `removed` event with `id`. |
 | `Event.MediaPlayerAdded` | `{ "player": string }` when a player name appears on session D-Bus. |

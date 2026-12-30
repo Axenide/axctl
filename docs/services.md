@@ -92,8 +92,8 @@ the service starts.
 Notifications are kept in two overlapping collections:
 
 - **Active**: notifications whose sender session is still open; entries can be
-  paused and can have `popup=false` (hidden by policy, received under DND, or
-  replaced content). They have an expiration timer when `timeout > 0`, unless
+  paused and can have `popup=false` (the sender asked for no popup, or the
+  content was replaced). They have an expiration timer when `timeout > 0`, unless
   paused. `Notification.Active` returns them sorted by time. At most 1000
   notifications may be active at once; creating a new one beyond that (other
   than replacing an active one) fails with `too many active notifications`.
@@ -101,13 +101,13 @@ Notifications are kept in two overlapping collections:
   `Notification.List`/`Notification.History` return this collection, which
   also contains the still-active entries (with their current `popup` value)
   until they are deleted, cleared, or evicted by the cap. On restart, history
-  is loaded with `popup=false` and DND is restored, but the active list,
-  timers, and paused state are not reconstructed. Transient notifications are
+  is loaded with `popup=false`, but the active list, timers, and paused state
+  are not reconstructed. Transient notifications are
   active normally but are never added to history (see below).
 
 Persistent data:
 
-- History and DND: `$XDG_STATE_HOME/axctl/notifications.json` or
+- History: `$XDG_STATE_HOME/axctl/notifications.json` or
   `~/.local/state/axctl/notifications.json`. With a desktop keyring available,
   the JSON payload is sealed with AES-256-GCM (format `AXN1` version 1) under
   a dedicated Secret Service key (`notification-history-key-v1`); a legacy
@@ -133,7 +133,9 @@ Persistent data:
   quarantined to `notifications.json.corrupt` (or `.corrupt-1`, `.corrupt-2`,
   ...), a warning is logged, and the service starts with an empty history
   instead of becoming unavailable. The JSON payload carries a `version`
-  field (1 today; legacy files without it load as version 0). The daemon
+  field (2 today; legacy files without it load as version 0, and version 1
+  files — which may still carry a `dnd` key from when the daemon owned that
+  setting — load with the key ignored). The daemon
   holds an exclusive `flock` on `notifications.json.lock` next to the state
   file for its lifetime: a second daemon pointed at the same state stays
   usable in memory but never writes (`persistence: "degraded"`, detail
@@ -203,9 +205,10 @@ identifier/text pairs is rejected with `InvalidArgs` instead of dropping
 the trailing string. An action with identifier `default` is treated like
 any other; the daemon does not synthesize one.
 
-When Do Not Disturb is enabled, newly received notifications are still retained
-in the active list and history but are stored with `popup=false`; changing DND
-does not alter notifications already active. A matching `replaceKey` replaces
+The daemon has no do-not-disturb mode: whether a notification is shown as a
+popup is entirely the consumer's presentation decision. The daemon records
+every notification (with the `popup` flag exactly as the sender gave it) and
+leaves silencing to clients. A matching `replaceKey` replaces
 the active notification with the same ID and updates its history entry in
 place; D-Bus `replaces_id` behaves the same way and allocates a new ID when the
 given ID is not active. Neither replacement emits a closed event for the old
@@ -224,7 +227,7 @@ active notification and clears the history.
 The service advertises the D-Bus capabilities `actions`, `body`, `body-markup`,
 `icon-static`, and `persistence`. `body-markup` content is stored and forwarded
 raw, without parsing or sanitization, so clients must treat it accordingly.
-`persistence` covers only the history and DND setting described above. The
+`persistence` covers only the history described above. The
 `x`, `y`, `sound-file`, `sound-name`, and `suppress-sound` hints are ignored,
 and the daemon never fetches URLs. It may share the standard name with
 another daemon, so check its status before relying on it.

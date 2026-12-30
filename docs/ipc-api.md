@@ -607,7 +607,9 @@ notification daemon. Like every IPC method, they are reachable by any process
 running as the same user as the daemon (see the socket authorization model in
 [Architecture](architecture.md)); notification bodies, actions, and history
 are therefore only private to that user account, not between same-user
-processes.
+processes. The daemon has no do-not-disturb setting: silencing popups is a
+consumer-side presentation decision, so there are no `Notification.SetDND` /
+`Notification.DND` methods.
 
 | Method | Parameters | Result/semantics |
 |---|---|---|
@@ -622,8 +624,6 @@ processes.
 | `Notification.Pause` / `Notification.Resume` | `{ "id": uint }` | Pause/resume its timeout (in-memory only; pausing a notification without a timer, or resuming one that is not paused, is a successful no-op). Error if the ID is not active. |
 | `Notification.ClearHistory` | `{}` | Clear the history; active notifications are untouched. |
 | `Notification.Clear` | `{}` | Close active notifications (reason 2 each) and clear the history. |
-| `Notification.SetDND` | `{ "enabled": bool }` | Persist the Do Not Disturb setting. Fails (previous setting kept) if persisting fails. |
-| `Notification.DND` | `{}` | `{ "enabled": bool }`. |
 
 `Notification.Send` accepts:
 
