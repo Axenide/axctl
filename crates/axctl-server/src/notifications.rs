@@ -255,9 +255,10 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         let service = Arc::new(
-            axctl_notifications::Service::with_paths_and_key_provider(
+            axctl_notifications::Service::with_paths_and_key_provider_and_serve_dir(
                 dir.join("notifications.json"),
                 dir.join("images"),
+                dir.join("serve-images"),
                 Arc::new(FixedKeyProvider),
             )
             .unwrap(),
@@ -291,9 +292,10 @@ mod tests {
             std::env::temp_dir().join(format!("axctl-notif-handler-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let service = Arc::new(
-            axctl_notifications::Service::with_paths_and_key_provider(
+            axctl_notifications::Service::with_paths_and_key_provider_and_serve_dir(
                 dir.join("notifications.json"),
                 dir.join("images"),
+                dir.join("serve-images"),
                 Arc::new(FixedKeyProvider),
             )
             .unwrap(),
