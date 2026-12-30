@@ -6,7 +6,10 @@ license.workspace = true
 description = "Notification daemon service (org.freedesktop.Notifications) over zbus"
 
 [dependencies]
+aes-gcm = "0.10"
+axctl-secrets = { path = "../axctl-secrets" }
 hex = "0.4"
+libc.workspace = true
 png = "0.18"
 serde.workspace = true
 serde_json.workspace = true

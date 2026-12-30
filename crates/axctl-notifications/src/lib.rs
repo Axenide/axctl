@@ -156,6 +156,31 @@ pub(crate) struct PersistLockState {
     pub(crate) last_written_seq: u64,
 }
 
+pub trait HistoryKeyProvider: Send + Sync {
+    fn history_key(&self, allow_create: bool) -> Result<Vec<u8>, String>;
+}
+
+struct SecretServiceKeyProvider;
+
+impl HistoryKeyProvider for SecretServiceKeyProvider {
+    fn history_key(&self, allow_create: bool) -> Result<Vec<u8>, String> {
+        axctl_secrets::secret_key("notification-history-key-v1", allow_create)
+            .map_err(|e| e.to_string())
+    }
+}
+
+pub(crate) enum KeyState {
+    Unknown,
+    Available(Vec<u8>),
+    Unavailable { at: Instant, msg: String },
+}
+
+pub(crate) struct KeyCacheState {
+    pub(crate) state: KeyState,
+    pub(crate) pending_ciphertext: bool,
+    pub(crate) persistence_blocked: bool,
+}
+
 pub(crate) struct Core {
     pub(crate) state: Mutex<State>,
     pub(crate) listeners: Mutex<Vec<ListenerSlot>>,
@@ -166,6 +191,8 @@ pub(crate) struct Core {
     pub(crate) persist_lock: Mutex<PersistLockState>,
     pub(crate) mutation_lock: Mutex<()>,
     pub(crate) scheduler: store::Scheduler,
+    pub(crate) key_provider: Arc<dyn HistoryKeyProvider>,
+    pub(crate) key_cache: Mutex<KeyCacheState>,
 }
 
 pub struct Service {
@@ -179,6 +206,14 @@ impl Service {
     }
 
     pub fn with_paths(state_path: PathBuf, image_dir: PathBuf) -> Result<Self, String> {
+        Self::with_paths_and_key_provider(state_path, image_dir, Arc::new(SecretServiceKeyProvider))
+    }
+
+    pub fn with_paths_and_key_provider(
+        state_path: PathBuf,
+        image_dir: PathBuf,
+        key_provider: Arc<dyn HistoryKeyProvider>,
+    ) -> Result<Self, String> {
         let service = Self {
             core: Arc::new(Core {
                 state: Mutex::new(State {
@@ -203,6 +238,12 @@ impl Service {
                 }),
                 mutation_lock: Mutex::new(()),
                 scheduler: store::Scheduler::new(),
+                key_provider,
+                key_cache: Mutex::new(KeyCacheState {
+                    state: KeyState::Unknown,
+                    pending_ciphertext: false,
+                    persistence_blocked: false,
+                }),
             }),
             server: Mutex::new(None),
         };
@@ -218,6 +259,31 @@ impl Service {
 
     pub fn status(&self) -> String {
         self.core.state.lock().unwrap().status.clone()
+    }
+
+    pub fn persistence_status(&self) -> (String, String) {
+        let cache = self.core.key_cache.lock().unwrap();
+        if cache.pending_ciphertext {
+            return (
+                "degraded".to_string(),
+                "persisted history is locked; unlock the keyring and restart the daemon"
+                    .to_string(),
+            );
+        }
+        if cache.persistence_blocked {
+            return (
+                "degraded".to_string(),
+                "persisted history path is not a private regular file or directory".to_string(),
+            );
+        }
+        match &cache.state {
+            KeyState::Available(_) => ("encrypted".to_string(), String::new()),
+            KeyState::Unavailable { msg, .. } => ("degraded".to_string(), msg.clone()),
+            KeyState::Unknown => (
+                "degraded".to_string(),
+                "encryption key not acquired yet".to_string(),
+            ),
+        }
     }
 
     pub fn snapshot(&self) -> Vec<Notification> {
@@ -383,6 +449,54 @@ mod tests {
 
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
+    const FIXED_HISTORY_KEY: [u8; 32] = [7; 32];
+
+    struct FixedKeyProvider(Vec<u8>);
+
+    impl HistoryKeyProvider for FixedKeyProvider {
+        fn history_key(&self, _allow_create: bool) -> Result<Vec<u8>, String> {
+            Ok(self.0.clone())
+        }
+    }
+
+    struct FailingKeyProvider(String);
+
+    impl HistoryKeyProvider for FailingKeyProvider {
+        fn history_key(&self, _allow_create: bool) -> Result<Vec<u8>, String> {
+            Err(self.0.clone())
+        }
+    }
+
+    struct MutableKeyProvider(Arc<Mutex<Option<Vec<u8>>>>);
+
+    impl HistoryKeyProvider for MutableKeyProvider {
+        fn history_key(&self, _allow_create: bool) -> Result<Vec<u8>, String> {
+            match &*self.0.lock().unwrap() {
+                Some(key) => Ok(key.clone()),
+                None => Err("desktop keyring locked".to_string()),
+            }
+        }
+    }
+
+    fn fixed_provider() -> Arc<FixedKeyProvider> {
+        Arc::new(FixedKeyProvider(FIXED_HISTORY_KEY.to_vec()))
+    }
+
+    fn service_at(dir: &std::path::Path, provider: Arc<dyn HistoryKeyProvider>) -> Service {
+        Service::with_paths_and_key_provider(
+            dir.join("notifications.json"),
+            dir.join("images"),
+            provider,
+        )
+        .unwrap()
+    }
+
+    fn decrypted_state_text(dir: &std::path::Path) -> String {
+        let bytes = std::fs::read(dir.join("notifications.json")).unwrap();
+        let plain = store::decrypt_state(&FIXED_HISTORY_KEY, &bytes).unwrap();
+        String::from_utf8(plain).unwrap()
+    }
+
     fn test_service() -> (Service, std::path::PathBuf) {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
@@ -390,8 +504,7 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        let service =
-            Service::with_paths(dir.join("notifications.json"), dir.join("images")).unwrap();
+        let service = service_at(&dir, fixed_provider());
         (service, dir)
     }
 
@@ -534,8 +647,7 @@ mod tests {
         assert_eq!(active[0].id, id);
         assert!(!active[0].popup);
         // Reload from disk retains history + DND but clears popup flags.
-        let reloaded =
-            Service::with_paths(dir.join("notifications.json"), dir.join("images")).unwrap();
+        let reloaded = service_at(&dir, fixed_provider());
         assert!(reloaded.do_not_disturb());
         assert_eq!(reloaded.snapshot().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
@@ -662,8 +774,7 @@ mod tests {
         assert!(received.notification.transient);
         assert_eq!(service.active().len(), 1);
         assert!(service.snapshot().is_empty());
-        let reloaded =
-            Service::with_paths(dir.join("notifications.json"), dir.join("images")).unwrap();
+        let reloaded = service_at(&dir, fixed_provider());
         assert!(reloaded.snapshot().is_empty());
         drop(reloaded);
         let closed = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -672,8 +783,7 @@ mod tests {
         assert_eq!(closed.notification.id, id);
         assert!(service.active().is_empty());
         assert!(service.snapshot().is_empty());
-        let reloaded =
-            Service::with_paths(dir.join("notifications.json"), dir.join("images")).unwrap();
+        let reloaded = service_at(&dir, fixed_provider());
         assert!(reloaded.snapshot().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -741,7 +851,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let state_path = dir.join("notifications.json");
         std::fs::write(&state_path, b"not json {{{").unwrap();
-        let service = Service::with_paths(state_path.clone(), dir.join("images")).unwrap();
+        let service = service_at(&dir, fixed_provider());
         assert!(service.snapshot().is_empty());
         assert!(!service.do_not_disturb());
         assert_eq!(
@@ -751,12 +861,12 @@ mod tests {
         assert!(!state_path.exists());
         let id = service.notify_internal(input("fresh")).unwrap();
         drop(service);
-        let reloaded = Service::with_paths(state_path.clone(), dir.join("images")).unwrap();
+        let reloaded = service_at(&dir, fixed_provider());
         assert_eq!(reloaded.snapshot().len(), 1);
         assert_eq!(reloaded.snapshot()[0].id, id);
         drop(reloaded);
         std::fs::write(&state_path, b"garbage again").unwrap();
-        let service = Service::with_paths(state_path.clone(), dir.join("images")).unwrap();
+        let service = service_at(&dir, fixed_provider());
         assert!(service.snapshot().is_empty());
         assert_eq!(
             std::fs::read(dir.join("notifications.json.corrupt")).unwrap(),
@@ -780,7 +890,7 @@ mod tests {
             .unwrap()
             .set_len(64 * 1024 * 1024 + 1)
             .unwrap();
-        let service = Service::with_paths(state_path.clone(), dir.join("images")).unwrap();
+        let service = service_at(&dir, fixed_provider());
         assert!(service.snapshot().is_empty());
         assert!(!service.do_not_disturb());
         assert_eq!(
@@ -862,7 +972,7 @@ mod tests {
         assert_eq!(service.active()[0].image, received.notification.image);
         assert_eq!(service.snapshot()[0].image, received.notification.image);
         assert_eq!(service.core.state.lock().unwrap().history[0].image, bare);
-        let json = std::fs::read_to_string(dir.join("notifications.json")).unwrap();
+        let json = decrypted_state_text(&dir);
         assert!(json.contains(&bare), "{json}");
         assert!(!json.contains(&source_str), "{json}");
         std::fs::remove_file(&source).unwrap();
@@ -897,28 +1007,24 @@ mod tests {
         std::fs::write(images.join("legacy.png"), b"\x89PNG\r\n\x1a\npayload").unwrap();
         let absolute = images.join("legacy.png").to_string_lossy().into_owned();
         let state_path = dir.join("notifications.json");
-        let json = std::fs::read_to_string(&state_path).unwrap();
+        let json = decrypted_state_text(&dir);
         std::fs::write(
             &state_path,
             json.replace("\"legacy.png\"", &format!("\"{absolute}\"")),
         )
         .unwrap();
-        let service = Service::with_paths(state_path.clone(), images.clone()).unwrap();
+        let service = service_at(&dir, fixed_provider());
         assert_eq!(
             service.core.state.lock().unwrap().history[0].image,
             "legacy.png"
         );
         assert_eq!(service.snapshot()[0].image, absolute);
         assert!(std::path::Path::new(&service.snapshot()[0].image).exists());
-        let migrated = std::fs::read_to_string(&state_path).unwrap();
+        let migrated = decrypted_state_text(&dir);
         assert!(migrated.contains("\"legacy.png\""), "{migrated}");
         assert!(!migrated.contains(&absolute), "{migrated}");
         service.set_do_not_disturb(true).unwrap();
-        assert!(
-            !std::fs::read_to_string(&state_path)
-                .unwrap()
-                .contains(&absolute)
-        );
+        assert!(!decrypted_state_text(&dir).contains(&absolute));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -935,17 +1041,17 @@ mod tests {
         let external_str = external.to_string_lossy().into_owned();
         std::fs::write(&external, bytes).unwrap();
         let state_path = dir.join("notifications.json");
-        let json = std::fs::read_to_string(&state_path).unwrap();
+        let json = decrypted_state_text(&dir);
         std::fs::write(
             &state_path,
             json.replace("\"placeholder.png\"", &format!("\"{external_str}\"")),
         )
         .unwrap();
-        let service = Service::with_paths(state_path.clone(), dir.join("images")).unwrap();
+        let service = service_at(&dir, fixed_provider());
         let bare = service.core.state.lock().unwrap().history[0].image.clone();
         assert!(bare.ends_with(".png"), "{bare}");
         assert!(!bare.contains('/'), "{bare}");
-        let migrated = std::fs::read_to_string(&state_path).unwrap();
+        let migrated = decrypted_state_text(&dir);
         assert!(migrated.contains(&bare), "{migrated}");
         assert!(!migrated.contains(&external_str), "{migrated}");
         let resolved = service.snapshot()[0].image.clone();
@@ -985,6 +1091,255 @@ mod tests {
             std::time::SystemTime::now() + Duration::from_secs(3600),
         );
         assert!(!cached.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn encrypted_roundtrip_and_wrong_key_quarantines() {
+        let (service, dir) = test_service();
+        service.notify_internal(input("secret")).unwrap();
+        let state_path = dir.join("notifications.json");
+        let bytes = std::fs::read(&state_path).unwrap();
+        assert!(bytes.starts_with(b"AXN1"), "{bytes:?}");
+        assert_eq!(bytes[4], 1);
+        assert!(serde_json::from_slice::<serde_json::Value>(&bytes).is_err());
+        let reloaded = service_at(&dir, fixed_provider());
+        assert_eq!(reloaded.snapshot().len(), 1);
+        assert_eq!(reloaded.snapshot()[0].summary, "secret");
+        drop(reloaded);
+        drop(service);
+        let wrong = service_at(&dir, Arc::new(FixedKeyProvider(vec![9u8; 32])));
+        assert!(wrong.snapshot().is_empty());
+        assert!(dir.join("notifications.json.corrupt").exists());
+        wrong.notify_internal(input("fresh")).unwrap();
+        assert!(std::fs::read(&state_path).unwrap().starts_with(b"AXN1"));
+        assert_eq!(wrong.snapshot().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_plaintext_first_save_encrypts() {
+        let (service, dir) = test_service();
+        drop(service);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let legacy = serde_json::json!({
+            "history": [{
+                "id": 41, "appName": "test", "summary": "old", "body": "b",
+                "urgency": 1, "time": 123, "timeout": 0, "popup": true
+            }],
+            "dnd": true
+        });
+        let state_path = dir.join("notifications.json");
+        std::fs::write(&state_path, serde_json::to_string_pretty(&legacy).unwrap()).unwrap();
+        let service = service_at(&dir, fixed_provider());
+        assert_eq!(service.snapshot().len(), 1);
+        assert_eq!(service.snapshot()[0].summary, "old");
+        assert!(service.do_not_disturb());
+        service.notify_internal(input("new")).unwrap();
+        assert!(std::fs::read(&state_path).unwrap().starts_with(b"AXN1"));
+        drop(service);
+        let reloaded = service_at(&dir, fixed_provider());
+        let snapshot = reloaded.snapshot();
+        let summaries: Vec<&str> = snapshot.iter().map(|n| n.summary.as_str()).collect();
+        assert!(summaries.contains(&"old"), "{summaries:?}");
+        assert!(summaries.contains(&"new"), "{summaries:?}");
+        assert!(reloaded.do_not_disturb());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tampered_ciphertext_is_quarantined() {
+        let (service, dir) = test_service();
+        service.notify_internal(input("keep")).unwrap();
+        let state_path = dir.join("notifications.json");
+        let mut tampered = std::fs::read(&state_path).unwrap();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 1;
+        std::fs::write(&state_path, &tampered).unwrap();
+        drop(service);
+        let reloaded = service_at(&dir, fixed_provider());
+        assert!(reloaded.snapshot().is_empty());
+        assert_eq!(
+            std::fs::read(dir.join("notifications.json.corrupt")).unwrap(),
+            tampered
+        );
+        reloaded.notify_internal(input("fresh")).unwrap();
+        assert!(std::fs::read(&state_path).unwrap().starts_with(b"AXN1"));
+        drop(reloaded);
+        let reloaded = service_at(&dir, fixed_provider());
+        assert_eq!(reloaded.snapshot().len(), 1);
+        assert_eq!(reloaded.snapshot()[0].summary, "fresh");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn degraded_no_key_persists_nothing_then_recovers() {
+        let (_seed, dir) = test_service();
+        drop(_seed);
+        let key_slot = Arc::new(Mutex::new(None));
+        let provider: Arc<dyn HistoryKeyProvider> = Arc::new(MutableKeyProvider(key_slot.clone()));
+        let service = service_at(&dir, provider);
+        let (receiver, _unsub) = service.subscribe();
+        service.notify_internal(input("first")).unwrap();
+        let received = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(received.event_type, "received");
+        assert!(!dir.join("notifications.json").exists());
+        assert_eq!(
+            service.persistence_status(),
+            ("degraded".to_string(), "desktop keyring locked".to_string())
+        );
+        assert_eq!(service.active().len(), 1);
+        assert_eq!(service.snapshot().len(), 1);
+        *key_slot.lock().unwrap() = Some(FIXED_HISTORY_KEY.to_vec());
+        {
+            let mut cache = service.core.key_cache.lock().unwrap();
+            if let KeyState::Unavailable { at, .. } = &mut cache.state {
+                *at = Instant::now() - Duration::from_secs(31);
+            }
+        }
+        service.notify_internal(input("second")).unwrap();
+        assert!(
+            std::fs::read(dir.join("notifications.json"))
+                .unwrap()
+                .starts_with(b"AXN1")
+        );
+        assert_eq!(
+            service.persistence_status(),
+            ("encrypted".to_string(), String::new())
+        );
+        drop(service);
+        let reloaded = service_at(&dir, fixed_provider());
+        let snapshot = reloaded.snapshot();
+        let summaries: Vec<&str> = snapshot.iter().map(|n| n.summary.as_str()).collect();
+        assert!(summaries.contains(&"first"), "{summaries:?}");
+        assert!(summaries.contains(&"second"), "{summaries:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pending_ciphertext_locked_at_load_is_never_overwritten() {
+        let (service, dir) = test_service();
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.png");
+        std::fs::write(&source, b"\x89PNG\r\n\x1a\npayload").unwrap();
+        let mut original_input = input("original");
+        original_input.image = source.to_string_lossy().into_owned();
+        service.notify_internal(original_input).unwrap();
+        let bare = service.core.state.lock().unwrap().history[0].image.clone();
+        let cached = dir.join("images").join(&bare);
+        assert!(cached.is_file());
+        drop(service);
+        let state_path = dir.join("notifications.json");
+        let ciphertext = std::fs::read(&state_path).unwrap();
+        assert!(ciphertext.starts_with(b"AXN1"));
+        let pending = service_at(
+            &dir,
+            Arc::new(FailingKeyProvider("desktop keyring locked".to_string())),
+        );
+        assert!(pending.snapshot().is_empty());
+        assert_eq!(std::fs::read(&state_path).unwrap(), ciphertext);
+        assert!(!dir.join("notifications.json.corrupt").exists());
+        assert_eq!(
+            pending.persistence_status(),
+            (
+                "degraded".to_string(),
+                "persisted history is locked; unlock the keyring and restart the daemon"
+                    .to_string()
+            )
+        );
+        pending.notify_internal(input("memory-only")).unwrap();
+        assert_eq!(std::fs::read(&state_path).unwrap(), ciphertext);
+        store::gc_unreferenced_images_at(
+            &pending.core,
+            std::time::SystemTime::now() + Duration::from_secs(3600),
+        );
+        assert!(cached.exists());
+        drop(pending);
+        let restored = service_at(&dir, fixed_provider());
+        assert_eq!(restored.snapshot().len(), 1);
+        assert_eq!(restored.snapshot()[0].summary, "original");
+        assert_eq!(restored.snapshot()[0].image, cached.to_string_lossy());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn private_state_file_repair_and_symlink_quarantine() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_seed, dir) = test_service();
+        drop(_seed);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let legacy = serde_json::json!({
+            "history": [{
+                "id": 41, "appName": "test", "summary": "old", "body": "b",
+                "urgency": 1, "time": 123, "timeout": 0, "popup": true
+            }],
+            "dnd": false
+        });
+        let legacy_bytes = serde_json::to_string_pretty(&legacy).unwrap().into_bytes();
+        let state_path = dir.join("notifications.json");
+        std::fs::write(&state_path, &legacy_bytes).unwrap();
+        std::fs::set_permissions(&state_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let service = service_at(&dir, fixed_provider());
+        assert_eq!(service.snapshot().len(), 1);
+        assert_eq!(
+            std::fs::metadata(&state_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        drop(service);
+        std::fs::remove_file(&state_path).unwrap();
+        let target = dir.join("real.json");
+        std::fs::write(&target, &legacy_bytes).unwrap();
+        std::os::unix::fs::symlink(&target, &state_path).unwrap();
+        let service = service_at(&dir, fixed_provider());
+        assert!(service.snapshot().is_empty());
+        let corrupt = dir.join("notifications.json.corrupt");
+        assert!(
+            std::fs::symlink_metadata(&corrupt)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), legacy_bytes);
+        service.notify_internal(input("fresh")).unwrap();
+        assert!(
+            std::fs::symlink_metadata(&state_path)
+                .unwrap()
+                .file_type()
+                .is_file()
+        );
+        drop(service);
+        let reloaded = service_at(&dir, fixed_provider());
+        assert_eq!(reloaded.snapshot().len(), 1);
+        assert_eq!(reloaded.snapshot()[0].summary, "fresh");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn image_file_mode_repair_at_startup() {
+        use std::os::unix::fs::PermissionsExt;
+        let (service, dir) = test_service();
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.png");
+        std::fs::write(&source, b"\x89PNG\r\n\x1a\npayload").unwrap();
+        let mut input = input("pic");
+        input.image = source.to_string_lossy().into_owned();
+        service.notify_internal(input).unwrap();
+        let bare = service.core.state.lock().unwrap().history[0].image.clone();
+        let cached = dir.join("images").join(&bare);
+        assert_eq!(
+            std::fs::metadata(&cached).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        std::fs::set_permissions(&cached, std::fs::Permissions::from_mode(0o644)).unwrap();
+        drop(service);
+        let reloaded = service_at(&dir, fixed_provider());
+        assert_eq!(
+            std::fs::metadata(&cached).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(reloaded.snapshot()[0].image, cached.to_string_lossy());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,12 +1,14 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use zbus::wire::{OwnedVariant, Variant};
@@ -537,6 +539,172 @@ const MAX_STATE_FILE_SIZE: u64 = 64 * 1024 * 1024;
 // Maximum unreferenced cached images retained beyond the grace window.
 const MAX_IMAGE_FILES: usize = 512;
 const IMAGE_GC_GRACE: Duration = Duration::from_secs(60);
+const MAX_ENCRYPTED_STATE_FILE_SIZE: u64 = MAX_STATE_FILE_SIZE + 512 * 1024;
+const STATE_MAGIC: &[u8] = b"AXN1";
+const STATE_VERSION: u8 = 1;
+const STATE_AAD: &[u8] = b"axctl notifications history v1:notifications.json";
+const KEY_BACKOFF: Duration = Duration::from_secs(30);
+
+fn current_euid() -> u32 {
+    unsafe { libc::getuid() }
+}
+
+fn repair_private_file_mode(path: &Path) {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(_) => return,
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return;
+    }
+    if metadata.mode() & 0o077 != 0 {
+        match std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)) {
+            Ok(()) => {
+                eprintln!(
+                    "[notifications] repaired permissions on {} to 0600",
+                    path.display()
+                )
+            }
+            Err(err) => {
+                eprintln!(
+                    "[notifications] could not repair permissions on {}: {err}",
+                    path.display()
+                )
+            }
+        }
+    }
+}
+
+fn repair_private_dir_mode(path: &Path) {
+    if path.as_os_str() == "." {
+        return;
+    }
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(_) => return,
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return;
+    }
+    if metadata.mode() & 0o077 != 0 {
+        match std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)) {
+            Ok(()) => {
+                eprintln!(
+                    "[notifications] repaired permissions on {} to 0700",
+                    path.display()
+                )
+            }
+            Err(err) => {
+                eprintln!(
+                    "[notifications] could not repair permissions on {}: {err}",
+                    path.display()
+                )
+            }
+        }
+    }
+}
+
+fn ensure_private_dir(path: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                return Err(format!("state directory is a symlink: {}", path.display()));
+            }
+            if !metadata.is_dir() {
+                return Err(format!("state path is not a directory: {}", path.display()));
+            }
+            repair_private_dir_mode(path);
+            Ok(())
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
+            .map_err(|e| e.to_string()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+fn writes_blocked(core: &Core) -> bool {
+    let cache = core.key_cache.lock().unwrap();
+    cache.pending_ciphertext || cache.persistence_blocked
+}
+
+fn get_key(core: &Core, allow_create: bool) -> Result<Vec<u8>, String> {
+    let mut cache = core.key_cache.lock().unwrap();
+    match &cache.state {
+        crate::KeyState::Available(key) => return Ok(key.clone()),
+        crate::KeyState::Unavailable { at, msg } if at.elapsed() < KEY_BACKOFF => {
+            return Err(msg.clone());
+        }
+        _ => {}
+    }
+    match core.key_provider.history_key(allow_create) {
+        Ok(key) if key.len() == 32 => {
+            cache.state = crate::KeyState::Available(key.clone());
+            Ok(key)
+        }
+        Ok(_) => {
+            let msg = "invalid notification history key size".to_string();
+            cache.state = crate::KeyState::Unavailable {
+                at: Instant::now(),
+                msg: msg.clone(),
+            };
+            Err(msg)
+        }
+        Err(msg) => {
+            cache.state = crate::KeyState::Unavailable {
+                at: Instant::now(),
+                msg: msg.clone(),
+            };
+            Err(msg)
+        }
+    }
+}
+
+pub(crate) fn encrypt_state(key: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, String> {
+    let mut nonce_bytes = [0u8; 12];
+    {
+        let mut file = std::fs::File::open("/dev/urandom").map_err(|e| e.to_string())?;
+        file.read_exact(&mut nonce_bytes)
+            .map_err(|e| e.to_string())?;
+    }
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
+    let ciphertext = cipher
+        .encrypt(
+            Nonce::from_slice(&nonce_bytes),
+            Payload {
+                msg: plaintext,
+                aad: STATE_AAD,
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::with_capacity(4 + 1 + 12 + ciphertext.len());
+    out.extend_from_slice(STATE_MAGIC);
+    out.push(STATE_VERSION);
+    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&ciphertext);
+    Ok(out)
+}
+
+pub(crate) fn decrypt_state(key: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
+    if data.len() < 4 + 1 + 12 + 16 || &data[0..4] != STATE_MAGIC {
+        return Err("invalid encrypted notification history".to_string());
+    }
+    if data[4] != STATE_VERSION {
+        return Err("unsupported notification history format version".to_string());
+    }
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
+    cipher
+        .decrypt(
+            Nonce::from_slice(&data[5..17]),
+            Payload {
+                msg: &data[17..],
+                aad: STATE_AAD,
+            },
+        )
+        .map_err(|e| e.to_string())
+}
 
 fn snapshot_state(state: &mut crate::State) -> PersistSnapshot {
     state.persist_seq = state.persist_seq.wrapping_add(1);
@@ -589,44 +757,51 @@ fn discard_corrupt_state_file(path: &Path, reason: String) {
     }
 }
 
-pub(crate) fn load(core: &Core) {
+enum StateFileGate {
+    Missing,
+    Proceed,
+    Blocked,
+    Quarantine(String),
+}
+
+fn gate_state_file(core: &Core) -> StateFileGate {
     let path = &core.state_path;
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
-        Err(err) => {
-            discard_corrupt_state_file(path, err.to_string());
-            return;
-        }
-    };
-    if let Ok(metadata) = file.metadata() {
-        if metadata.len() > MAX_STATE_FILE_SIZE {
-            discard_corrupt_state_file(
-                path,
-                "persisted notification history exceeds maximum size".to_string(),
-            );
-            return;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            if let Ok(metadata) = std::fs::symlink_metadata(parent) {
+                if metadata.file_type().is_symlink() {
+                    return StateFileGate::Blocked;
+                }
+                if metadata.is_dir() && metadata.mode() & 0o077 != 0 {
+                    repair_private_dir_mode(parent);
+                }
+            }
         }
     }
-    let mut data = Vec::new();
-    if let Err(err) = file.take(MAX_STATE_FILE_SIZE + 1).read_to_end(&mut data) {
-        discard_corrupt_state_file(path, err.to_string());
-        return;
-    }
-    if data.len() as u64 > MAX_STATE_FILE_SIZE {
-        discard_corrupt_state_file(
-            path,
-            "persisted notification history exceeds maximum size".to_string(),
-        );
-        return;
-    }
-    let persisted: Persisted = match serde_json::from_slice(&data) {
-        Ok(persisted) => persisted,
-        Err(err) => {
-            discard_corrupt_state_file(path, format!("parse notification history: {err}"));
-            return;
+    match std::fs::symlink_metadata(path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => StateFileGate::Missing,
+        Err(err) => StateFileGate::Quarantine(err.to_string()),
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                return StateFileGate::Quarantine("state file is a symlink".to_string());
+            }
+            if !metadata.file_type().is_file() {
+                return StateFileGate::Quarantine("state file is not a regular file".to_string());
+            }
+            if metadata.uid() != current_euid() {
+                return StateFileGate::Quarantine(
+                    "state file is owned by another user".to_string(),
+                );
+            }
+            if metadata.mode() & 0o077 != 0 {
+                repair_private_file_mode(path);
+            }
+            StateFileGate::Proceed
         }
-    };
+    }
+}
+
+fn apply_persisted(core: &Core, persisted: Persisted) {
     let mut state = core.state.lock().unwrap();
     state.history = persisted.history;
     state.dnd = persisted.dnd;
@@ -648,7 +823,95 @@ pub(crate) fn load(core: &Core) {
     }
 }
 
+pub(crate) fn load(core: &Core) {
+    let path = &core.state_path;
+    match gate_state_file(core) {
+        StateFileGate::Missing => return,
+        StateFileGate::Blocked => {
+            core.key_cache.lock().unwrap().persistence_blocked = true;
+            eprintln!(
+                "[notifications] state directory {} is a symlink; persistence blocked",
+                path.display()
+            );
+            return;
+        }
+        StateFileGate::Quarantine(reason) => {
+            discard_corrupt_state_file(path, reason);
+            return;
+        }
+        StateFileGate::Proceed => {}
+    }
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+        Err(err) => {
+            discard_corrupt_state_file(path, err.to_string());
+            return;
+        }
+    };
+    if let Ok(metadata) = file.metadata() {
+        if metadata.len() > MAX_ENCRYPTED_STATE_FILE_SIZE {
+            discard_corrupt_state_file(
+                path,
+                "persisted notification history exceeds maximum size".to_string(),
+            );
+            return;
+        }
+    }
+    let mut data = Vec::new();
+    if let Err(err) = file
+        .take(MAX_ENCRYPTED_STATE_FILE_SIZE + 1)
+        .read_to_end(&mut data)
+    {
+        discard_corrupt_state_file(path, err.to_string());
+        return;
+    }
+    if data.starts_with(STATE_MAGIC) {
+        let key = match get_key(core, false) {
+            Ok(key) => key,
+            Err(_) => {
+                core.key_cache.lock().unwrap().pending_ciphertext = true;
+                eprintln!(
+                    "[notifications] persisted history at {} is encrypted but the key is unavailable; starting degraded without modifying it",
+                    path.display()
+                );
+                return;
+            }
+        };
+        let persisted = match decrypt_state(&key, &data).and_then(|plaintext| {
+            serde_json::from_slice(&plaintext)
+                .map_err(|e| format!("parse notification history: {e}"))
+        }) {
+            Ok(persisted) => persisted,
+            Err(err) => {
+                discard_corrupt_state_file(path, format!("decrypt notification history: {err}"));
+                return;
+            }
+        };
+        apply_persisted(core, persisted);
+        return;
+    }
+    if data.len() as u64 > MAX_STATE_FILE_SIZE {
+        discard_corrupt_state_file(
+            path,
+            "persisted notification history exceeds maximum size".to_string(),
+        );
+        return;
+    }
+    let persisted: Persisted = match serde_json::from_slice(&data) {
+        Ok(persisted) => persisted,
+        Err(err) => {
+            discard_corrupt_state_file(path, format!("parse notification history: {err}"));
+            return;
+        }
+    };
+    apply_persisted(core, persisted);
+}
+
 pub(crate) fn migrate_legacy_images(core: &Core) {
+    if writes_blocked(core) {
+        return;
+    }
     let _guard = core.mutation_lock.lock().unwrap();
     let (snapshot, backup) = {
         let mut state = core.state.lock().unwrap();
@@ -705,17 +968,21 @@ fn persisted_json(persisted: &Persisted) -> Result<String, String> {
 }
 
 fn save_snapshot(core: &Core, snapshot: PersistSnapshot) -> Result<(), String> {
-    let data = persisted_json(&snapshot.persisted)?;
+    let plaintext = persisted_json(&snapshot.persisted)?;
+    if writes_blocked(core) {
+        return Ok(());
+    }
+    let key = match get_key(core, true) {
+        Ok(key) => key,
+        Err(_) => return Ok(()),
+    };
+    let data = encrypt_state(&key, plaintext.as_bytes())?;
     let dir = core
         .state_path
         .parent()
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| std::path::PathBuf::from("."));
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-        .map_err(|e| e.to_string())?;
+    ensure_private_dir(&dir)?;
     let mut persist = core.persist_lock.lock().unwrap();
     if snapshot.seq <= persist.last_written_seq {
         return Ok(());
@@ -729,13 +996,16 @@ fn save_snapshot(core: &Core, snapshot: PersistSnapshot) -> Result<(), String> {
             .mode(0o600)
             .open(&tmp_path)
             .map_err(|e| e.to_string())?;
-        file.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
+        file.write_all(&data).map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
         drop(file);
         std::fs::rename(&tmp_path, &core.state_path).map_err(|e| e.to_string())
     })();
     let _ = std::fs::remove_file(&tmp_path);
     if result.is_ok() {
+        if let Ok(dir_file) = std::fs::File::open(&dir) {
+            let _ = dir_file.sync_all();
+        }
         persist.last_written_seq = snapshot.seq;
     }
     result
@@ -924,8 +1194,10 @@ pub(crate) fn save_image_bytes(core: &Core, bytes: &[u8], ext: &str) -> Result<S
         .mode(0o700)
         .create(&core.image_dir)
         .map_err(|e| e.to_string())?;
+    repair_private_dir_mode(&core.image_dir);
     let final_path = core.image_dir.join(&name);
     if final_path.is_file() {
+        repair_private_file_mode(&final_path);
         return Ok(name);
     }
     let mut attempt = 0u32;
@@ -1078,11 +1350,23 @@ pub(crate) fn prune_image_dir(dir: &Path, referenced: &HashSet<String>, now: Sys
     let mut candidates: Vec<(SystemTime, std::path::PathBuf)> = Vec::new();
     for entry in entries {
         let Ok(entry) = entry else { continue };
-        let Ok(metadata) = entry.metadata() else {
+        let Ok(metadata) = std::fs::symlink_metadata(entry.path()) else {
             continue;
         };
-        if !metadata.is_file() {
+        if !metadata.file_type().is_file() {
             continue;
+        }
+        if metadata.uid() == current_euid() && metadata.mode() & 0o077 != 0 {
+            match std::fs::set_permissions(entry.path(), std::fs::Permissions::from_mode(0o600)) {
+                Ok(()) => eprintln!(
+                    "[notifications] repaired permissions on {} to 0600",
+                    entry.path().display()
+                ),
+                Err(err) => eprintln!(
+                    "[notifications] could not repair permissions on {}: {err}",
+                    entry.path().display()
+                ),
+            }
         }
         let name = entry.file_name().to_string_lossy().into_owned();
         let is_temp = name.starts_with(".tmp-");
@@ -1110,6 +1394,9 @@ pub(crate) fn gc_unreferenced_images(core: &Core) {
 }
 
 pub(crate) fn gc_unreferenced_images_at(core: &Core, now: SystemTime) {
+    if writes_blocked(core) {
+        return;
+    }
     let referenced = {
         let state = core.state.lock().unwrap();
         referenced_image_names(&state, &core.image_dir)
@@ -1279,6 +1566,14 @@ mod tests {
         assert!(persisted.dnd);
     }
 
+    struct FixedKeyProvider;
+
+    impl crate::HistoryKeyProvider for FixedKeyProvider {
+        fn history_key(&self, _allow_create: bool) -> Result<Vec<u8>, String> {
+            Ok(vec![7u8; 32])
+        }
+    }
+
     fn test_service() -> (crate::Service, std::path::PathBuf) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -1288,8 +1583,12 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        let service =
-            crate::Service::with_paths(dir.join("notifications.json"), dir.join("images")).unwrap();
+        let service = crate::Service::with_paths_and_key_provider(
+            dir.join("notifications.json"),
+            dir.join("images"),
+            std::sync::Arc::new(FixedKeyProvider),
+        )
+        .unwrap();
         (service, dir)
     }
 
