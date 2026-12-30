@@ -42,7 +42,6 @@ struct StateBackup {
     remaining: HashMap<u32, Duration>,
     next_id: u32,
     persist_seq: u64,
-    dnd: bool,
 }
 
 fn backup_state(state: &crate::State) -> StateBackup {
@@ -54,7 +53,6 @@ fn backup_state(state: &crate::State) -> StateBackup {
         remaining: state.remaining.clone(),
         next_id: state.next_id,
         persist_seq: state.persist_seq,
-        dnd: state.dnd,
     }
 }
 
@@ -67,7 +65,6 @@ fn restore_state(core: &Core, backup: StateBackup) {
     state.remaining = backup.remaining;
     state.next_id = backup.next_id;
     state.persist_seq = backup.persist_seq;
-    state.dnd = backup.dnd;
 }
 
 fn validate_actions(actions: &[crate::Action]) -> Result<(), NotificationError> {
@@ -144,7 +141,6 @@ fn insert_locked(
             }
         }
         input.id = id;
-        input.popup = !state.dnd && input.popup;
         input.timeout = timeout;
         state.active.insert(id, input.clone());
         if let Some(old) = replacing {
@@ -535,29 +531,6 @@ pub(crate) fn clear_all(core: &Core) -> Result<(), NotificationError> {
     Ok(())
 }
 
-pub(crate) fn set_do_not_disturb(core: &Core, enabled: bool) -> Result<(), NotificationError> {
-    let _guard = core.mutation_lock.lock().unwrap();
-    let (snapshot, backup) = {
-        let mut state = core.state.lock().unwrap();
-        let backup = backup_state(&state);
-        state.dnd = enabled;
-        let snapshot = snapshot_state(&mut state);
-        (snapshot, backup)
-    };
-    if let Err(err) = save_snapshot(core, snapshot) {
-        restore_state(core, backup);
-        return Err(NotificationError::Persistence(err));
-    }
-    publish(
-        core,
-        Event {
-            event_type: "dnd-changed".to_string(),
-            ..Default::default()
-        },
-    );
-    Ok(())
-}
-
 #[derive(Serialize, Deserialize)]
 struct Persisted {
     #[serde(default)]
@@ -565,7 +538,6 @@ struct Persisted {
     // Go wrote a nil slice as JSON null for an empty history.
     #[serde(default, deserialize_with = "de_history")]
     history: Vec<Notification>,
-    dnd: bool,
 }
 
 fn de_history<'de, D>(deserializer: D) -> Result<Vec<Notification>, D::Error>
@@ -588,6 +560,7 @@ const IMAGE_GC_GRACE: Duration = Duration::from_secs(60);
 const MAX_ENCRYPTED_STATE_FILE_SIZE: u64 = MAX_STATE_FILE_SIZE + 512 * 1024;
 const STATE_MAGIC: &[u8] = b"AXN1";
 const STATE_VERSION: u8 = 1;
+const PERSISTED_STATE_VERSION: u32 = 2;
 const STATE_AAD: &[u8] = b"axctl notifications history v1:notifications.json";
 const IMAGE_MAGIC: &[u8] = b"AXI1";
 const IMAGE_VERSION: u8 = 1;
@@ -906,9 +879,8 @@ fn snapshot_state(state: &mut crate::State) -> PersistSnapshot {
     PersistSnapshot {
         seq: state.persist_seq,
         persisted: Persisted {
-            version: 1,
+            version: PERSISTED_STATE_VERSION,
             history: state.history.clone(),
-            dnd: state.dnd,
         },
     }
 }
@@ -997,7 +969,6 @@ fn gate_state_file(core: &Core) -> StateFileGate {
 fn apply_persisted(core: &Core, persisted: Persisted) {
     let mut state = core.state.lock().unwrap();
     state.history = persisted.history;
-    state.dnd = persisted.dnd;
     for entry in state.history.iter_mut() {
         entry.popup = false;
     }
@@ -1957,9 +1928,9 @@ mod tests {
 
     #[test]
     fn persisted_accepts_go_null_history() {
-        let persisted: Persisted = serde_json::from_str(r#"{"history":null,"dnd":true}"#).unwrap();
+        let persisted: Persisted = serde_json::from_str(r#"{"history":null}"#).unwrap();
         assert!(persisted.history.is_empty());
-        assert!(persisted.dnd);
+        assert_eq!(persisted.version, 0);
     }
 
     struct FixedKeyProvider;
@@ -2239,9 +2210,11 @@ mod tests {
 
     #[test]
     fn persisted_accepts_empty_and_missing_history() {
-        let persisted: Persisted = serde_json::from_str(r#"{"history":[],"dnd":false}"#).unwrap();
+        let persisted: Persisted = serde_json::from_str(r#"{"history":[],"version":2}"#).unwrap();
         assert!(persisted.history.is_empty());
-        let persisted: Persisted = serde_json::from_str(r#"{"dnd":false}"#).unwrap();
+        assert_eq!(persisted.version, 2);
+        let persisted: Persisted = serde_json::from_str(r#"{"version":1}"#).unwrap();
         assert!(persisted.history.is_empty());
+        assert_eq!(persisted.version, 1);
     }
 }

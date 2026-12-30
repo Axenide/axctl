@@ -154,7 +154,6 @@ pub(crate) struct State {
     pub(crate) remaining: HashMap<u32, Duration>,
     pub(crate) next_id: u32,
     pub(crate) persist_seq: u64,
-    pub(crate) dnd: bool,
     pub(crate) closed: bool,
     pub(crate) status: String,
 }
@@ -250,7 +249,6 @@ impl Service {
                     remaining: HashMap::new(),
                     next_id: 1,
                     persist_seq: 0,
-                    dnd: false,
                     closed: false,
                     status: "stopped".to_string(),
                 }),
@@ -439,14 +437,6 @@ impl Service {
 
     pub fn clear_history(&self) -> Result<(), NotificationError> {
         store::clear_history(&self.core)
-    }
-
-    pub fn set_do_not_disturb(&self, enabled: bool) -> Result<(), NotificationError> {
-        store::set_do_not_disturb(&self.core, enabled)
-    }
-
-    pub fn do_not_disturb(&self) -> bool {
-        self.core.state.lock().unwrap().dnd
     }
 
     pub fn invoke_action(&self, id: u32, action_id: &str) -> Result<(), NotificationError> {
@@ -690,18 +680,21 @@ mod tests {
     }
 
     #[test]
-    fn dnd_suppresses_popup_and_persists() {
+    fn popup_flag_passes_through_untouched() {
         let (service, dir) = test_service();
-        service.set_do_not_disturb(true).unwrap();
-        let id = service.notify_internal(input("quiet")).unwrap();
+        let mut quiet = input("quiet");
+        quiet.popup = false;
+        let quiet_id = service.notify_internal(quiet).unwrap();
+        let loud_id = service.notify_internal(input("loud")).unwrap();
         let active = service.active();
-        assert_eq!(active[0].id, id);
-        assert!(!active[0].popup);
-        // Reload from disk retains history + DND but clears popup flags.
+        assert!(!active.iter().find(|n| n.id == quiet_id).unwrap().popup);
+        assert!(active.iter().find(|n| n.id == loud_id).unwrap().popup);
+        assert!(!service.snapshot()[0].popup);
+        assert!(service.snapshot()[1].popup);
         drop(service);
         let reloaded = service_at(&dir, fixed_provider());
-        assert!(reloaded.do_not_disturb());
-        assert_eq!(reloaded.snapshot().len(), 1);
+        assert_eq!(reloaded.snapshot().len(), 2);
+        assert!(reloaded.snapshot().iter().all(|n| !n.popup));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -905,7 +898,6 @@ mod tests {
         std::fs::write(&state_path, b"not json {{{").unwrap();
         let service = service_at(&dir, fixed_provider());
         assert!(service.snapshot().is_empty());
-        assert!(!service.do_not_disturb());
         assert_eq!(
             std::fs::read(dir.join("notifications.json.corrupt")).unwrap(),
             b"not json {{{"
@@ -944,7 +936,6 @@ mod tests {
             .unwrap();
         let service = service_at(&dir, fixed_provider());
         assert!(service.snapshot().is_empty());
-        assert!(!service.do_not_disturb());
         assert_eq!(
             std::fs::metadata(dir.join("notifications.json.corrupt"))
                 .unwrap()
@@ -978,8 +969,6 @@ mod tests {
         assert!(service.invoke_action(id, "open").is_err());
         assert_no_event(&receiver);
         assert_eq!(service.active().len(), 1);
-        assert!(service.set_do_not_disturb(true).is_err());
-        assert!(!service.do_not_disturb());
         assert_no_event(&receiver);
         assert!(service.dismiss(id).is_err());
         assert_eq!(service.active().len(), 1);
@@ -1090,7 +1079,13 @@ mod tests {
         assert!(migrated.contains(&bare), "{migrated}");
         assert!(!migrated.contains("\"legacy.png\""), "{migrated}");
         assert!(!migrated.contains(&absolute), "{migrated}");
-        service.set_do_not_disturb(true).unwrap();
+        service
+            .notify_internal(Notification {
+                summary: "after".into(),
+                popup: true,
+                ..Default::default()
+            })
+            .unwrap();
         assert!(!decrypted_state_text(&dir).contains(&absolute));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1175,7 +1170,7 @@ mod tests {
         assert!(bytes.starts_with(b"AXN1"), "{bytes:?}");
         assert_eq!(bytes[4], 1);
         assert!(serde_json::from_slice::<serde_json::Value>(&bytes).is_err());
-        assert!(decrypted_state_text(&dir).contains("\"version\": 1"));
+        assert!(decrypted_state_text(&dir).contains("\"version\": 2"));
         drop(service);
         let reloaded = service_at(&dir, fixed_provider());
         assert_eq!(reloaded.snapshot().len(), 1);
@@ -1208,16 +1203,15 @@ mod tests {
         let service = service_at(&dir, fixed_provider());
         assert_eq!(service.snapshot().len(), 1);
         assert_eq!(service.snapshot()[0].summary, "old");
-        assert!(service.do_not_disturb());
         service.notify_internal(input("new")).unwrap();
         assert!(std::fs::read(&state_path).unwrap().starts_with(b"AXN1"));
+        assert!(!decrypted_state_text(&dir).contains("\"dnd\""));
         drop(service);
         let reloaded = service_at(&dir, fixed_provider());
         let snapshot = reloaded.snapshot();
         let summaries: Vec<&str> = snapshot.iter().map(|n| n.summary.as_str()).collect();
         assert!(summaries.contains(&"old"), "{summaries:?}");
         assert!(summaries.contains(&"new"), "{summaries:?}");
-        assert!(reloaded.do_not_disturb());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1350,8 +1344,7 @@ mod tests {
             "history": [{
                 "id": 41, "appName": "test", "summary": "old", "body": "b",
                 "urgency": 1, "time": 123, "timeout": 0, "popup": true
-            }],
-            "dnd": false
+            }]
         });
         let legacy_bytes = serde_json::to_string_pretty(&legacy).unwrap().into_bytes();
         let state_path = dir.join("notifications.json");
