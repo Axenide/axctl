@@ -103,12 +103,20 @@ impl CategoryHandler for NotificationHandler {
             "List" | "History" => Ok(Some(raw_value(&self.service()?.snapshot()))),
             "Active" => Ok(Some(raw_value(&self.service()?.active()))),
             "Status" => {
-                let status = match &self.service {
-                    Some(service) => service.status(),
-                    None => "unavailable".to_string(),
-                };
                 let mut map = Map::new();
-                map.insert("status".into(), Value::String(status));
+                match &self.service {
+                    Some(service) => {
+                        map.insert("status".into(), Value::String(service.status()));
+                        let (mode, detail) = service.persistence_status();
+                        map.insert("persistence".into(), Value::String(mode));
+                        if !detail.is_empty() {
+                            map.insert("persistenceDetail".into(), Value::String(detail));
+                        }
+                    }
+                    None => {
+                        map.insert("status".into(), Value::String("unavailable".to_string()));
+                    }
+                }
                 Ok(Some(raw_value(&Value::Object(map))))
             }
             "Send" => {
@@ -229,6 +237,14 @@ mod tests {
         RawValue::from_string(json.to_string()).unwrap()
     }
 
+    struct FixedKeyProvider;
+
+    impl axctl_notifications::HistoryKeyProvider for FixedKeyProvider {
+        fn history_key(&self, _allow_create: bool) -> Result<Vec<u8>, String> {
+            Ok(vec![7u8; 32])
+        }
+    }
+
     fn test_handler() -> (NotificationHandler, std::path::PathBuf) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -239,9 +255,10 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         let service = Arc::new(
-            axctl_notifications::Service::with_paths(
+            axctl_notifications::Service::with_paths_and_key_provider(
                 dir.join("notifications.json"),
                 dir.join("images"),
+                Arc::new(FixedKeyProvider),
             )
             .unwrap(),
         );
@@ -274,9 +291,10 @@ mod tests {
             std::env::temp_dir().join(format!("axctl-notif-handler-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let service = Arc::new(
-            axctl_notifications::Service::with_paths(
+            axctl_notifications::Service::with_paths_and_key_provider(
                 dir.join("notifications.json"),
                 dir.join("images"),
+                Arc::new(FixedKeyProvider),
             )
             .unwrap(),
         );
@@ -303,6 +321,20 @@ mod tests {
             active.get()
         );
         assert!(active.get().contains("\"urgency\":2"), "{}", active.get());
+        let status = handler
+            .handle(&ctx, "Status", Some(&raw("{}")))
+            .unwrap()
+            .unwrap();
+        assert!(
+            status.get().contains("\"persistence\":\"encrypted\""),
+            "{}",
+            status.get()
+        );
+        assert!(
+            !status.get().contains("persistenceDetail"),
+            "{}",
+            status.get()
+        );
         handler
             .handle(&ctx, "Dismiss", Some(&raw(r#"{"id":1}"#)))
             .unwrap();
