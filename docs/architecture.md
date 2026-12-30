@@ -51,7 +51,13 @@ checks peer credentials (`SO_PEERCRED`) and accepts only processes with the
 same UID as the daemon. The socket is intended for local use by the same
 account, not as a network API or a security boundary between mutually hostile
 processes belonging to that user. `AXCTL_SOCKET` is also useful for tests or
-isolated instances.
+isolated instances. At-rest data follows the same boundary: the clipboard and
+notification histories are sealed with per-user keys from the desktop Secret
+Service when one is available (otherwise the notification history stays
+memory-only rather than falling back to plain text), and state/image files
+are kept in `0700` directories with `0600` files — visible to root and to
+same-user processes, which is the documented trust boundary above. See
+[System services](services.md) for the notification details.
 
 ## Daemon startup
 

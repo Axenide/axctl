@@ -98,9 +98,12 @@ never appear in it. Use the IDs from a current `list`/`active` for `dismiss`,
 `close`, `delete`, `pause`, `resume`, or `action` — unknown IDs are errors.
 There is no CLI verb to create a notification: use `notify-send` (D-Bus) or
 IPC `Notification.Send`. Subscribe before querying initial state for live
-received/action/closed events. See `axctl docs services` ("D-Bus
-notifications") for expiry, close reasons, and persistence/corruption
-recovery.
+received/action/closed events. History is encrypted at rest with a Secret
+Service key when a keyring is available; if `notification status` reports
+`persistence: degraded`, history is memory-only (unlock the keyring and
+restart the daemon to load the persisted history). See `axctl docs services`
+("D-Bus notifications") for expiry, close reasons, persistence/corruption
+recovery, and the at-rest security model.
 
 For the clipboard, start with `axctl clipboard status`. `copy` reads stdin,
 `paste` writes raw bytes, and `history` only lists metadata. Read

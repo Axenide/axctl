@@ -106,20 +106,40 @@ Notifications are kept in two overlapping collections:
 Persistent data:
 
 - History and DND: `$XDG_STATE_HOME/axctl/notifications.json` or
-  `~/.local/state/axctl/notifications.json`. The file is JSON in plain text,
-  created with a `0700` directory and `0600` file mode, and rewritten
-  atomically (temporary file, fsync, rename) before a mutating operation
-  reports success. If the write fails, the operation returns an error, the
-  in-memory state is left unchanged, and no event is emitted. A state file
-  larger than 64 MiB is rejected the same way, so saving can never produce a
-  file the loader would refuse. If the file cannot be read or parsed at
-  startup, it is quarantined to `notifications.json.corrupt` (or
-  `.corrupt-1`, `.corrupt-2`, ...), a warning is logged, and the service
-  starts with an empty history instead of becoming unavailable.
+  `~/.local/state/axctl/notifications.json`. With a desktop keyring available,
+  the JSON payload is sealed with AES-256-GCM (format `AXN1` version 1) under
+  a dedicated Secret Service key (`notification-history-key-v1`); a legacy
+  plain-text JSON file is still loaded and is replaced by the encrypted
+  format on the first successful save. The directory is kept `0700` and the
+  file `0600`: permission bits found looser than that at load are repaired
+  with a warning, while a symlinked file, a non-regular file, or a file owned
+  by another user is quarantined instead of read. Writes are atomic
+  (temporary file, fsync, rename, directory fsync) and, in encrypted mode,
+  happen before a mutating operation reports success: an I/O failure returns
+  an error, leaves the in-memory state unchanged, and emits no event. A
+  payload larger than 64 MiB is rejected the same way, so saving can never
+  produce a file the loader would refuse. If the keyring is unavailable or
+  locked, persistence degrades to memory-only — history is never written in
+  plain text as a fallback — mutations still apply and emit events,
+  `Notification.Status` reports `persistence: "degraded"` with a detail
+  string, and saving resumes (with a brief retry backoff) once the key
+  becomes available. An encrypted file that cannot be unlocked at startup is
+  left byte-for-byte untouched (unlock the keyring and restart the daemon to
+  load it; garbage collection and image migration stay suspended meanwhile);
+  one that fails authentication (tampered, or produced under a different key)
+  is quarantined like corruption. Unreadable or unparseable state is
+  quarantined to `notifications.json.corrupt` (or `.corrupt-1`, `.corrupt-2`,
+  ...), a warning is logged, and the service starts with an empty history
+  instead of becoming unavailable. Encryption protects the file at rest
+  (copies, backups, other local users); it does not hide history from
+  processes running as the same user, which can read it through IPC or the
+  unlocked keyring.
 - Notification images are cached by the daemon under
   `$XDG_CACHE_HOME/axctl/notifications/images` or `~/.cache/...`, addressed by
   the SHA-256 of their contents and written atomically (exclusive temporary
-  file, fsync, rename; `0700` directory, `0600` files). Raster data from
+  file, fsync, rename; `0700` directory, `0600` files, with loose modes
+  repaired at startup). Cached image files themselves are not encrypted —
+  they are protected by those file permissions, unlike the history JSON. Raster data from
   D-Bus `image-data` hints is re-encoded as PNG; an existing absolute
   `image-path` hint, and an IPC `Notification.Send` `image` given as an
   absolute path to an existing image file (PNG, JPEG, GIF, WebP, BMP, or ICO,
