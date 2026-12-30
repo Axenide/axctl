@@ -3,15 +3,15 @@ name: axctl
 description: Use axctl to inspect or manage windows, workspaces, and monitors on Hyprland, niri, or Mango, or to integrate with its local IPC and desktop services.
 ---
 
-<!-- agent-only page: do not publish in the human wiki (see docs/README.md) -->
+<!-- agent-only page: lives outside the docs wiki tree on purpose -->
 
 # Use axctl
 
 This page is the agent guide: meta-instructions telling an agent how to
 discover and read the bundled documentation and source snapshot. It is not
 reference material itself — the reference pages linked from the
-[documentation index](README.md) are the content, written for both humans
-and agents.
+[documentation index](../../docs/README.md) are the content, written for both
+humans and agents.
 
 Read the documentation for the installed version before choosing a command:
 

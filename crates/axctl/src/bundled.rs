@@ -62,7 +62,8 @@ mod tests {
 
     #[test]
     fn bundled_snapshot_has_docs_and_rust_sources() {
-        assert!(lookup("docs/skill.md").is_some_and(|b| b.len() > 100));
+        assert!(lookup("crates/axctl/SKILL.md").is_some_and(|b| b.len() > 100));
+        assert!(lookup("docs/skill.md").is_none());
         assert!(lookup("docs/README.md").is_some());
         assert!(lookup("docs/ipc-api.md").is_some());
         assert!(lookup("Cargo.toml").is_some());

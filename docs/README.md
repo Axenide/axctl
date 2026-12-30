@@ -61,6 +61,6 @@ folder at this directory (for example MkDocs with this directory as its
 source/docs directory, or GitHub Pages). For a GitHub Wiki instead, copy
 these pages into the repository's `.wiki` repository, renaming `README.md`
 to `Home.md`; the relative page links then resolve between wiki pages. No
-hosting is wired up yet. The one exception to publishing verbatim is
-`skill.md`: it is the agent guide (served by `axctl skill`), not part of the
-human-readable reference, so exclude it when generating the wiki.
+hosting is wired up yet. The agent guide is not part of this tree at all: it
+lives with the binary crate at `crates/axctl/SKILL.md` and is served by
+`axctl skill`, so nothing here needs excluding when publishing.
