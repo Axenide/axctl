@@ -159,6 +159,7 @@ pub fn build_rpc_params(
                 | "Notification.ClearHistory"
                 | "Notification.Clear"
                 | "Notification.DND"
+                | "Notification.Dnd"
         );
         if !supported {
             abort!(format!(
@@ -966,6 +967,7 @@ mod tests {
             ("Notification.ClearHistory", "clear-history"),
             ("Notification.Clear", "clear"),
             ("Notification.DND", "dnd"),
+            ("Notification.Dnd", "dnd"),
         ] {
             let (params, _) = build(method, &[verb]);
             assert!(params.unwrap().is_empty(), "{method}");

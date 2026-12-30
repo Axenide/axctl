@@ -200,7 +200,7 @@ impl CategoryHandler for NotificationHandler {
                     .map_err(|e| e.to_string())?;
                 Ok(None)
             }
-            "DND" => {
+            "DND" | "Dnd" => {
                 let enabled = self
                     .service
                     .as_ref()
@@ -280,6 +280,11 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(dnd.get(), r#"{"enabled":false}"#);
+        let dnd_alias = handler
+            .handle(&ctx, "Dnd", Some(&raw("{}")))
+            .unwrap()
+            .unwrap();
+        assert_eq!(dnd_alias.get(), r#"{"enabled":false}"#);
         assert_eq!(
             handler.handle(&ctx, "List", Some(&raw("{}"))).unwrap_err(),
             "notification service is unavailable"
