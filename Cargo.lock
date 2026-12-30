@@ -148,17 +148,16 @@ name = "axctl-clipboard"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
+ "axctl-secrets",
  "base64",
  "hex",
  "libc",
  "serde",
  "serde_json",
  "sha2",
- "tokio",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
- "zbus",
 ]
 
 [[package]]
@@ -306,6 +305,16 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-wlr",
  "wayland-scanner",
+]
+
+[[package]]
+name = "axctl-secrets"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "tokio",
+ "zbus",
 ]
 
 [[package]]

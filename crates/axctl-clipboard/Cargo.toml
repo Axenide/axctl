@@ -11,8 +11,7 @@ libc = { workspace = true }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
-zbus = "6"
-tokio = { version = "1", features = ["rt", "time"] }
+axctl-secrets = { path = "../axctl-secrets" }
 aes-gcm = "0.10"
 sha2 = "0.10"
 hex = "0.4"
