@@ -512,6 +512,7 @@ axctl notification delete <id>
 axctl notification pause <id>
 axctl notification resume <id>
 axctl notification action <id> <actionId>
+axctl notification dnd
 axctl notification set-dnd <on|off>
 axctl notification clear-history
 axctl notification clear
@@ -520,7 +521,9 @@ axctl subscribe
 
 `close` and `dismiss` remove a notification from the active list but keep it in
 history. `delete` also removes it from history. Operating on an unknown or
-non-active ID is an error (`notification not found: <id>`). The CLI exposes
+non-active ID is an error (`notification not found: <id>`). CLI errors
+(invalid arguments, connection failures, daemon-returned errors) exit with
+status 1; successful commands exit 0. The CLI exposes
 only the verbs above: creating notifications is done with `notify-send` (D-Bus)
 or the IPC `Notification.Send` method, not with a CLI verb — `axctl notification
 send` is rejected instead of creating an empty notification. Remaining methods

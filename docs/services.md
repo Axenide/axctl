@@ -94,7 +94,9 @@ Notifications are kept in two overlapping collections:
 - **Active**: notifications whose sender session is still open; entries can be
   paused and can have `popup=false` (hidden by policy, received under DND, or
   replaced content). They have an expiration timer when `timeout > 0`, unless
-  paused. `Notification.Active` returns them sorted by time.
+  paused. `Notification.Active` returns them sorted by time. At most 1000
+  notifications may be active at once; creating a new one beyond that (other
+  than replacing an active one) fails with `too many active notifications`.
 - **History**: persistent, limited to 1000 entries in insertion order.
   `Notification.List`/`Notification.History` return this collection, which
   also contains the still-active entries (with their current `popup` value)
@@ -130,33 +132,47 @@ Persistent data:
   is quarantined like corruption. Unreadable or unparseable state is
   quarantined to `notifications.json.corrupt` (or `.corrupt-1`, `.corrupt-2`,
   ...), a warning is logged, and the service starts with an empty history
-  instead of becoming unavailable. Encryption protects the file at rest
+  instead of becoming unavailable. The JSON payload carries a `version`
+  field (1 today; legacy files without it load as version 0). The daemon
+  holds an exclusive `flock` on `notifications.json.lock` next to the state
+  file for its lifetime: a second daemon pointed at the same state stays
+  usable in memory but never writes (`persistence: "degraded"`, detail
+  `another axctl daemon owns the notification history`) until the first one
+  exits and it is restarted. Encryption protects the file at rest
   (copies, backups, other local users); it does not hide history from
   processes running as the same user, which can read it through IPC or the
   unlocked keyring.
 - Notification images are cached by the daemon under
-  `$XDG_CACHE_HOME/axctl/notifications/images` or `~/.cache/...`, addressed by
-  the SHA-256 of their contents and written atomically (exclusive temporary
-  file, fsync, rename; `0700` directory, `0600` files, with loose modes
-  repaired at startup). Cached image files themselves are not encrypted —
-  they are protected by those file permissions, unlike the history JSON. Raster data from
-  D-Bus `image-data` hints is re-encoded as PNG; an existing absolute
-  `image-path` hint, and an IPC `Notification.Send` `image` given as an
-  absolute path to an existing image file (PNG, JPEG, GIF, WebP, BMP, or ICO,
-  at most 32 MiB), is copied byte for byte. The persisted history stores only
-  the cache filename; `List`/`Active` and events resolve it to an absolute
-  path in the current cache directory, so images survive losing the original
-  file and restarting the daemon. Legacy entries that stored absolute cached
-  paths are migrated to filenames at startup, and legacy external paths are
-  copied into the cache when the file still exists. A missing, non-image, or
-  oversized `image-path` hint simply yields no image (the notification still
-  succeeds); other `image` strings (icon names, relative paths) are kept raw.
-  `app_icon` is never cached. Garbage collection never deletes a file still
-  referenced by an active or history entry — identical images shared by
-  several notifications are kept while any of them references the file.
-  Unreferenced files (for example after `Delete`/`Clear`/`ClearHistory`) are
-  deleted after a 60-second grace period, and the oldest are deleted sooner
-  once more than 512 unreferenced files accumulate.
+  `$XDG_CACHE_HOME/axctl/notifications/images` or `~/.cache/...`, written
+  atomically (exclusive temporary file, fsync, rename; `0700` directory,
+  `0600` files, with loose modes repaired at startup). When the history key
+  is available, cache files are sealed with AES-256-GCM (format `AXI1`
+  version 1) under a filename derived from HMAC-SHA256 of the contents;
+  legacy plain-text cache files are migrated to the encrypted form at
+  startup when the key is available. Clients never see the sealed bytes:
+  `List`/`Active` and events resolve a cached image to a decrypted copy
+  materialized under `$XDG_RUNTIME_DIR/axctl-notifications/images` (a
+  per-session tmpfs directory; copies are deleted when the daemon starts
+  and when their last reference goes away), or, for legacy plain-text files,
+  to the cache path itself. Raster data from D-Bus `image-data` hints is
+  re-encoded as PNG; an existing absolute `image-path` hint, and an IPC
+  `Notification.Send` `image` or `appIcon` given as an absolute path to an
+  existing image file (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF, TIFF, or SVG,
+  at most 32 MiB), is copied byte for byte. The persisted history stores
+  only the cache filename, so images survive losing the original file and
+  restarting the daemon. Legacy entries that stored absolute cached paths
+  are migrated to filenames at startup, and legacy external paths are
+  copied into the cache when the file still exists. A missing, non-image,
+  or oversized `image-path` hint simply yields no image (the notification
+  still succeeds); other `image`/`appIcon` strings (icon names, relative
+  paths) are kept raw. When the keyring key is unavailable, no new cache
+  copy is written in plain text: an `image-data` hint yields no image and
+  an external path is kept as-is. Garbage collection never deletes a cache
+  file still referenced by an active or history entry — identical images
+  shared by several notifications are kept while any of them references the
+  file. Unreferenced files (for example after `Delete`/`Clear`/
+  `ClearHistory`) are deleted after a 60-second grace period, and the oldest
+  are deleted sooner once more than 512 unreferenced files accumulate.
 
 The D-Bus `expire_timeout` follows the notification spec: `-1` (and any other
 negative value) selects the server default and `0` never expires. The default
@@ -166,7 +182,9 @@ critical notifications. Expiry closes the notification with reason 1. Clients
 that render popups may pause the timer while a notification is being read or
 acted on; pausing is in-memory only and does not survive a restart. Pausing an
 active notification without a timer, or resuming one that is not paused, is a
-successful no-op.
+successful no-op. If persisting an expiry close fails, the timer is requeued
+and retried every second until the save succeeds, instead of losing the
+expiry.
 
 Notification close reasons follow the spec: `1` expired, `2` dismissed by the
 user (IPC `Dismiss`/`Close`, the close phase of `Delete`, and the automatic
@@ -176,7 +194,14 @@ on an unknown or non-active ID return a `notification not found: <id>` error
 instead of succeeding silently; D-Bus `CloseNotification` for an unknown ID is
 tolerated silently, as the spec defines no error for it. Likewise, a D-Bus
 `Notify` with an invalid `image-data`/`icon-data` hint fails instead of
-dropping the image silently.
+dropping the image silently (with the keyring locked, a well-formed
+`image-data` hint instead yields a notification without an image, since no
+plain-text cache copy is written). Action lists are validated: an empty or
+duplicated action identifier is rejected (`empty action identifier` /
+`duplicate action "<id>"`), and a D-Bus `actions` array that is not
+identifier/text pairs is rejected with `InvalidArgs` instead of dropping
+the trailing string. An action with identifier `default` is treated like
+any other; the daemon does not synthesize one.
 
 When Do Not Disturb is enabled, newly received notifications are still retained
 in the active list and history but are stored with `popup=false`; changing DND
@@ -199,9 +224,10 @@ active notification and clears the history.
 The service advertises the D-Bus capabilities `actions`, `body`, `body-markup`,
 `icon-static`, and `persistence`. `body-markup` content is stored and forwarded
 raw, without parsing or sanitization, so clients must treat it accordingly.
-`persistence` covers only the history and DND setting described above. It may
-share the standard name with another
-daemon, so check its status before relying on it.
+`persistence` covers only the history and DND setting described above. The
+`x`, `y`, `sound-file`, `sound-name`, and `suppress-sound` hints are ignored,
+and the daemon never fetches URLs. It may share the standard name with
+another daemon, so check its status before relying on it.
 
 ## StatusNotifier tray
 

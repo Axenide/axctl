@@ -612,7 +612,7 @@ processes.
 | Method | Parameters | Result/semantics |
 |---|---|---|
 | `Notification.List` / `Notification.History` | `{}` | `Notification[]` containing persistent history in insertion order, up to 1000 entries. Still-active notifications are included (with their current `popup` value) until deleted, cleared, or evicted; transient notifications never appear here. |
-| `Notification.Active` | `{}` | `Notification[]` of active notifications sorted by time. |
+| `Notification.Active` | `{}` | `Notification[]` of active notifications sorted by time (at most 1000; creating a new one beyond that fails with `too many active notifications`). |
 | `Notification.Status` | `{}` | `{ "status": string, "persistence"?: string, "persistenceDetail"?: string }`; `status` values are `available`, `disabled`, `conflict: <reason>`, `unavailable: <reason>`, or `stopped` before service startup. If the service is absent, the result is `unavailable` with no persistence fields. When the service is present, `persistence` is `"encrypted"` (history sealed with the user's Secret Service key) or `"degraded"` (memory-only: keyring locked/unavailable, or persisted history not yet loaded), with `persistenceDetail` explaining a degraded mode and omitted when encrypted. Encryption protects the state file at rest; same-user IPC access is unaffected. See [System services](services.md). |
 | `Notification.Send` | `NotificationSendParams` | `{ "id": uint }`. Fails without side effects if persisting the new state fails. |
 | `Notification.Close` | `{ "id": uint }` | Close as requested by the user (reason 2); retain history. Error if the ID is not active. |
@@ -656,7 +656,9 @@ active-only: it is never added to history or persisted, while its receive,
 action, and close events behave normally. Operations on unknown or non-active
 IDs fail with `notification not found: <id>` (unknown actions with
 `unknown action "<actionId>"`); failed persistence likewise returns an error
-and leaves the previous state unchanged, without emitting events.
+and leaves the previous state unchanged, without emitting events. Action
+identifiers must be non-empty and unique (`empty action identifier` /
+`duplicate action "<id>"` errors, nothing stored).
 `historyPriority` and `ownerToken` are stored as metadata but do not currently
 affect history ordering, eviction, or ownership behavior.
 
@@ -691,11 +693,14 @@ type NotificationAction = { identifier: string; text: string }
 `time` is a Unix timestamp in milliseconds; `timeout` is a duration in
 milliseconds. The `urgency` field is a byte; standard values are `0` (low), `1`
 (normal), and `2` (critical). `Notification.Send` normalizes urgency to one of
-those three values. When the daemon has cached the notification's image, the
-`image` field is the absolute path of the cached file (the persisted history
-stores only its filename); otherwise it is the string originally supplied.
-See [System services](services.md) ("D-Bus notifications") for which image
-inputs are cached and how garbage collection treats referenced files.
+those three values. When the daemon has cached the notification's image (or
+`appIcon` file), the corresponding field is an absolute path the client can
+open directly — for encrypted cache files a decrypted copy materialized in
+the per-session runtime directory, for legacy plain-text files the cache
+path itself (the persisted history stores only the cache filename);
+otherwise it is the string originally supplied. See [System services](services.md)
+("D-Bus notifications") for which image inputs are cached and how garbage
+collection treats referenced files.
 
 ## StatusNotifier tray
 
