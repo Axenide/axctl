@@ -101,8 +101,11 @@ fn run(args: &[String]) -> i32 {
                 print_usage();
                 return 0;
             }
-            handle_rpc(&remaining[0], &remaining[1..], &mut stdout);
-            0
+            if handle_rpc(&remaining[0], &remaining[1..], &mut stdout) {
+                0
+            } else {
+                1
+            }
         }
         _ => {
             print_usage();

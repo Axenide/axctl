@@ -158,10 +158,11 @@ pub fn build_rpc_params(
                 | "Notification.SetDND"
                 | "Notification.ClearHistory"
                 | "Notification.Clear"
+                | "Notification.DND"
         );
         if !supported {
             abort!(format!(
-                "Error: unsupported notification action {} (supported: list, history, active, status, dismiss, close, delete, pause, resume, action, set-dnd, clear-history, clear; use notify-send or IPC Notification.Send to create notifications)",
+                "Error: unsupported notification action {} (supported: list, history, active, status, dismiss, close, delete, pause, resume, action, set-dnd, clear-history, clear, dnd; use notify-send or IPC Notification.Send to create notifications)",
                 go_quote(arg(0).unwrap_or(verb))
             ));
         }
@@ -936,7 +937,7 @@ mod tests {
     #[test]
     fn notification_send_and_unknown_verbs_rejected() {
         let supported = "list, history, active, status, dismiss, close, delete, pause, \
-            resume, action, set-dnd, clear-history, clear";
+            resume, action, set-dnd, clear-history, clear, dnd";
         let (params, out) = build("Notification.Send", &["send"]);
         assert!(params.is_none());
         assert_eq!(
@@ -964,6 +965,7 @@ mod tests {
             ("Notification.Status", "status"),
             ("Notification.ClearHistory", "clear-history"),
             ("Notification.Clear", "clear"),
+            ("Notification.DND", "dnd"),
         ] {
             let (params, _) = build(method, &[verb]);
             assert!(params.unwrap().is_empty(), "{method}");

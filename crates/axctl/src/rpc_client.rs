@@ -123,11 +123,12 @@ pub fn capitalize(s: &str) -> String {
 
 /// The generic `axctl <category> <action> [args]` path: translates args
 /// to params, calls the daemon, and prints the result. All output goes
-/// to stdout and the process exit status stays 0, as in Go.
-pub fn handle_rpc<W: Write>(category: &str, args: &[String], stdout: &mut W) {
+/// to stdout. Returns `false` when param validation abort, transport,
+/// or the daemon reports an error so the caller can exit nonzero.
+pub fn handle_rpc<W: Write>(category: &str, args: &[String], stdout: &mut W) -> bool {
     let method = format!("{}.{}", capitalize(category), capitalize(&args[0]));
     let Some(params) = build_rpc_params(&method, args, stdout) else {
-        return;
+        return false;
     };
     let resp = match rpc_call(&method, Value::Object(params), false) {
         Ok(resp) => resp,
@@ -137,14 +138,15 @@ pub fn handle_rpc<W: Write>(category: &str, args: &[String], stdout: &mut W) {
             } else {
                 let _ = writeln!(stdout, "Error: {err}");
             }
-            return;
+            return false;
         }
     };
     if !resp.error.is_empty() {
         let _ = writeln!(stdout, "Error: {}", resp.error);
-        return;
+        return false;
     }
     print_result(&resp, stdout);
+    true
 }
 
 /// Prints a daemon result the way the Go generic CLI does: scalar
