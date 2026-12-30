@@ -3,6 +3,8 @@ name: axctl
 description: Use axctl to inspect or manage windows, workspaces, and monitors on Hyprland, niri, or Mango, or to integrate with its local IPC and desktop services.
 ---
 
+<!-- agent-only page: do not publish in the human wiki (see docs/README.md) -->
+
 # Use axctl
 
 This page is the agent guide: meta-instructions telling an agent how to
