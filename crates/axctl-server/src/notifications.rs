@@ -69,12 +69,6 @@ struct ActionInvokeParams {
     action_id: String,
 }
 
-#[derive(Default, Deserialize)]
-struct EnabledParams {
-    #[serde(default)]
-    enabled: bool,
-}
-
 /// Handler for the `Notification.*` category.
 pub struct NotificationHandler {
     service: Option<Arc<axctl_notifications::Service>>,
@@ -193,23 +187,6 @@ impl CategoryHandler for NotificationHandler {
                 self.service()?.clear_all().map_err(|e| e.to_string())?;
                 Ok(None)
             }
-            "SetDND" | "SetDnd" => {
-                let p: EnabledParams = decode(params)?;
-                self.service()?
-                    .set_do_not_disturb(p.enabled)
-                    .map_err(|e| e.to_string())?;
-                Ok(None)
-            }
-            "DND" | "Dnd" => {
-                let enabled = self
-                    .service
-                    .as_ref()
-                    .map(|service| service.do_not_disturb())
-                    .unwrap_or(false);
-                let mut map = Map::new();
-                map.insert("enabled".into(), Value::Bool(enabled));
-                Ok(Some(raw_value(&Value::Object(map))))
-            }
             _ => Err("method not found".to_string()),
         }
     }
@@ -275,16 +252,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(status.get(), r#"{"status":"unavailable"}"#);
-        let dnd = handler
-            .handle(&ctx, "DND", Some(&raw("{}")))
-            .unwrap()
-            .unwrap();
-        assert_eq!(dnd.get(), r#"{"enabled":false}"#);
-        let dnd_alias = handler
-            .handle(&ctx, "Dnd", Some(&raw("{}")))
-            .unwrap()
-            .unwrap();
-        assert_eq!(dnd_alias.get(), r#"{"enabled":false}"#);
         assert_eq!(
             handler.handle(&ctx, "List", Some(&raw("{}"))).unwrap_err(),
             "notification service is unavailable"
